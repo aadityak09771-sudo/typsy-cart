@@ -12,15 +12,24 @@ load_dotenv(BASE_DIR / ".env")
 
 
 # SECURITY SETTINGS
-is_render = os.getenv("RENDER", "").lower() == "true" or bool(os.getenv("RENDER_EXTERNAL_HOSTNAME"))
-django_debug_env = os.getenv("DJANGO_DEBUG")
+is_render = bool(
+    os.getenv("RENDER", "").lower() == "true"
+    or os.getenv("RENDER_SERVICE_ID")
+    or os.getenv("RENDER_INSTANCE_ID")
+    or os.getenv("RENDER_EXTERNAL_HOSTNAME")
+)
 
-if django_debug_env is not None:
-    DEBUG = django_debug_env.lower() in ("true", "1", "yes")
-elif is_render:
+if is_render:
+    # PRODUCTION LOCK: On Render, DEBUG is ALWAYS False.
+    # Never expose stack traces, debug pages, or server paths in production,
+    # even if DJANGO_DEBUG is accidentally set to True in dashboard variables.
     DEBUG = False
 else:
-    DEBUG = True
+    django_debug_env = os.getenv("DJANGO_DEBUG")
+    if django_debug_env is not None:
+        DEBUG = django_debug_env.lower() in ("true", "1", "yes")
+    else:
+        DEBUG = True
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY") or os.getenv("SECRET_KEY")
 
@@ -34,12 +43,19 @@ ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv(
         "DJANGO_ALLOWED_HOSTS",
-        "localhost,127.0.0.1,testserver,.onrender.com,typsy-cart.onrender.com"
+        "localhost,127.0.0.1,testserver,.onrender.com,typsy-cart.onrender.com,tipsycart.in,www.tipsycart.in,.tipsycart.in"
     ).split(",")
     if host.strip()
 ]
 
-for h in [".onrender.com", "typsy-cart.onrender.com", "testserver"]:
+for h in [
+    ".onrender.com",
+    "typsy-cart.onrender.com",
+    "tipsycart.in",
+    "www.tipsycart.in",
+    ".tipsycart.in",
+    "testserver",
+]:
     if h not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(h)
 
@@ -48,7 +64,7 @@ if render_host and render_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(render_host)
 
 # Automatic Custom Domain Support
-custom_domain = os.getenv("CUSTOM_DOMAIN", "").strip().lower()
+custom_domain = os.getenv("CUSTOM_DOMAIN", "tipsycart.in").strip().lower()
 if custom_domain:
     # Clean protocol and slashes if user pasted a full URL into environment
     custom_domain = custom_domain.replace("https://", "").replace("http://", "").strip("/")
@@ -64,7 +80,12 @@ CSRF_TRUSTED_ORIGINS = [
     if origin.strip()
 ]
 
-for default_origin in ["https://*.onrender.com", "https://typsy-cart.onrender.com"]:
+for default_origin in [
+    "https://*.onrender.com",
+    "https://typsy-cart.onrender.com",
+    "https://tipsycart.in",
+    "https://www.tipsycart.in",
+]:
     if default_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(default_origin)
 
