@@ -827,7 +827,7 @@
 }
 
 .tc-card-title {
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 700;
     color: #1e293b;
     margin: 0 0 6px;
@@ -837,6 +837,7 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    height: 38px;
     min-height: 38px;
 }
 
@@ -847,21 +848,66 @@
 .tc-card-unit {
     font-size: 12px;
     color: #64748b;
-    margin-bottom: 10px;
+    margin: 2px 0 6px;
     font-weight: 500;
+    line-height: 1.2;
+}
+
+/* Ensure variants & swatches are strictly single-row scrollers so cards never stretch or explode in height */
+.tc-card-variants {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 5px !important;
+    margin: 4px 0 6px !important;
+    padding: 2px 1px 4px !important;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+}
+
+.tc-card-variants::-webkit-scrollbar {
+    display: none;
+}
+
+.tc-card-swatches,
+.product-colours-indicator {
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 5px !important;
+    margin: 3px 0 5px !important;
+    padding: 2px 1px 3px !important;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+
+.tc-card-swatches::-webkit-scrollbar,
+.product-colours-indicator::-webkit-scrollbar {
+    display: none;
+}
+
+.tc-card-swatch-dot {
+    flex-shrink: 0 !important;
 }
 
 .tc-card-bottom {
     margin-top: auto;
+    padding-top: 8px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
 }
 
 .tc-card-price-row {
     display: flex;
     align-items: baseline;
     gap: 8px;
+    min-height: 24px;
+    line-height: 1.2;
 }
 
 .tc-card-curr-price {
@@ -877,14 +923,21 @@
     font-weight: 500;
 }
 
+.tc-card-action-wrap {
+    width: 100%;
+    min-height: 38px;
+}
+
 .tc-card-add-btn {
     width: 100%;
+    height: 38px;
+    min-height: 38px;
     background: #ffffff;
     border: 1.5px solid #be185d;
     color: #be185d;
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 750;
-    padding: 9px 12px;
+    padding: 8px 12px;
     border-radius: 50px;
     cursor: pointer;
     transition: all 0.2s ease;
@@ -892,6 +945,7 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
+    box-sizing: border-box;
 }
 
 .tc-card-add-btn:hover {

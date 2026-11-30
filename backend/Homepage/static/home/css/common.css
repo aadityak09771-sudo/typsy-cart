@@ -1626,12 +1626,22 @@ a {
     width: fit-content;
 }
 
-/* Variant Selector Chips */
+/* Variant Selector Chips - Strictly single horizontal scrolling line to prevent card stretching */
 .tc-card-variants {
-    display: flex;
-    flex-wrap: wrap;
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
     gap: 5px;
-    margin: 6px 0 8px;
+    margin: 5px 0 7px;
+    padding: 2px 1px 4px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+}
+
+.tc-card-variants::-webkit-scrollbar {
+    display: none;
 }
 
 .tc-variant-chip {
@@ -1649,6 +1659,8 @@ a {
     transition: all 0.18s ease;
     user-select: none;
     line-height: 1.2;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
 }
 
 .tc-variant-chip:hover {
@@ -1665,42 +1677,69 @@ a {
     box-shadow: 0 0 0 1px #be185d;
 }
 
-/* Direct Add to Cart Button & Quantity Stepper */
+/* Swatches Indicator - Strictly single horizontal scrolling line */
+.product-colours-indicator,
+.tc-card-swatches {
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 5px !important;
+    margin: 4px 0 6px !important;
+    padding: 2px 1px 4px !important;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+}
+
+.product-colours-indicator::-webkit-scrollbar,
+.tc-card-swatches::-webkit-scrollbar {
+    display: none;
+}
+
+.tc-card-swatch-dot {
+    flex-shrink: 0 !important;
+}
+
+/* Direct Add to Cart Button & Quantity Stepper - Unified Pill Design across entire store */
 .tc-card-action-wrap {
-    margin-top: 10px;
+    margin-top: auto;
     width: 100%;
 }
 
 .tc-card-add-btn {
     width: 100%;
+    height: 38px;
     min-height: 38px;
     padding: 8px 12px;
     border: 1.5px solid #be185d;
-    border-radius: 9px;
-    background: #be185d;
-    color: #ffffff;
-    font-size: 12.5px;
-    font-weight: 700;
+    border-radius: 50px;
+    background: #ffffff;
+    color: #be185d;
+    font-size: 13px;
+    font-weight: 750;
     cursor: pointer;
-    transition: background 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
-    display: flex;
+    transition: all 0.2s ease;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    box-shadow: 0 2px 8px rgba(190, 24, 93, 0.18);
+    box-shadow: none;
     text-decoration: none;
+    box-sizing: border-box;
 }
 
 .tc-card-add-btn:hover:not(:disabled) {
-    background: #9d174d;
-    border-color: #9d174d;
-    transform: translateY(-1px);
+    background: #be185d;
+    color: #ffffff;
     box-shadow: 0 4px 12px rgba(190, 24, 93, 0.25);
+    transform: translateY(-1px);
 }
 
 .tc-card-add-btn:disabled,
 .tc-card-add-btn.disabled {
-    border-color: #e2e8f0;
+    border-color: #cbd5e1;
     background: #f1f5f9;
     color: #94a3b8;
     cursor: not-allowed;
@@ -1713,10 +1752,11 @@ a {
     align-items: center;
     justify-content: space-between;
     width: 100%;
+    height: 38px;
     min-height: 38px;
-    background: #fdf2f8;
-    border: 1.5px solid #f472b6;
-    border-radius: 9px;
+    background: #ffffff;
+    border: 1.5px solid #be185d;
+    border-radius: 50px;
     overflow: hidden;
     padding: 2px 3px;
     box-sizing: border-box;
@@ -1728,10 +1768,10 @@ a {
     height: 32px !important;
     padding: 0 !important;
     border: none !important;
-    border-radius: 7px !important;
+    border-radius: 50% !important;
     background: #be185d !important;
     color: #ffffff !important;
-    font-size: 18px !important;
+    font-size: 17px !important;
     font-weight: 800 !important;
     display: flex !important;
     align-items: center !important;
@@ -1754,7 +1794,7 @@ a {
 .tc-stepper-qty {
     font-size: 14px;
     font-weight: 800;
-    color: #831843;
+    color: #be185d;
     text-align: center;
     flex: 1;
     user-select: none;

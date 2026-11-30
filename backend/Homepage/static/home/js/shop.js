@@ -772,7 +772,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (isVariable && Array.isArray(product.colours) && product.colours.length > 0) {
                 const maxDots = 7;
                 coloursIndicatorHtml = `
-                    <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:6px; margin: 5px 0 7px; flex-wrap:wrap;">
+                    <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:6px; margin: 4px 0 6px; flex-wrap:nowrap;">
                         ${product.colours.slice(0, maxDots).map(c => {
                             const isDotActive = initialColour ? (c.id === initialColour.id || c.name === initialColour.name) : false;
                             return `

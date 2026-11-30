@@ -329,7 +329,7 @@
                 {% endif %}
 
                 {% if p.is_variable and p.colours.all %}
-                    <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:6px; margin: 6px 0 8px; flex-wrap:wrap;">
+                    <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:6px; margin: 4px 0 6px; flex-wrap:nowrap;">
                         {% for c in p.colours.all|slice:":7" %}
                         <button
                             type="button"
