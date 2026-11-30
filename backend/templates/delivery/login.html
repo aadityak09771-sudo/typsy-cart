@@ -522,8 +522,8 @@
         <!-- ========================================== -->
         <section id="view-password-login" class="hidden">
             <div class="heading">
-                <h2>Driver Credentials</h2>
-                <p>Login with your partner username or phone and password.</p>
+                <h2>Driver Password Login</h2>
+                <p>Login with your registered partner email or username and password.</p>
             </div>
 
             <form method="post" action="{% url 'delivery:login' %}">
@@ -534,8 +534,8 @@
                 {% endif %}
 
                 <div class="form-group">
-                    <label for="legacy-username">Driver Username / Phone</label>
-                    <input type="text" id="legacy-username" name="username" class="form-input" placeholder="e.g. rahul_delivery or phone" required autocomplete="username">
+                    <label for="legacy-username">Registered Partner Email / Username</label>
+                    <input type="text" id="legacy-username" name="username" class="form-input" placeholder="e.g. driver@tipsycart.com or username" required autocomplete="username">
                 </div>
 
                 <div class="form-group">
@@ -552,7 +552,7 @@
             </form>
 
             <div style="text-align: center; margin-top: 16px;">
-                <button type="button" class="link-btn" onclick="switchToOtpLogin()">← Back to Email OTP Login</button>
+                <button type="button" class="link-btn" onclick="switchToOtpLogin()">← Back to First-Time Verification / Email Code</button>
             </div>
         </section>
 
@@ -870,6 +870,11 @@
 
                 const data = await response.json();
                 if (response.ok && data.success) {
+                    if (data.requires_password_setup && data.reset_token) {
+                        showAlert("Identity verified! Please create your driver account password below.", "success");
+                        switchToForgotResetStep(data.reset_token);
+                        return;
+                    }
                     showAlert("Verification successful! Opening delivery portal...", "success");
                     setTimeout(() => {
                         window.location.href = data.redirect_url || "{% url 'delivery:dashboard' %}";
@@ -1049,9 +1054,13 @@
                 if (response.ok && data.success) {
                     showAlert("🎉 " + data.message, "success");
                     setTimeout(() => {
-                        switchToOtpLogin();
-                        showAlert("Password successfully updated! You can now log in.", "success");
-                    }, 1200);
+                        switchToPasswordLogin();
+                        showAlert("Password saved successfully! Please log in with your credentials.", "success");
+                        const userField = document.getElementById("legacy-username");
+                        if (userField && (activeEmail || forgotActiveEmail)) {
+                            userField.value = activeEmail || forgotActiveEmail;
+                        }
+                    }, 1000);
                 } else {
                     showAlert(data.error || "Failed to update password. Please try again.");
                 }

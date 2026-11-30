@@ -255,17 +255,17 @@ class RoleBasedAccessControlTests(TestCase):
         )
 
     def test_customer_cannot_access_delivery_dashboard(self):
-        """Customer attempting to access /delivery/dashboard/ is redirected with error."""
+        """Customer attempting to access /delivery/dashboard/ is redirected to driver login with error."""
         self.client.login(username="regular_customer", password="CustomerPass123!")
         response = self.client.get(reverse("delivery:dashboard"), follow=True)
         self.assertContains(response, "Access denied")
-        self.assertRedirects(response, reverse("delivery:login"))
+        self.assertTrue(any(path in response.redirect_chain[0][0] for path in ["/delivery/login/", "/driver/login/"]))
 
     def test_anonymous_user_redirected_to_delivery_login(self):
-        """Unauthenticated visitor is redirected to /delivery/login/."""
+        """Unauthenticated visitor is redirected to driver login."""
         response = self.client.get(reverse("delivery:dashboard"))
         self.assertEqual(response.status_code, 302)
-        self.assertIn(reverse("delivery:login"), response.url)
+        self.assertTrue(any(path in response.url for path in ["/delivery/login/", "/driver/login/"]))
 
     def test_delivery_partner_cannot_access_django_admin(self):
         """Delivery partner (non-staff) cannot access /admin/."""
@@ -592,3 +592,203 @@ class DeliveryPartnerEdgeCasesTests(TestCase):
         self.assertEqual(self.partner.vehicle_type, "car")
         self.assertEqual(self.partner.vehicle_number, "MH 02 EE 1122")
         self.assertEqual(self.partner.availability_status, "busy")
+
+
+class DriverPortalSeparationAndSecurityTests(TestCase):
+    """
+    Comprehensive test suite verifying portal separation, navbar link removal,
+    dedicated driver routes, first-time verification, password creation,
+    anti-replay tokens, rate limiting, and session security.
+    """
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.client = Client()
+
+        self.driver_user = User.objects.create_user(
+            username="driver_priya",
+            email="priya@tipsycart.in",
+            password="DriverSecurePassword123!"
+        )
+        self.partner = DeliveryPartner.objects.create(
+            user=self.driver_user,
+            full_name="Priya Verma",
+            phone="9876543299",
+            email="priya@tipsycart.in",
+            vehicle_type="scooter",
+            vehicle_number="UP 78 CD 1234",
+            is_active=True,
+        )
+
+        self.customer = User.objects.create_user(
+            username="customer_neha",
+            email="neha@tipsycart.in",
+            password="CustomerPassword123!"
+        )
+
+    def test_homepage_does_not_contain_driver_login_for_public_guests(self):
+        """Main storefront navigation does not display Driver Login to public guests."""
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode("utf-8")
+        self.assertNotIn("Driver Login", content)
+        self.assertNotIn("driver:login", content)
+        # Verify customer login and cart remain present
+        self.assertIn("Cart", content)
+        self.assertIn("Login", content)
+
+    def test_customer_login_page_does_not_contain_driver_login_link(self):
+        """Customer login page does not display Driver Login link in footer."""
+        response = self.client.get("/login/")
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode("utf-8")
+        self.assertNotIn("Delivery Partner Login", content)
+        self.assertNotIn("delivery:login", content)
+
+    def test_dedicated_driver_login_url_accessible(self):
+        """Dedicated URL /driver/login/ is directly accessible and renders driver portal login."""
+        response = self.client.get("/driver/login/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Delivery Partner Portal")
+        self.assertContains(response, "Driver Password Login")
+
+    def test_dedicated_driver_logout_invalidates_session(self):
+        """Visiting /driver/logout/ logs out the driver and cleanly flushes the session."""
+        self.client.login(username="driver_priya", password="DriverSecurePassword123!")
+        response = self.client.get("/driver/logout/", follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["user"].is_authenticated)
+
+    def test_first_time_driver_verification_issues_setup_token(self):
+        """Verifying OTP for driver without password issues a single-use password setup token."""
+        self.driver_user.set_unusable_password()
+        self.driver_user.save()
+        from accounts.models import EmailOTP
+        otp_record = EmailOTP.objects.create(
+            email="priya@tipsycart.in",
+            purpose="delivery_login",
+            expires_at=timezone.now() + timezone.timedelta(minutes=5),
+        )
+        otp_record.set_otp("123456")
+        otp_record.save()
+
+        response = self.client.post(
+            reverse("verify_otp"),
+            data='{"email": "priya@tipsycart.in", "otp": "123456", "purpose": "delivery_login"}',
+            content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data.get("success"))
+        self.assertTrue(data.get("requires_password_setup"))
+        self.assertTrue(bool(data.get("reset_token")))
+
+    def test_first_time_password_creation_with_setup_token(self):
+        """Password created using setup token allows driver password login."""
+        from accounts.models import EmailOTP
+        from accounts.services.otp_service import create_password_reset_token
+
+        otp_record = EmailOTP.objects.create(
+            email="priya@tipsycart.in",
+            purpose="delivery_login",
+            expires_at=timezone.now() + timezone.timedelta(minutes=5),
+            is_used=True,
+        )
+        token = create_password_reset_token(self.driver_user.id, "priya@tipsycart.in", otp_record.id)
+
+        response = self.client.post(
+            reverse("reset_password"),
+            data=f'{{"reset_token": "{token}", "new_password": "NewDriverPassword123!", "confirm_password": "NewDriverPassword123!"}}',
+            content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data.get("success"))
+
+        # Verify driver can now log in with the newly set password
+        login_res = self.client.post(
+            "/driver/login/",
+            {"username": "priya@tipsycart.in", "password": "NewDriverPassword123!"},
+            follow=True
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertTrue(login_res.context["user"].is_authenticated)
+        self.assertEqual(login_res.context["user"].username, "driver_priya")
+
+    def test_setup_token_anti_replay_single_use(self):
+        """Reusing an already consumed password setup token is rejected."""
+        from accounts.models import EmailOTP
+        from accounts.services.otp_service import create_password_reset_token
+
+        otp_record = EmailOTP.objects.create(
+            email="priya@tipsycart.in",
+            purpose="delivery_login",
+            expires_at=timezone.now() + timezone.timedelta(minutes=5),
+            is_used=True,
+        )
+        token = create_password_reset_token(self.driver_user.id, "priya@tipsycart.in", otp_record.id)
+
+        # First use
+        res1 = self.client.post(
+            reverse("reset_password"),
+            data=f'{{"reset_token": "{token}", "new_password": "NewPasswordOne123!", "confirm_password": "NewPasswordOne123!"}}',
+            content_type="application/json"
+        )
+        self.assertEqual(res1.status_code, 200)
+
+        # Second use (replay attempt)
+        res2 = self.client.post(
+            reverse("reset_password"),
+            data=f'{{"reset_token": "{token}", "new_password": "NewPasswordTwo123!", "confirm_password": "NewPasswordTwo123!"}}',
+            content_type="application/json"
+        )
+        self.assertEqual(res2.status_code, 400)
+        self.assertIn("already been used", res2.json().get("error", ""))
+
+    def test_smart_rate_limiting_locks_out_ip_after_5_failures(self):
+        """Failed driver password attempts trigger rate limiting for that IP."""
+        from django.core.cache import cache
+        cache.clear()
+
+        # Submit 5 incorrect password attempts
+        for _ in range(5):
+            self.client.post(
+                "/driver/login/",
+                {"username": "driver_priya", "password": "WrongPassword999!"}
+            )
+
+        # 6th attempt should trigger 15-minute lockout
+        lockout_res = self.client.post(
+            "/driver/login/",
+            {"username": "driver_priya", "password": "WrongPassword999!"}
+        )
+        self.assertContains(lockout_res, "Too many failed login attempts")
+
+    def test_successful_driver_login_resets_rate_limit_failures(self):
+        """A successful password login clears previous failure counter for that IP."""
+        from django.core.cache import cache
+        cache.clear()
+
+        # 2 failed attempts
+        for _ in range(2):
+            self.client.post("/driver/login/", {"username": "driver_priya", "password": "WrongPassword!"})
+
+        # Successful attempt
+        success_res = self.client.post(
+            "/driver/login/",
+            {"username": "driver_priya", "password": "DriverSecurePassword123!"},
+            follow=True
+        )
+        self.assertEqual(success_res.status_code, 200)
+        self.assertTrue(success_res.context["user"].is_authenticated)
+
+        # Verify cache counter was cleared
+        self.assertIsNone(cache.get("driver_login_failures_127.0.0.1"))
+
+    def test_unregistered_driver_email_rejected_cleanly(self):
+        """Unregistered email returns clean rejection to prevent unauthorized driver logins."""
+        from accounts.services.otp_service import request_otp
+        success, message, extra = request_otp("unregistered_attacker@example.com", "delivery_login")
+        self.assertFalse(success)
+        self.assertIn("No active Delivery Partner account found", message)

@@ -2,6 +2,7 @@ from functools import wraps
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.forms import AuthenticationForm
+from django.core.cache import cache
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -10,6 +11,14 @@ from django.views.decorators.http import require_POST
 
 from .models import DeliveryPartner, DeliveryAssignment, OrderStatusHistory
 from .forms import DeliveryPartnerRegistrationForm
+
+
+def _get_client_ip(request):
+    """Extract client IP address safely for rate limiting."""
+    x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
+    if x_forwarded:
+        return x_forwarded.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR") or "127.0.0.1"
 
 
 def delivery_partner_required(view_func):
@@ -27,6 +36,7 @@ def delivery_partner_required(view_func):
             partner = request.user.delivery_profile
             if not partner.is_active:
                 logout(request)
+                request.session.flush()
                 messages.error(request, "Your delivery partner account has been deactivated. Please contact the administrator.")
                 return redirect("delivery:login")
         except DeliveryPartner.DoesNotExist:
@@ -45,7 +55,17 @@ def partner_login(request):
         if hasattr(request.user, "delivery_profile") and request.user.delivery_profile.is_active:
             return redirect("delivery:dashboard")
 
+    ip = _get_client_ip(request)
+    ip_cache_key = f"driver_login_failures_{ip}"
+    ip_lockout_key = f"driver_login_lockout_{ip}"
+
     if request.method == "POST":
+        # Check IP-level brute-force lockout (Safeguard 4 & 7)
+        if cache.get(ip_lockout_key):
+            messages.error(request, "Too many failed login attempts from your network. Please wait 15 minutes before trying again.")
+            form = AuthenticationForm(request)
+            return render(request, "delivery/login.html", {"form": form})
+
         form = AuthenticationForm(request, data=request.POST)
         if form.is_valid():
             user = form.get_user()
@@ -54,6 +74,15 @@ def partner_login(request):
                 if not partner.is_active:
                     messages.error(request, "This delivery partner account is deactivated. Contact store admin.")
                     return render(request, "delivery/login.html", {"form": form})
+
+                # Check if password setup has been completed
+                if not user.has_usable_password():
+                    messages.info(request, "Your account requires initial password setup. Please verify your email below.")
+                    return redirect("/driver/login/")
+
+                # Clear rate limit failure counter on successful authentication
+                cache.delete(ip_cache_key)
+                cache.delete(ip_lockout_key)
 
                 login(request, user, backend="accounts.backends.AutoAdminBackend")
                 messages.success(request, f"Welcome back, {partner.get_display_name()}! 🛵")
@@ -70,7 +99,14 @@ def partner_login(request):
             except DeliveryPartner.DoesNotExist:
                 messages.error(request, "This account is not registered as a Delivery Partner. Please use your driver credentials.")
         else:
-            messages.error(request, "Invalid username or password. Please try again.")
+            # Increment failure counter on failed attempt
+            current_fails = cache.get(ip_cache_key, 0) + 1
+            cache.set(ip_cache_key, current_fails, 900)  # 15 minutes window
+            if current_fails >= 5:
+                cache.set(ip_lockout_key, True, 900)
+                messages.error(request, "Too many failed login attempts. Please wait 15 minutes before trying again.")
+            else:
+                messages.error(request, "Invalid username or password. Please try again.")
     else:
         form = AuthenticationForm(request)
 
@@ -107,6 +143,7 @@ def partner_register(request):
 
 def partner_logout(request):
     logout(request)
+    request.session.flush()
     messages.success(request, "You have been logged out of the Delivery Partner portal.")
     return redirect("delivery:login")
 

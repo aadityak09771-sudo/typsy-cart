@@ -232,6 +232,9 @@ def verify_otp_view(request):
         login(request, partner.user, backend="accounts.backends.AutoAdminBackend")
         messages.success(request, f"Welcome back, {partner.get_display_name()}! 🛵")
 
+        reset_token = create_password_reset_token(partner.user.id, email, extra.get("otp_id", 0))
+        requires_setup = not partner.user.has_usable_password()
+
         target_url = "/delivery/dashboard/"
         if redirect_to and url_has_allowed_host_and_scheme(
             url=redirect_to,
@@ -242,8 +245,11 @@ def verify_otp_view(request):
 
         return JsonResponse({
             "success": True,
-            "message": f"Welcome back, {partner.get_display_name()}! Redirecting...",
+            "message": f"Welcome back, {partner.get_display_name()}! Redirecting..." if not requires_setup else "Identity verified! Please set up your account password below.",
             "redirect_url": target_url,
+            "requires_password_setup": requires_setup,
+            "reset_token": reset_token,
+            "email": email,
         })
 
     elif purpose == "forgot_password":

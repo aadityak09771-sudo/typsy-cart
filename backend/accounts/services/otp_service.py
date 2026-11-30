@@ -235,6 +235,15 @@ def verify_and_apply_password_reset(token: str, new_password: str, confirm_passw
         return False, "Invalid or tampered reset token. Please request a new code."
 
     user_id = data.get("user_id")
+    otp_id = data.get("otp_id")
+
+    # Anti-replay protection: verify token has not already been consumed
+    if otp_id:
+        from django.core.cache import cache
+        cache_key = f"consumed_setup_token_{otp_id}"
+        if cache.get(cache_key):
+            return False, "This verification token has already been used. Please request a new code."
+
     user = User.objects.filter(id=user_id, is_active=True).first()
     if not user:
         return False, "Associated user account was not found or is inactive."
@@ -256,6 +265,25 @@ def verify_and_apply_password_reset(token: str, new_password: str, confirm_passw
     # Securely set new password
     user.set_password(new_password)
     user.save()
+
+    # Mark token consumed in cache for anti-replay protection (valid for token TTL window)
+    if otp_id:
+        from django.core.cache import cache
+        cache.set(f"consumed_setup_token_{otp_id}", True, 86400)
+
+    # Invalidate all existing active sessions for this user across all devices (Safeguard 6)
+    try:
+        from django.contrib.sessions.models import Session
+        for session in Session.objects.filter(expire_date__gte=timezone.now()):
+            try:
+                sdata = session.get_decoded()
+                if str(sdata.get("_auth_user_id")) == str(user.id):
+                    session.delete()
+            except Exception:
+                pass
+    except Exception as e:
+        logger.warning(f"Session invalidation notice: {e}")
+
     logger.info(f"Password reset successfully completed for user {user.username} ({user.email})")
 
     return True, "Your password has been updated successfully! You can now log in."

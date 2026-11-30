@@ -11,6 +11,7 @@ from accounts import views as accounts_views
 from Homepage import views as homepage_views
 from orders import views as order_views
 from products import admin_views
+from delivery import views as delivery_views
 
 urlpatterns = [
     # Global admin logout to ensure clean logout for both staff and unauthorized accounts
@@ -46,10 +47,16 @@ urlpatterns = [
     # Customer accounts
     path("accounts/", include("accounts.urls")),
 
+    # Dedicated Driver Portal routes and aliases
+    path("driver/login/", delivery_views.partner_login, name="driver_login"),
+    path("driver/logout/", delivery_views.partner_logout, name="driver_logout"),
+    path("driver/dashboard/", delivery_views.partner_dashboard, name="driver_dashboard"),
+    path("driver/profile/", delivery_views.partner_profile, name="driver_profile"),
+
     # Products, cart and checkout orders
     path("orders/", include("orders.urls")),
 
-    # Women delivery partner portal
+    # Delivery partner portal (backward-compatible mount)
     path("delivery/", include("delivery.urls")),
 
     # Media uploads serving (production and dev)
