@@ -707,9 +707,9 @@
     min-height: 38px;
 }
 
-/* Unified Pill Add-to-Cart Button - exactly matching Today's Deals */
+/* Unified Pill Add-to-Cart Button - strictly scoped to action-wrap so it NEVER touches swatch dots or slider arrows */
 .product-card .tc-card-add-btn,
-.product-card button:not(.tc-slider-arrow):not(.tc-stepper-btn) {
+.product-card .tc-card-action-wrap > button:not(.tc-stepper-btn) {
     width: 100%;
     height: 38px !important;
     min-height: 38px !important;
@@ -732,7 +732,7 @@
 }
 
 .product-card .tc-card-add-btn:hover:not(:disabled),
-.product-card button:not(.tc-slider-arrow):not(.tc-stepper-btn):hover:not(:disabled) {
+.product-card .tc-card-action-wrap > button:not(.tc-stepper-btn):hover:not(:disabled) {
     background: #be185d !important;
     color: #ffffff !important;
     box-shadow: 0 4px 12px rgba(190, 24, 93, 0.25) !important;
@@ -741,7 +741,7 @@
 
 .product-card .tc-card-add-btn:disabled,
 .product-card .tc-card-add-btn.disabled,
-.product-card button:not(.tc-slider-arrow):not(.tc-stepper-btn):disabled {
+.product-card .tc-card-action-wrap > button:not(.tc-stepper-btn):disabled {
     border-color: #cbd5e1 !important;
     background: #f1f5f9 !important;
     color: #94a3b8 !important;
@@ -1266,7 +1266,7 @@
     }
 
     .product-card .tc-card-add-btn,
-    .product-card button:not(.tc-slider-arrow):not(.tc-stepper-btn) {
+    .product-card .tc-card-action-wrap > button:not(.tc-stepper-btn) {
         min-height: 36px !important;
         height: 36px !important;
         padding: 6px 10px !important;
@@ -1320,37 +1320,60 @@
     }
 }
 
-/* Product Card Interactive Colour Swatches */
+/* Product Card Interactive Colour Swatches - Strictly Single Row & Protected Colors */
+.product-card .tc-card-swatches,
+.product-card .product-colours-indicator,
 .tc-card-swatches {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 5px 0 7px;
-    flex-wrap: wrap;
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    margin: 4px 0 6px !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 2px 1px 4px !important;
 }
 
-.tc-card-swatch-dot {
-    width: 15px;
-    height: 15px;
-    border-radius: 50%;
-    border: 1.5px solid rgba(0, 0, 0, 0.2);
-    padding: 0;
-    cursor: pointer;
-    outline: none;
-    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
-    box-sizing: border-box;
-    display: inline-block;
-    flex-shrink: 0;
+.product-card .tc-card-swatches::-webkit-scrollbar,
+.product-card .product-colours-indicator::-webkit-scrollbar,
+.tc-card-swatches::-webkit-scrollbar {
+    display: none;
 }
 
-.tc-card-swatch-dot:hover {
-    transform: scale(1.25);
+.tc-card-swatch-dot,
+.product-card .tc-card-swatch-dot,
+button.tc-card-swatch-dot {
+    width: 15px !important;
+    height: 15px !important;
+    min-width: 15px !important;
+    min-height: 15px !important;
+    max-width: 15px !important;
+    max-height: 15px !important;
+    border-radius: 50% !important;
+    border: 1.5px solid rgba(0, 0, 0, 0.25) !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    cursor: pointer !important;
+    outline: none !important;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease !important;
+    box-sizing: border-box !important;
+    display: inline-block !important;
+    flex-shrink: 0 !important;
+    line-height: 1 !important;
+}
+
+.tc-card-swatch-dot:hover,
+.product-card .tc-card-swatch-dot:hover {
+    transform: scale(1.25) !important;
     border-color: #a51655 !important;
     box-shadow: 0 0 0 2px rgba(165, 22, 85, 0.25) !important;
 }
 
-.tc-card-swatch-dot.active {
+.tc-card-swatch-dot.active,
+.product-card .tc-card-swatch-dot.active {
     border: 2px solid #a51655 !important;
     box-shadow: 0 0 0 2.5px rgba(165, 22, 85, 0.3) !important;
-    transform: scale(1.15);
+    transform: scale(1.15) !important;
 }
