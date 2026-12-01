@@ -1048,10 +1048,13 @@ class HomepageUIRedesignTests(TestCase):
         self.assertEqual(self.client.get("/about/", HTTP_HOST="tipsycart.in").status_code, 200)
         self.assertEqual(self.client.get("/contact/", HTTP_HOST="tipsycart.in").status_code, 200)
 
-    def test_category_grid_uses_responsive_grid_and_svg_fallback_without_logo(self):
+    def test_category_carousel_controls_accessibility_and_svg_fallback_without_logo(self):
         home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
-        self.assertIn('class="tc-category-grid"', home_html)
-        self.assertNotIn('id="tc-cat-prev"', home_html)
+        self.assertIn('class="tc-category-rail"', home_html)
+        self.assertIn('id="tc-cat-prev"', home_html)
+        self.assertIn('id="tc-cat-next"', home_html)
+        self.assertIn('id="tc-deals-prev"', home_html)
+        self.assertIn('id="tc-deals-next"', home_html)
         self.assertIn('href="/categories/"', home_html)
         self.assertIn("View All Categories", home_html)
 
@@ -1064,7 +1067,7 @@ class HomepageUIRedesignTests(TestCase):
         cat_section_html = cat_section_m.group(0)
         self.assertIn('class="tc-cat-fallback-icon"', cat_section_html)
         self.assertNotIn("tipsycart-logo.png", cat_section_html)
-        self.assertNotIn("Show All Categories (0)", cat_section_html)
+        self.assertNotIn("tc-cat-toggle-more", cat_section_html)
 
     def test_homepage_product_cards_render_cleanly_in_deals_and_explore_and_auth_navbar_preserved(self):
         home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
@@ -1072,8 +1075,17 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("25% OFF", home_html)
         self.assertIn("Regular Cleanser UI", home_html)
         self.assertIn('class="tc-card-add-btn"', home_html)
-        # Only one Explore rail should not duplicate id="tc-explore-rail"
+        # Explore rails share class without duplicate id="tc-explore-rail"
         self.assertNotIn('id="tc-explore-rail"', home_html)
+
+        from django.conf import settings
+        js_src = (settings.BASE_DIR / "Homepage" / "static" / "home" / "js" / "homepage_redesign.js").read_text(encoding="utf-8")
+        css_src = (settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "homepage_redesign.css").read_text(encoding="utf-8")
+        self.assertIn("prefers-reduced-motion", js_src)
+        self.assertIn("prefers-reduced-motion", css_src)
+        self.assertIn("focusin", js_src)
+        self.assertIn("createRailScroller", js_src)
+        self.assertIn("targetScrollLeft", js_src)
 
         self.client.force_login(self.staff_user)
         auth_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
@@ -1082,4 +1094,3 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn('id="nav-cart-btn"', auth_html)
         self.assertIn('Asha', auth_html)
         self.assertIn('/accounts/logout/', auth_html)
-

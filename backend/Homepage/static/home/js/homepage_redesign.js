@@ -1,56 +1,279 @@
 /**
  * TipsyCart Homepage Redesign Client Script
- * Handles hero carousel, horizontal scroll rails, deals countdown timer,
- * and Explore Categories tab switching.
+ * Handles accessible horizontal carousels (Category & Today's Deals with pause-on-interact),
+ * Explore Categories tab switching, deals countdown timer, and hero slider controls.
  */
 document.addEventListener("DOMContentLoaded", () => {
-    // 1. HORIZONTAL RAIL SCROLL HELPERS
-    function setupRailControls(railSelector, prevBtnSelector, nextBtnSelector, scrollStep = 320) {
-        const rail = document.querySelector(railSelector);
-        const prevBtn = document.querySelector(prevBtnSelector);
-        const nextBtn = document.querySelector(nextBtnSelector);
+    const prefersReducedMotion = Boolean(
+        window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+    const teardowns = [];
 
+    function getCardStep(rail, itemSelector, fallbackStep) {
+        const firstCard = itemSelector ? rail.querySelector(itemSelector) : rail.firstElementChild;
+        if (!firstCard) return fallbackStep;
+        const rect = firstCard.getBoundingClientRect();
+        const gap = parseFloat(window.getComputedStyle(rail).gap) || 14;
+        return rect.width > 0 ? Math.round(rect.width + gap) : fallbackStep;
+    }
+
+    /**
+     * Stateful target-accumulating rail scroller using a single requestAnimationFrame glide
+     * so rapid repeated clicks in either direction accumulate reliably and never stall or wrap mid-burst.
+     */
+    function createRailScroller(rail, itemSelector, fallbackStep) {
+        const DURATION_MS = 280;
+        let targetScrollLeft = rail.scrollLeft;
+        let startScrollLeft = rail.scrollLeft;
+        let startTime = 0;
+        let rafId = null;
+        let isProgrammatic = false;
+
+        function cancelProgrammatic() {
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+            isProgrammatic = false;
+            rail.style.scrollBehavior = "";
+            rail.style.scrollSnapType = "";
+        }
+
+        function easeOutCubic(t) {
+            return 1 - Math.pow(1 - t, 3);
+        }
+
+        function animateFrame(now) {
+            if (!isProgrammatic || !document.contains(rail)) {
+                cancelProgrammatic();
+                return;
+            }
+            const elapsed = now - startTime;
+            const progress = DURATION_MS > 0 ? Math.min(1, elapsed / DURATION_MS) : 1;
+            const eased = easeOutCubic(progress);
+            rail.scrollLeft = startScrollLeft + (targetScrollLeft - startScrollLeft) * eased;
+
+            if (progress < 1) {
+                rafId = requestAnimationFrame(animateFrame);
+            } else {
+                rail.scrollLeft = targetScrollLeft;
+                cancelProgrammatic();
+            }
+        }
+
+        function step(direction) {
+            const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
+            if (maxScroll <= 4) return;
+
+            const stepSize = getCardStep(rail, itemSelector, fallbackStep);
+            const wasProgrammatic = isProgrammatic;
+            const base = wasProgrammatic ? targetScrollLeft : rail.scrollLeft;
+
+            let nextTarget;
+            if (direction > 0) {
+                if (!wasProgrammatic && base >= maxScroll - 8) {
+                    nextTarget = 0;
+                } else {
+                    nextTarget = Math.min(maxScroll, base + stepSize);
+                    if (maxScroll - nextTarget <= 6) nextTarget = maxScroll;
+                }
+            } else {
+                if (!wasProgrammatic && base <= 4) {
+                    nextTarget = maxScroll;
+                } else {
+                    nextTarget = Math.max(0, base - stepSize);
+                    if (nextTarget <= 6) nextTarget = 0;
+                }
+            }
+
+            targetScrollLeft = nextTarget;
+
+            if (prefersReducedMotion) {
+                cancelProgrammatic();
+                rail.scrollLeft = targetScrollLeft;
+                return;
+            }
+
+            startScrollLeft = rail.scrollLeft;
+            startTime = performance.now();
+            isProgrammatic = true;
+            rail.style.scrollBehavior = "auto";
+            rail.style.scrollSnapType = "none";
+
+            if (rafId === null) {
+                rafId = requestAnimationFrame(animateFrame);
+            }
+        }
+
+        return {
+            step,
+            cancelProgrammatic,
+            teardown: cancelProgrammatic
+        };
+    }
+
+    /**
+     * Accessible, leak-free horizontal carousel controller without cloned DOM nodes.
+     */
+    function setupCarousel({ railSelector, prevBtnSelector, nextBtnSelector, itemSelector, fallbackStep, autoAdvanceMs = 0 }) {
+        const rail = document.querySelector(railSelector);
         if (!rail) return;
 
-        if (prevBtn) {
-            prevBtn.addEventListener("click", (e) => {
-                e.preventDefault();
-                rail.scrollBy({ left: -scrollStep, behavior: "smooth" });
-            });
+        const scroller = createRailScroller(rail, itemSelector, fallbackStep);
+        const prevBtn = prevBtnSelector ? document.querySelector(prevBtnSelector) : null;
+        const nextBtn = nextBtnSelector ? document.querySelector(nextBtnSelector) : null;
+
+        let autoTimer = null;
+        let cooldownTimer = null;
+        let isHovered = false;
+        let isFocused = false;
+        let isInteracting = false;
+
+        function pauseTemporarily(delayMs = 4500) {
+            isInteracting = true;
+            if (cooldownTimer) clearTimeout(cooldownTimer);
+            cooldownTimer = setTimeout(() => {
+                isInteracting = false;
+            }, delayMs);
         }
-        if (nextBtn) {
-            nextBtn.addEventListener("click", (e) => {
-                e.preventDefault();
-                rail.scrollBy({ left: scrollStep, behavior: "smooth" });
-            });
+
+        function handlePrev(e) {
+            e.preventDefault();
+            pauseTemporarily();
+            scroller.step(-1);
         }
+
+        function handleNext(e) {
+            e.preventDefault();
+            pauseTemporarily();
+            scroller.step(1);
+        }
+
+        function handleRailKeydown(e) {
+            if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                pauseTemporarily();
+                scroller.step(-1);
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                pauseTemporarily();
+                scroller.step(1);
+            }
+        }
+
+        function onMouseEnter() { isHovered = true; }
+        function onMouseLeave() { isHovered = false; }
+        function onFocusIn() { isFocused = true; }
+        function onFocusOut(e) {
+            if (!rail.contains(e.relatedTarget) && e.relatedTarget !== prevBtn && e.relatedTarget !== nextBtn) {
+                isFocused = false;
+            }
+        }
+        function onTouchOrWheel() {
+            scroller.cancelProgrammatic();
+            pauseTemporarily(4500);
+        }
+
+        prevBtn?.addEventListener("click", handlePrev);
+        nextBtn?.addEventListener("click", handleNext);
+        rail.addEventListener("keydown", handleRailKeydown);
+        rail.addEventListener("mouseenter", onMouseEnter);
+        rail.addEventListener("mouseleave", onMouseLeave);
+        rail.addEventListener("focusin", onFocusIn);
+        rail.addEventListener("focusout", onFocusOut);
+        rail.addEventListener("touchstart", onTouchOrWheel, { passive: true });
+        rail.addEventListener("pointerdown", onTouchOrWheel, { passive: true });
+        rail.addEventListener("wheel", onTouchOrWheel, { passive: true });
+
+        if (autoAdvanceMs > 0 && !prefersReducedMotion) {
+            autoTimer = setInterval(() => {
+                if (!document.contains(rail)) {
+                    clearInterval(autoTimer);
+                    autoTimer = null;
+                    return;
+                }
+                if (document.hidden || isHovered || isFocused || isInteracting) return;
+                if (rail.scrollWidth <= rail.clientWidth + 8) return;
+                scroller.step(1);
+            }, autoAdvanceMs);
+        }
+
+        teardowns.push(() => {
+            if (autoTimer) clearInterval(autoTimer);
+            if (cooldownTimer) clearTimeout(cooldownTimer);
+            scroller.teardown();
+            prevBtn?.removeEventListener("click", handlePrev);
+            nextBtn?.removeEventListener("click", handleNext);
+            rail.removeEventListener("keydown", handleRailKeydown);
+            rail.removeEventListener("mouseenter", onMouseEnter);
+            rail.removeEventListener("mouseleave", onMouseLeave);
+            rail.removeEventListener("focusin", onFocusIn);
+            rail.removeEventListener("focusout", onFocusOut);
+            rail.removeEventListener("touchstart", onTouchOrWheel);
+            rail.removeEventListener("pointerdown", onTouchOrWheel);
+            rail.removeEventListener("wheel", onTouchOrWheel);
+        });
     }
 
-    // Connect horizontal product rails
-    setupRailControls("#tc-deals-rail", "#tc-deals-prev", "#tc-deals-next", 320);
+    // 1. Category & Today's Deals Carousels
+    setupCarousel({
+        railSelector: "#tc-category-rail",
+        prevBtnSelector: "#tc-cat-prev",
+        nextBtnSelector: "#tc-cat-next",
+        itemSelector: ".tc-cat-card-item",
+        fallbackStep: 172,
+        autoAdvanceMs: 3200
+    });
 
+    setupCarousel({
+        railSelector: "#tc-deals-rail",
+        prevBtnSelector: "#tc-deals-prev",
+        nextBtnSelector: "#tc-deals-next",
+        itemSelector: ".tc-product-card-wrap",
+        fallbackStep: 244,
+        autoAdvanceMs: 3600
+    });
+
+    // Explore Top Categories active-tab rail controls (shares queued target scrolling)
     const explorePrevBtn = document.querySelector("#tc-explore-prev");
     const exploreNextBtn = document.querySelector("#tc-explore-next");
-    if (explorePrevBtn) {
-        explorePrevBtn.addEventListener("click", (e) => {
-            e.preventDefault();
-            const activeRail = document.querySelector(".tc-explore-panel.active .tc-explore-rail");
-            activeRail?.scrollBy({ left: -340, behavior: "smooth" });
-        });
+    const exploreScrollers = new WeakMap();
+
+    function getActiveExploreScroller() {
+        const activeRail = document.querySelector(".tc-explore-panel.active .tc-explore-rail");
+        if (!activeRail) return null;
+        let scroller = exploreScrollers.get(activeRail);
+        if (!scroller) {
+            scroller = createRailScroller(activeRail, ".tc-product-card-wrap", 244);
+            const onManualScroll = () => scroller.cancelProgrammatic();
+            activeRail.addEventListener("touchstart", onManualScroll, { passive: true });
+            activeRail.addEventListener("pointerdown", onManualScroll, { passive: true });
+            activeRail.addEventListener("wheel", onManualScroll, { passive: true });
+            teardowns.push(() => {
+                scroller.teardown();
+                activeRail.removeEventListener("touchstart", onManualScroll);
+                activeRail.removeEventListener("pointerdown", onManualScroll);
+                activeRail.removeEventListener("wheel", onManualScroll);
+            });
+            exploreScrollers.set(activeRail, scroller);
+        }
+        return scroller;
     }
-    if (exploreNextBtn) {
-        exploreNextBtn.addEventListener("click", (e) => {
-            e.preventDefault();
-            const activeRail = document.querySelector(".tc-explore-panel.active .tc-explore-rail");
-            activeRail?.scrollBy({ left: 340, behavior: "smooth" });
-        });
-    }
+
+    explorePrevBtn?.addEventListener("click", (e) => {
+        e.preventDefault();
+        getActiveExploreScroller()?.step(-1);
+    });
+    exploreNextBtn?.addEventListener("click", (e) => {
+        e.preventDefault();
+        getActiveExploreScroller()?.step(1);
+    });
 
     if (window.syncAllCardSteppers) {
         window.syncAllCardSteppers();
     }
 
-    // 2. TODAY'S DEALS COUNTDOWN TIMER (ADMIN-CONTROLLED & DYNAMIC)
+    // 2. Today's Deals Countdown Timer
     const countdownEl = document.getElementById("tc-deals-countdown");
     if (countdownEl) {
         const badgeEl = countdownEl.closest(".tc-countdown-badge");
@@ -64,12 +287,11 @@ document.addEventListener("DOMContentLoaded", () => {
             if (dealsMode === "fixed_datetime" && dealsEndStr) {
                 targetTime = new Date(dealsEndStr);
             } else {
-                // Default: Daily midnight reset
                 targetTime = new Date(now);
                 targetTime.setHours(24, 0, 0, 0);
             }
 
-            let diffMs = targetTime - now;
+            const diffMs = targetTime - now;
             if (diffMs <= 0) {
                 countdownEl.textContent = "00 : 00 : 00";
                 return;
@@ -80,20 +302,18 @@ document.addEventListener("DOMContentLoaded", () => {
             const hours = Math.floor((totalSec % 86400) / 3600);
             const minutes = Math.floor((totalSec % 3600) / 60);
             const seconds = totalSec % 60;
-
             const pad = (n) => String(n).padStart(2, "0");
 
-            if (days > 0) {
-                countdownEl.textContent = `${days}d : ${pad(hours)}h : ${pad(minutes)}m : ${pad(seconds)}s`;
-            } else {
-                countdownEl.textContent = `${pad(hours)} : ${pad(minutes)} : ${pad(seconds)}`;
-            }
+            countdownEl.textContent = days > 0
+                ? `${days}d : ${pad(hours)}h : ${pad(minutes)}m : ${pad(seconds)}s`
+                : `${pad(hours)} : ${pad(minutes)} : ${pad(seconds)}`;
         }
         updateCountdown();
-        setInterval(updateCountdown, 1000);
+        const countdownTimer = setInterval(updateCountdown, 1000);
+        teardowns.push(() => clearInterval(countdownTimer));
     }
 
-    // 3. EXPLORE CATEGORIES TAB SWITCHING
+    // 3. Explore Categories Tab Switching
     const tabChips = document.querySelectorAll(".tc-tab-chip");
     const explorePanels = document.querySelectorAll(".tc-explore-panel");
     const viewAllLink = document.querySelector(".tc-explore-view-all");
@@ -106,99 +326,20 @@ document.addEventListener("DOMContentLoaded", () => {
             chip.classList.add("active");
 
             explorePanels.forEach(panel => {
-                if (panel.getAttribute("data-panel-slug") === targetSlug) {
-                    panel.classList.add("active");
-                } else {
-                    panel.classList.remove("active");
-                }
+                panel.classList.toggle("active", panel.getAttribute("data-panel-slug") === targetSlug);
             });
 
             if (viewAllLink && targetSlug) {
                 viewAllLink.href = `/shop/?category=${encodeURIComponent(targetSlug)}`;
             }
 
-            // Sync any cart steppers in newly revealed panel
             if (window.syncAllCardSteppers) {
                 window.syncAllCardSteppers();
             }
         });
     });
 
-    // 4. HERO SLIDER LOGIC (IF MULTIPLE BANNERS)
-    const heroSlider = document.querySelector(".tc-hero-slider");
-    if (heroSlider) {
-        const slides = heroSlider.querySelectorAll(".tc-hero-slide");
-        const dots = document.querySelectorAll(".tc-hero-dot");
-        const prevArrow = document.querySelector(".tc-hero-prev");
-        const nextArrow = document.querySelector(".tc-hero-next");
-        let currentIndex = 0;
-        let autoPlayTimer = null;
-
-        function showSlide(index) {
-            if (!slides.length) return;
-            if (index < 0) index = slides.length - 1;
-            if (index >= slides.length) index = 0;
-            currentIndex = index;
-
-            slides.forEach((slide, i) => {
-                slide.style.display = i === currentIndex ? "flex" : "none";
-            });
-
-            dots.forEach((dot, i) => {
-                dot.classList.toggle("active", i === currentIndex);
-            });
-        }
-
-        if (slides.length > 1) {
-            showSlide(0);
-
-            if (prevArrow) {
-                prevArrow.addEventListener("click", () => {
-                    clearInterval(autoPlayTimer);
-                    showSlide(currentIndex - 1);
-                    startAutoPlay();
-                });
-            }
-            if (nextArrow) {
-                nextArrow.addEventListener("click", () => {
-                    clearInterval(autoPlayTimer);
-                    showSlide(currentIndex + 1);
-                    startAutoPlay();
-                });
-            }
-            dots.forEach((dot, i) => {
-                dot.addEventListener("click", () => {
-                    clearInterval(autoPlayTimer);
-                    showSlide(i);
-                    startAutoPlay();
-                });
-            });
-
-            function startAutoPlay() {
-                autoPlayTimer = setInterval(() => {
-                    showSlide(currentIndex + 1);
-                }, 6000);
-            }
-            startAutoPlay();
-        }
-    }
-
-    // 5. MOBILE CATEGORY "VIEW ALL / SHOW LESS" TOGGLE
-    const catToggleBtn = document.getElementById("tc-cat-toggle-more");
-    const catRail = document.getElementById("tc-category-rail");
-    if (catToggleBtn && catRail) {
-        catToggleBtn.addEventListener("click", () => {
-            const isExpanded = catRail.classList.toggle("tc-show-all-mobile");
-            const textSpan = catToggleBtn.querySelector(".tc-cat-more-text");
-            const arrowSpan = catToggleBtn.querySelector(".tc-cat-more-arrow");
-            if (isExpanded) {
-                if (textSpan) textSpan.textContent = "Show Less Categories";
-                if (arrowSpan) arrowSpan.textContent = "↑";
-            } else {
-                const total = catRail.querySelectorAll(".tc-cat-card-item").length;
-                if (textSpan) textSpan.textContent = `Show All Categories (${total})`;
-                if (arrowSpan) arrowSpan.textContent = "↓";
-            }
-        });
-    }
+    window.addEventListener("pagehide", () => {
+        teardowns.forEach((fn) => fn());
+    }, { once: true });
 });
