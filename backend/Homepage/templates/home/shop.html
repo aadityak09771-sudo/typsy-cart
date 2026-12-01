@@ -96,7 +96,7 @@
             <a href="/shop/" style="color: #64748b; text-decoration: none; font-weight: 600;">Shop</a>
             {% if selected_category %}
             <span style="color: #cbd5e1;">/</span>
-            <a href="/shop/?category={{ selected_category.slug }}" style="color: #64748b; text-decoration: none; font-weight: 600;">{{ selected_category.name }}</a>
+            <a href="/shop/?category={{ selected_category.slug|lower }}" style="color: #64748b; text-decoration: none; font-weight: 600;">{{ selected_category.name }}</a>
             {% endif %}
             {% if selected_subcategory %}
             <span style="color: #cbd5e1;">/</span>
@@ -117,16 +117,16 @@
             <a href="/shop/" class="tc-ssr-cat-pill {% if not selected_category %}active{% endif %}">All Categories</a>
             {% for cat in categories_list %}
                 {% if cat.slug %}
-                <a href="/shop/?category={{ cat.slug }}" class="tc-ssr-cat-pill {% if selected_category and selected_category.id == cat.id %}active{% endif %}">{{ cat.name }}</a>
+                <a href="/shop/?category={{ cat.slug|lower }}" class="tc-ssr-cat-pill {% if selected_category and selected_category.id == cat.id %}active{% endif %}">{{ cat.name }}</a>
                 {% endif %}
             {% endfor %}
         </nav>
 
         {% if selected_category and subcategories_for_selected %}
         <nav class="tc-ssr-subcat-nav" aria-label="Browse {{ selected_category.name }} Subcategories">
-            <a href="/shop/?category={{ selected_category.slug }}" class="tc-ssr-subcat-pill {% if not selected_subcategory %}active{% endif %}">All {{ selected_category.name }}</a>
+            <a href="/shop/?category={{ selected_category.slug|lower }}" class="tc-ssr-subcat-pill {% if not selected_subcategory %}active{% endif %}">All {{ selected_category.name }}</a>
             {% for sub in subcategories_for_selected %}
-                <a href="/shop/?category={{ selected_category.slug }}&subcategory={{ sub.slug }}" class="tc-ssr-subcat-pill {% if selected_subcategory and selected_subcategory.id == sub.id %}active{% endif %}">{{ sub.name }}</a>
+                <a href="/shop/?category={{ selected_category.slug|lower }}&subcategory={{ sub.slug|lower }}" class="tc-ssr-subcat-pill {% if selected_subcategory and selected_subcategory.slug|lower == sub.slug|lower %}active{% endif %}">{{ sub.name }}</a>
             {% endfor %}
         </nav>
         {% endif %}

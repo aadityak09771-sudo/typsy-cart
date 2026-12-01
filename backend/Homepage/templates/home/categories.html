@@ -16,7 +16,7 @@ Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, inc
 {% endblock %}
 
 {% block content %}
-<main class="tc-categories-page">
+<div class="tc-categories-page">
     <section class="tc-home-categories" id="categories-section">
         <div class="tc-home-category-container">
             <div class="tc-home-category-intro">
@@ -27,9 +27,9 @@ Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, inc
 
             <div class="tc-home-category-grid">
                 {% for cat in categories_list %}
-                <article class="tc-home-category-card tc-cat-card-{{ cat.slug|default:'default' }}">
+                <article class="tc-home-category-card tc-cat-card-{{ cat.slug|lower|default:'default' }}">
                     <div class="tc-cat-card-body">
-                        <div class="tc-cat-icon-badge tc-badge-{{ cat.slug|default:'default' }}" aria-hidden="true">
+                        <div class="tc-cat-icon-badge tc-badge-{{ cat.slug|lower|default:'default' }}" aria-hidden="true">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
                                 <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -37,9 +37,9 @@ Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, inc
                             </svg>
                         </div>
                         <h2 class="tc-cat-title">{{ cat.name }}</h2>
-                        <p class="tc-cat-desc">{{ cat.description|default:"Browse available products in this category for online ordering in Kanpur." }}</p>
+                        <p class="tc-cat-desc">{{ cat.clean_description|default:"Browse available products in this category for online ordering in Kanpur." }}</p>
 
-                        <a href="/shop/?category={{ cat.slug }}" class="tc-cat-btn">
+                        <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-btn">
                             <span>Shop {{ cat.name }}</span>
                             <span class="tc-cat-btn-arrow">→</span>
                         </a>
@@ -54,7 +54,7 @@ Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, inc
             </div>
         </div>
     </section>
-</main>
+</div>
 {% endblock %}
 
 {% block extra_js %}

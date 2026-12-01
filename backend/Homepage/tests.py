@@ -564,3 +564,240 @@ class StageBSEOAndGEOTests(TestCase):
         for private_login in ["/admin/login/", "/driver/login/", "/accounts/login/"]:
             resp = self.client.get(private_login, HTTP_HOST="tipsycart.in")
             self.assertIn(resp.status_code, (200, 302), f"Unexpected status for {private_login}")
+
+
+class AuditFixRegressionTests(TestCase):
+    def setUp(self):
+        self.cat_main = Category.objects.create(
+            name="Plastic Audit",
+            slug="plastic-audit",
+            description='Explore **Tipsy Cart’s** durable containers "available for online order."',
+            is_active=True,
+            display_order=1,
+        )
+        self.cat_fresh = Category.objects.create(
+            name="Fresh Cuts Audit",
+            slug="fresh-cuts-audit",
+            description='"Hygienically cleaned items delivered chilled in 15 minutes."',
+            is_active=True,
+            display_order=2,
+        )
+        self.cat_empty = Category.objects.create(
+            name="Soft Drinks Empty Audit",
+            slug="soft-drinks-empty-audit",
+            is_active=True,
+            display_order=3,
+        )
+
+        # Duplicate subcategory slug pair within the same category
+        self.sub_rack_a = Subcategory.objects.create(
+            category=self.cat_main,
+            name="STORAGE RACK AUDIT",
+            slug="storage-rack-audit",
+            is_active=True,
+            display_order=1,
+        )
+        self.sub_rack_b = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Storage Racks Audit",
+            slug="storage-rack-audit",
+            description="Multipurpose plastic storage rack organizer.",
+            is_active=True,
+            display_order=2,
+        )
+
+        # Case-collision pair
+        self.sub_util_upper = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Aristo Utility Basket",
+            slug="Utility-basket-audit",
+            is_active=True,
+            display_order=3,
+        )
+        self.sub_util_lower = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Utility Basket Audit",
+            slug="utility-basket-audit",
+            is_active=True,
+            display_order=4,
+        )
+
+        # Empty subcategory under populated category
+        self.sub_empty = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Empty Sub Audit",
+            slug="empty-sub-audit",
+            is_active=True,
+            display_order=5,
+        )
+
+        # Products assigned across BOTH duplicate subcategory rows and utility-basket
+        self.p1 = Product.objects.create(
+            name="Rack Item A",
+            category=self.cat_main.name,
+            category_ref=self.cat_main,
+            subcategory=self.sub_rack_a.name,
+            subcategory_ref=self.sub_rack_a,
+            price=Decimal("299.00"),
+            stock=5,
+            is_active=True,
+            is_available=True,
+            description="**Description:** Clean stackable rack.",
+        )
+        self.p2 = Product.objects.create(
+            name="Rack Item B",
+            category=self.cat_main.name,
+            category_ref=self.cat_main,
+            subcategory=self.sub_rack_b.name,
+            subcategory_ref=self.sub_rack_b,
+            price=Decimal("399.00"),
+            stock=5,
+            is_active=True,
+            is_available=True,
+            description=": Sleek multi-tier organizer shelf.",
+        )
+        self.p_util = Product.objects.create(
+            name="Utility Basket Product",
+            category=self.cat_main.name,
+            category_ref=self.cat_main,
+            subcategory=self.sub_util_lower.name,
+            subcategory_ref=self.sub_util_lower,
+            price=Decimal("150.00"),
+            stock=4,
+            is_active=True,
+            is_available=True,
+        )
+        self.p_fresh = Product.objects.create(
+            name="Fresh Cuts Item",
+            category=self.cat_fresh.name,
+            category_ref=self.cat_fresh,
+            price=Decimal("240.00"),
+            stock=8,
+            is_active=True,
+            is_available=True,
+            description="Fresh, antibiotic-free cuts chilled at 0–4°C and delivered in 15 minutes.",
+        )
+
+    def _parse_locs(self, xml_bytes):
+        root = ET.fromstring(xml_bytes)
+        ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+        return [elem.text for elem in root.findall("sm:url/sm:loc", ns) if elem.text]
+
+    def test_sitemap_deduplicates_subcategories_and_excludes_empty_until_populated(self):
+        resp = self.client.get("/sitemap.xml", HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp.status_code, 200)
+        locs = self._parse_locs(resp.content)
+
+        # No duplicate URLs anywhere in sitemap
+        self.assertEqual(len(locs), len(set(locs)), f"Duplicate URLs found in sitemap: {locs}")
+
+        # Populated category & merged duplicate subcategory appear exactly once
+        self.assertEqual(
+            locs.count("https://tipsycart.in/shop/?category=plastic-audit&subcategory=storage-rack-audit"),
+            1,
+        )
+        # Case collision normalizes to lowercase once
+        self.assertEqual(
+            locs.count("https://tipsycart.in/shop/?category=plastic-audit&subcategory=utility-basket-audit"),
+            1,
+        )
+        self.assertNotIn(
+            "https://tipsycart.in/shop/?category=plastic-audit&subcategory=Utility-basket-audit",
+            locs,
+        )
+
+        # Empty category & empty subcategory excluded from sitemap
+        self.assertNotIn("https://tipsycart.in/shop/?category=soft-drinks-empty-audit", locs)
+        self.assertNotIn(
+            "https://tipsycart.in/shop/?category=plastic-audit&subcategory=empty-sub-audit",
+            locs,
+        )
+
+        # Adding a product dynamically brings the empty category back into sitemap & index, follow
+        Product.objects.create(
+            name="Newly Added Soft Drink",
+            category=self.cat_empty.name,
+            category_ref=self.cat_empty,
+            price=Decimal("40.00"),
+            stock=10,
+            is_active=True,
+            is_available=True,
+        )
+        locs_after = self._parse_locs(self.client.get("/sitemap.xml", HTTP_HOST="tipsycart.in").content)
+        self.assertIn("https://tipsycart.in/shop/?category=soft-drinks-empty-audit", locs_after)
+        shop_now_populated = self.client.get(
+            "/shop/?category=soft-drinks-empty-audit",
+            HTTP_HOST="tipsycart.in",
+        ).content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="index, follow">', shop_now_populated)
+
+    def test_shop_merges_duplicate_subcategories_normalizes_canonical_and_noindex_empty(self):
+        # Visiting duplicate slug returns products from BOTH rows & deduplicated pill nav
+        rack_resp = self.client.get(
+            "/shop/?category=plastic-audit&subcategory=storage-rack-audit",
+            HTTP_HOST="tipsycart.in",
+        )
+        rack_html = rack_resp.content.decode("utf-8")
+        self.assertEqual(rack_resp.status_code, 200)
+        self.assertIn('<meta name="robots" content="index, follow">', rack_html)
+        self.assertIn("Rack Item A", rack_html)
+        self.assertIn("Rack Item B", rack_html)
+        sub_nav_m = re.search(r'<nav class="tc-ssr-subcat-nav".*?</nav>', rack_html, re.S)
+        self.assertIsNotNone(sub_nav_m)
+        self.assertEqual(sub_nav_m.group(0).count("subcategory=storage-rack-audit"), 1)
+
+        # Mixed-case request resolves product & emits lowercase canonical
+        util_resp = self.client.get(
+            "/shop/?category=plastic-audit&subcategory=Utility-basket-audit",
+            HTTP_HOST="tipsycart.in",
+        )
+        util_html = util_resp.content.decode("utf-8")
+        self.assertIn("Utility Basket Product", util_html)
+        self.assertIn(
+            '<link rel="canonical" href="https://tipsycart.in/shop/?category=plastic-audit&amp;subcategory=utility-basket-audit">',
+            util_html,
+        )
+
+        # Empty category & empty subcategory get HTTP 200 + noindex, follow
+        empty_cat_html = self.client.get(
+            "/shop/?category=soft-drinks-empty-audit",
+            HTTP_HOST="tipsycart.in",
+        ).content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', empty_cat_html)
+
+        empty_sub_html = self.client.get(
+            "/shop/?category=plastic-audit&subcategory=empty-sub-audit",
+            HTTP_HOST="tipsycart.in",
+        ).content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', empty_sub_html)
+
+    def test_html_main_landmark_and_render_time_seo_copy_sanitization(self):
+        # Exactly one <main> landmark across categories & policy templates
+        for path in ["/categories/", "/privacy-policy/", "/shipping-delivery/", "/terms-conditions/"]:
+            html = self.client.get(path, HTTP_HOST="tipsycart.in").content.decode("utf-8")
+            self.assertEqual(len(re.findall(r"<main\b", html)), 1, f"Nested <main> in {path}")
+            self.assertEqual(len(re.findall(r"</main>", html)), 1, f"Extra </main> in {path}")
+
+        # Outdated search fallback removed
+        search_html = self.client.get("/search/?q=rack", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn("Fast doorstep delivery", search_html)
+        self.assertIn('<meta name="robots" content="noindex, follow">', search_html)
+
+        # Markdown, stray punctuation, and unverified time claims sanitized without DB writes
+        plastic_html = self.client.get("/shop/?category=plastic-audit", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn("**Tipsy", plastic_html)
+
+        fresh_cat_html = self.client.get("/shop/?category=fresh-cuts-audit", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn("15 minutes", fresh_cat_html)
+
+        p1_html = self.client.get(f"/product/{self.p1.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn("**Description:**", p1_html)
+        self.assertIn("Clean stackable rack.", p1_html)
+
+        p2_html = self.client.get(f"/product/{self.p2.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn(": Sleek multi-tier", p2_html)
+        self.assertIn("Sleek multi-tier organizer shelf.", p2_html)
+
+        pf_html = self.client.get(f"/product/{self.p_fresh.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn("15 minutes", pf_html)
+        self.assertNotIn("0–4°C", pf_html)

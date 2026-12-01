@@ -20,7 +20,9 @@ from .seo_utils import (
     PRIMARY_STATE,
     SUPPORT_EMAIL,
     build_product_seo,
+    clean_seo_copy,
     to_json_ld,
+    trim_seo_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -360,12 +362,15 @@ def categories(request):
         logger.exception("Error fetching categories: %s", e)
         categories_list = []
 
+    for cat in categories_list:
+        cat.clean_description = clean_seo_copy(cat.description)
+
     item_list = [
         {
             "@type": "ListItem",
             "position": idx,
             "name": cat.name,
-            "url": f"{base_url}/shop/?category={cat.slug}",
+            "url": f"{base_url}/shop/?category={cat.slug.lower()}",
         }
         for idx, cat in enumerate(categories_list, start=1)
         if cat.slug
@@ -427,14 +432,21 @@ def shop(request):
 
         selected_category = None
         selected_subcategory = None
+        matching_subcategories = []
         if category_slug and category_slug != "all":
             selected_category = Category.objects.filter(slug__iexact=category_slug, is_active=True).first()
         if subcategory_slug and subcategory_slug != "all":
             sub_qs = Subcategory.objects.filter(slug__iexact=subcategory_slug, is_active=True).select_related("category")
             if selected_category:
-                selected_subcategory = sub_qs.filter(category=selected_category).first() or sub_qs.first()
+                matching_subcategories = list(sub_qs.filter(category=selected_category)) or list(sub_qs)
             else:
-                selected_subcategory = sub_qs.first()
+                matching_subcategories = list(sub_qs)
+            if matching_subcategories:
+                # Prefer a matching row with descriptive copy for metadata consistency
+                selected_subcategory = next(
+                    (s for s in matching_subcategories if (s.description or "").strip()),
+                    matching_subcategories[0],
+                )
             if selected_subcategory and not selected_category and selected_subcategory.category.is_active:
                 selected_category = selected_subcategory.category
 
@@ -454,7 +466,7 @@ def shop(request):
 
         if selected_category:
             cat_filter = Q(category_ref=selected_category) | Q(category__iexact=selected_category.name)
-            if selected_category.slug == "period-care":
+            if selected_category.slug.lower() == "period-care":
                 cat_filter |= (
                     Q(subcategory__icontains="period")
                     | Q(subcategory__icontains="menstrual")
@@ -470,10 +482,12 @@ def shop(request):
                 Q(category_ref__slug__iexact=category_slug) | Q(category__iexact=clean_cat)
             )
 
-        if selected_subcategory:
-            products_qs = products_qs.filter(
-                Q(subcategory_ref=selected_subcategory) | Q(subcategory__iexact=selected_subcategory.name)
-            )
+        if matching_subcategories:
+            sub_filter = Q(subcategory_ref__in=matching_subcategories)
+            for sub_obj in matching_subcategories:
+                if sub_obj.name:
+                    sub_filter |= Q(subcategory__iexact=sub_obj.name)
+            products_qs = products_qs.filter(sub_filter)
         elif subcategory_slug and subcategory_slug != "all":
             clean_sub = subcategory_slug.replace("-", " ")
             products_qs = products_qs.filter(
@@ -509,9 +523,19 @@ def shop(request):
 
         subcategories_for_selected = []
         if selected_category:
-            subcategories_for_selected = [
-                sub for sub in selected_category.subcategories.all() if sub.is_active and sub.slug
-            ]
+            # Deduplicate subcategory pills case-insensitively by slug (keep order, prefer populated/described row)
+            deduped_by_slug = {}
+            for sub in selected_category.subcategories.all():
+                if not sub.is_active or not sub.slug:
+                    continue
+                slug_key = sub.slug.lower()
+                sub.normalized_slug = slug_key
+                existing = deduped_by_slug.get(slug_key)
+                if existing is None:
+                    deduped_by_slug[slug_key] = sub
+                elif not (existing.description or "").strip() and (sub.description or "").strip():
+                    deduped_by_slug[slug_key] = sub
+            subcategories_for_selected = list(deduped_by_slug.values())
 
     except Exception as e:
         logger.exception("Error fetching products for shop page: %s", e)
@@ -523,17 +547,24 @@ def shop(request):
         ssr_products = []
         total_products_count = 0
 
-    # Dynamic SEO metadata, H1, intro copy, canonical, and robots rules
+    # Dynamic SEO metadata, H1, intro copy, canonical (lowercase slugs), and robots rules
     has_sort_or_search = bool(search_query or (sort and sort != "default"))
+    is_empty_filter = bool((selected_category or selected_subcategory) and total_products_count == 0)
+    should_noindex = bool(has_sort_or_search or is_empty_filter)
+
     base_shop_path = "/shop/"
     query_parts = []
     if selected_category and selected_category.slug:
-        query_parts.append(f"category={selected_category.slug}")
+        cat_slug_canon = selected_category.slug.lower()
+        query_parts.append(f"category={cat_slug_canon}")
         if selected_subcategory and selected_subcategory.slug:
-            query_parts.append(f"subcategory={selected_subcategory.slug}")
+            sub_slug_canon = selected_subcategory.slug.lower()
+            query_parts.append(f"subcategory={sub_slug_canon}")
     elif selected_subcategory and selected_subcategory.slug:
-        query_parts.append(f"category={selected_subcategory.category.slug}")
-        query_parts.append(f"subcategory={selected_subcategory.slug}")
+        cat_slug_canon = selected_subcategory.category.slug.lower()
+        sub_slug_canon = selected_subcategory.slug.lower()
+        query_parts.append(f"category={cat_slug_canon}")
+        query_parts.append(f"subcategory={sub_slug_canon}")
 
     clean_category_url = f"{base_url}{base_shop_path}" + (f"?{'&'.join(query_parts)}" if query_parts else "")
     page_num = page_obj.number if page_obj else 1
@@ -549,36 +580,44 @@ def shop(request):
         cat_label = selected_category.name if selected_category else selected_subcategory.category.name
         page_h1 = f"{selected_subcategory.name} Online in {PRIMARY_CITY}"
         seo_title = f"{selected_subcategory.name} — {cat_label} in {PRIMARY_CITY} | {BRAND_NAME}"
-        raw_sub_desc = (selected_subcategory.description or "").strip()
-        if raw_sub_desc:
-            category_intro = raw_sub_desc
-            seo_description = f"Shop {selected_subcategory.name} in {PRIMARY_CITY} on {BRAND_NAME}. {raw_sub_desc[:120]}"
+        cleaned_sub_desc = clean_seo_copy(selected_subcategory.description)
+        if cleaned_sub_desc:
+            category_intro = cleaned_sub_desc
+            seo_description = trim_seo_text(
+                f"Shop {selected_subcategory.name} in {PRIMARY_CITY} on {BRAND_NAME}. {cleaned_sub_desc}",
+                max_len=160,
+            )
         else:
             category_intro = (
                 f"Browse {total_products_count} product(s) in {selected_subcategory.name} under {cat_label} "
                 f"available for online ordering in {PRIMARY_CITY}, {PRIMARY_STATE} via {BRAND_NAME}."
             )
-            seo_description = (
+            seo_description = trim_seo_text(
                 f"Order {selected_subcategory.name} online in {PRIMARY_CITY} from {cat_label} on {BRAND_NAME}. "
-                f"Explore {total_products_count} available product(s) on our website."
+                f"Explore {total_products_count} available product(s) on our website.",
+                max_len=160,
             )
     elif selected_category:
         page_h1 = f"{selected_category.name} Online in {PRIMARY_CITY}"
         seo_title = f"{selected_category.name} Online in {PRIMARY_CITY} | {BRAND_NAME}"
-        raw_cat_desc = (selected_category.description or "").strip()
+        cleaned_cat_desc = clean_seo_copy(selected_category.description)
         sub_names = [s.name for s in subcategories_for_selected[:5]]
         sub_summary = f" Explore subcategories including {', '.join(sub_names)}." if sub_names else ""
-        if raw_cat_desc:
-            category_intro = f"{raw_cat_desc}{sub_summary}"
-            seo_description = f"Shop {selected_category.name} online in {PRIMARY_CITY} on {BRAND_NAME}. {raw_cat_desc[:115]}"
+        if cleaned_cat_desc:
+            category_intro = f"{cleaned_cat_desc}{sub_summary}"
+            seo_description = trim_seo_text(
+                f"Shop {selected_category.name} online in {PRIMARY_CITY} on {BRAND_NAME}. {cleaned_cat_desc}",
+                max_len=160,
+            )
         else:
             category_intro = (
                 f"Browse {total_products_count} product(s) in {selected_category.name} available for online ordering "
                 f"in {PRIMARY_CITY}, {PRIMARY_STATE} on {BRAND_NAME}.{sub_summary}"
             )
-            seo_description = (
+            seo_description = trim_seo_text(
                 f"Explore and order {selected_category.name} online in {PRIMARY_CITY}, {PRIMARY_STATE} on {BRAND_NAME}. "
-                f"{total_products_count} product(s) available.{sub_summary}"
+                f"{total_products_count} product(s) available.{sub_summary}",
+                max_len=160,
             )
     else:
         page_h1 = f"Shop Products Online in {PRIMARY_CITY}"
@@ -588,9 +627,10 @@ def shop(request):
             f"Explore {total_products_count} available product(s) across active {BRAND_NAME} categories"
             f"{' such as ' + cat_sample if cat_sample else ''} for online ordering in {PRIMARY_CITY}, {PRIMARY_STATE}."
         )
-        seo_description = (
+        seo_description = trim_seo_text(
             f"Shop everyday products online in {PRIMARY_CITY}, {PRIMARY_STATE} with {BRAND_NAME}. "
-            f"Browse active categories and order directly through our website."
+            f"Browse active categories and order directly through our website.",
+            max_len=160,
         )
 
     if page_num > 1 and not has_sort_or_search:
@@ -602,18 +642,20 @@ def shop(request):
         {"@type": "ListItem", "position": 2, "name": "Shop", "item": f"{base_url}/shop/"},
     ]
     if selected_category and selected_category.slug:
+        cat_slug_canon = selected_category.slug.lower()
         breadcrumb_items.append({
             "@type": "ListItem",
             "position": 3,
             "name": selected_category.name,
-            "item": f"{base_url}/shop/?category={selected_category.slug}",
+            "item": f"{base_url}/shop/?category={cat_slug_canon}",
         })
         if selected_subcategory and selected_subcategory.slug:
+            sub_slug_canon = selected_subcategory.slug.lower()
             breadcrumb_items.append({
                 "@type": "ListItem",
                 "position": 4,
                 "name": selected_subcategory.name,
-                "item": f"{base_url}/shop/?category={selected_category.slug}&subcategory={selected_subcategory.slug}",
+                "item": f"{base_url}/shop/?category={cat_slug_canon}&subcategory={sub_slug_canon}",
             })
 
     shop_item_list = [
@@ -659,7 +701,7 @@ def shop(request):
         "category_intro": category_intro,
         "canonical_shop_url": canonical_shop_url,
         "clean_category_url": clean_category_url,
-        "should_noindex": has_sort_or_search,
+        "should_noindex": should_noindex,
         "pagination_query_prefix": pagination_query_prefix,
         "shop_schema_json": to_json_ld(shop_schema),
     })
@@ -1422,13 +1464,30 @@ def robots_txt(request):
 SITEMAP_MAX_URLS = 50000
 
 
+def _product_in_category(cat, prod_tuple):
+    """Return True if an active product tuple matches a Category via FK, legacy text, or period-care fallback."""
+    cat_ref_id, cat_name, _, _, prod_name, prod_sub_name = prod_tuple
+    if cat_ref_id == cat.id:
+        return True
+    if cat_name and cat.name and cat_name.strip().lower() == cat.name.strip().lower():
+        return True
+    if (cat.slug or "").lower() == "period-care":
+        sub_l = (prod_sub_name or "").lower()
+        name_l = (prod_name or "").lower()
+        if any(k in sub_l for k in ("period", "menstrual", "sanitary")) or any(
+            k in name_l for k in ("sanitary", "menstrual", "period pad")
+        ):
+            return True
+    return False
+
+
 def sitemap_xml(request):
     """
     XML sitemap for Google and search engines.
-    Dynamically includes all active storefront pages, active category/subcategory
-    landing pages, and all active catalog products with proper lastmod and priorities
-    using the single canonical production base URL.
-    Excludes all private customer, driver, cart, checkout, search, and admin endpoints.
+    Dynamically includes active storefront pages, non-empty deduplicated
+    category/subcategory landing pages (case-insensitive canonical slugs),
+    and active catalog products using the canonical production base URL.
+    Excludes private routes, empty category/subcategory pages, and duplicates.
     """
     from django.utils.html import escape
 
@@ -1448,29 +1507,56 @@ def sitemap_xml(request):
         {"loc": f"{base_url}/shipping-delivery/", "changefreq": "monthly", "priority": "0.5"},
     ]
 
+    active_product_rows = []
+    try:
+        active_product_rows = list(
+            Product.objects.filter(is_active=True)
+            .values_list("category_ref_id", "category", "subcategory_ref_id", "subcategory", "name", "created_at", "id")
+            .order_by("-created_at")
+        )
+    except Exception as e:
+        logger.warning("Could not fetch product index data for sitemap: %s", e)
+
     category_urls = []
+    seen_urls = {item["loc"] for item in static_urls}
     try:
         active_categories = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order", "id")
+        # Tuple shape expected by _product_in_category: (cat_ref_id, cat_name, sub_ref_id, sub_name, prod_name, sub_name)
+        prod_match_tuples = [(r[0], r[1], r[2], r[3], r[4], r[3]) for r in active_product_rows]
+
         for cat in active_categories:
             if not cat.slug:
                 continue
-            category_urls.append(
-                {
-                    "loc": f"{base_url}/shop/?category={cat.slug}",
-                    "changefreq": "daily",
-                    "priority": "0.85",
-                }
-            )
+            cat_slug_lower = cat.slug.strip().lower()
+            cat_products = [pt for pt in prod_match_tuples if _product_in_category(cat, pt)]
+            if not cat_products:
+                continue
+
+            cat_loc = f"{base_url}/shop/?category={cat_slug_lower}"
+            if cat_loc not in seen_urls:
+                seen_urls.add(cat_loc)
+                category_urls.append({"loc": cat_loc, "changefreq": "daily", "priority": "0.85"})
+
+            # Group subcategories sharing the same case-insensitive slug under this category
+            sub_groups = {}
             for sub in cat.subcategories.filter(is_active=True).order_by("display_order", "name"):
                 if not sub.slug:
                     continue
-                category_urls.append(
-                    {
-                        "loc": f"{base_url}/shop/?category={cat.slug}&subcategory={sub.slug}",
-                        "changefreq": "weekly",
-                        "priority": "0.8",
-                    }
+                sub_groups.setdefault(sub.slug.strip().lower(), []).append(sub)
+
+            for sub_slug_lower, group_subs in sub_groups.items():
+                group_ids = {s.id for s in group_subs}
+                group_names = {(s.name or "").strip().lower() for s in group_subs if s.name}
+                has_sub_products = any(
+                    (pt[2] in group_ids) or ((pt[3] or "").strip().lower() in group_names)
+                    for pt in cat_products
                 )
+                if not has_sub_products:
+                    continue
+                sub_loc = f"{base_url}/shop/?category={cat_slug_lower}&subcategory={sub_slug_lower}"
+                if sub_loc not in seen_urls:
+                    seen_urls.add(sub_loc)
+                    category_urls.append({"loc": sub_loc, "changefreq": "weekly", "priority": "0.8"})
     except Exception as e:
         logger.warning("Could not fetch categories for sitemap: %s", e)
 
@@ -1478,23 +1564,24 @@ def sitemap_xml(request):
     try:
         remaining_slots = max(0, SITEMAP_MAX_URLS - len(static_urls) - len(category_urls))
         if remaining_slots > 0:
-            active_products = (
-                Product.objects.filter(is_active=True)
-                .only("id", "created_at")
-                .order_by("-created_at")[:remaining_slots]
-            )
-            for p in active_products:
-                lastmod = p.created_at.strftime("%Y-%m-%d") if p.created_at else ""
+            for r in active_product_rows[:remaining_slots]:
+                pid = r[6]
+                created_at = r[5]
+                loc = f"{base_url}/product/{pid}/"
+                if loc in seen_urls:
+                    continue
+                seen_urls.add(loc)
+                lastmod = created_at.strftime("%Y-%m-%d") if created_at else ""
                 product_entries.append(
                     {
-                        "loc": f"{base_url}/product/{p.id}/",
+                        "loc": loc,
                         "lastmod": lastmod,
                         "changefreq": "weekly",
                         "priority": "0.8",
                     }
                 )
     except Exception as e:
-        logger.warning("Could not fetch products for sitemap: %s", e)
+        logger.warning("Could not build product entries for sitemap: %s", e)
 
     xml_lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',

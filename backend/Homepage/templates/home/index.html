@@ -79,7 +79,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
             <div class="tc-category-rail-wrap">
                 <div class="tc-category-rail" id="tc-category-rail">
                     {% for cat in homepage_categories %}
-                    <a href="/shop/?category={{ cat.slug }}" class="tc-cat-card-item tc-cat-size-{{ cat.card_size|default:'medium' }} tc-cat-style-{{ cat.display_style|default:'compact' }}{% if cat.is_featured %} tc-cat-featured{% endif %}{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
+                    <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-card-item tc-cat-size-{{ cat.card_size|default:'medium' }} tc-cat-style-{{ cat.display_style|default:'compact' }}{% if cat.is_featured %} tc-cat-featured{% endif %}{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
                         <div class="tc-cat-icon-container">
                             <img src="{{ cat.image_url }}" alt="{{ cat.name }} online in Kanpur" width="80" height="80" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
                         </div>
@@ -87,7 +87,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                     </a>
                     {% empty %}
                         {% for cat in categories_list %}
-                        <a href="/shop/?category={{ cat.slug }}" class="tc-cat-card-item{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
+                        <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-card-item{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
                             <div class="tc-cat-icon-container">
                                 <img src="{{ cat.get_image_url }}" alt="{{ cat.name }} online in Kanpur" width="80" height="80" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
                             </div>
@@ -368,7 +368,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                 <div class="tc-why-header">
                     <h2 class="tc-why-title">About TipsyCart — Online Shopping in Kanpur</h2>
                     <p class="tc-why-subtitle" style="max-width: 820px; margin: 10px auto 0; line-height: 1.7;">
-                        TipsyCart is a Kanpur-based online e-commerce platform where customers can explore and order everyday products across multiple categories, including {% for cat in categories_list %}{% if not forloop.first %}{% if forloop.last %}, and {% else %}, {% endif %}{% endif %}<a href="/shop/?category={{ cat.slug }}" style="color:#be185d; font-weight:600; text-decoration:none;">{{ cat.name }}</a>{% empty %}groceries, daily essentials, personal care, household items, beauty, and fashion{% endfor %}. Browse active products on our website and reach our support team anytime at <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:600;">hello@tipsycart.in</a>.
+                        TipsyCart is a Kanpur-based online e-commerce platform where customers can explore and order everyday products across multiple categories, including {% for cat in categories_list %}{% if not forloop.first %}{% if forloop.last %}, and {% else %}, {% endif %}{% endif %}<a href="/shop/?category={{ cat.slug|lower }}" style="color:#be185d; font-weight:600; text-decoration:none;">{{ cat.name }}</a>{% empty %}groceries, daily essentials, personal care, household items, beauty, and fashion{% endfor %}. Browse active products on our website and reach our support team anytime at <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:600;">hello@tipsycart.in</a>.
                     </p>
                 </div>
                 <div class="tc-why-grid">

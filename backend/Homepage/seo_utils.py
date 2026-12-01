@@ -1,4 +1,5 @@
 import json
+import re
 from decimal import Decimal
 from django.utils.safestring import mark_safe
 
@@ -22,6 +23,75 @@ def to_json_ld(schema_dict):
     """
     payload = json.dumps(schema_dict, ensure_ascii=False)
     return mark_safe(payload.replace("</", "<\\/"))
+
+
+def trim_seo_text(text, max_len=155):
+    """Trim SEO copy on a word boundary so meta descriptions never break mid-word."""
+    cleaned = " ".join((text or "").split())
+    if len(cleaned) <= max_len:
+        return cleaned
+    cutoff = cleaned[: max_len - 3].rsplit(" ", 1)[0].rstrip(" .,;:-")
+    if not cutoff or len(cutoff) < max_len // 2:
+        cutoff = cleaned[: max_len - 3].rstrip(" .,;:-")
+    return f"{cutoff}..."
+
+
+def clean_seo_copy(text):
+    """
+    Sanitize DB-sourced category/subcategory/product descriptions at render time
+    without modifying any database records:
+    - removes raw Markdown tokens and leading 'Description:' labels
+    - strips stray leading punctuation and unbalanced wrapping quotes
+    - replaces unverified delivery-time/temperature promises with verified website phrasing
+    """
+    s = " ".join((text or "").split())
+    if not s:
+        return ""
+
+    # Strip outer wrapping straight double-quotes or stray leading/trailing quotes
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        s = s[1:-1].strip()
+    elif s.startswith('"') and s.count('"') == 1:
+        s = s[1:].strip()
+    elif s.endswith('"') and s.count('"') == 1:
+        s = s[:-1].strip()
+
+    # Strip Markdown bold/italic/headings and leading "Description:" prefixes
+    s = re.sub(r"\*\*(.*?)\*\*", r"\1", s)
+    s = re.sub(r"__(.*?)__", r"\1", s)
+    s = s.replace("**", "").replace("__", "")
+    s = re.sub(r"^\s*Description\s*:\s*", "", s, flags=re.IGNORECASE)
+
+    # Replace unverified delivery-time / cold-chain claims
+    s = re.sub(
+        r"chilled\s+at\s+\d+\s*[–\-]\s*\d+\s*°?\s*C\s+and\s+delivered\s+in\s+\d+\s*(?:min|mins|minutes)\.?",
+        "prepared for online ordering.",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\bdelivered\s+chilled\s+in\s+\d+\s*(?:min|mins|minutes)\.?",
+        "chilled and available for online ordering.",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\bdelivered\s+in\s+\d+\s*(?:min|mins|minutes)\.?",
+        "available for online ordering.",
+        s,
+        flags=re.IGNORECASE,
+    )
+
+    # Strip stray leading punctuation (: ; - • *) left after cleanup
+    s = re.sub(r"^[\s:;•\*]+", "", s).strip()
+    if s.startswith("- "):
+        s = s[2:].strip()
+
+    # Uppercase first alphabetic character if stripping left a lowercase start
+    if s and s[0].islower():
+        s = s[0].upper() + s[1:]
+
+    return " ".join(s.split())
 
 
 def format_inr(value):
@@ -141,9 +211,10 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
     )
 
     # Conservative factual fallback description strictly from verified DB attributes
-    raw_desc = (product.description or "").strip()
-    if raw_desc:
-        body_description = raw_desc
+    cleaned_raw_desc = clean_seo_copy(product.description)
+    is_substantive_desc = len(cleaned_raw_desc) >= 20
+    if is_substantive_desc:
+        body_description = cleaned_raw_desc
     else:
         desc_bits = [f"{product.name.strip()}"]
         if brand_clean:
@@ -171,14 +242,18 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
         )
 
     stock_label = "In Stock" if in_stock else "Currently Out of Stock"
-    if raw_desc:
-        trimmed_desc = raw_desc[:115].rstrip(" .,;:") + ("..." if len(raw_desc) > 115 else "")
-        seo_description = f"Buy {product.name.strip()} online in {PRIMARY_CITY} at {price_display} ({stock_label}). {trimmed_desc}"
+    if is_substantive_desc:
+        trimmed_desc = trim_seo_text(cleaned_raw_desc, 110)
+        seo_description = trim_seo_text(
+            f"Buy {product.name.strip()} online in {PRIMARY_CITY} at {price_display} ({stock_label}). {trimmed_desc}",
+            max_len=165,
+        )
     else:
-        seo_description = (
+        seo_description = trim_seo_text(
             f"Buy {product.name.strip()}"
             f"{' by ' + brand_clean if brand_clean and brand_clean.lower() not in product.name.lower() else ''} "
-            f"online in {PRIMARY_CITY} at {price_display} ({stock_label}) in {cat_name} on {BRAND_NAME}."
+            f"online in {PRIMARY_CITY} at {price_display} ({stock_label}) in {cat_name} on {BRAND_NAME}.",
+            max_len=165,
         )
 
     # Image URL & descriptive alt
@@ -186,26 +261,28 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
     full_img_url = img_url if img_url.startswith("http") else f"{base_url}{img_url}"
     canonical_product_url = f"{base_url}/product/{product.id}/"
 
-    # BreadcrumbList JSON-LD
+    # BreadcrumbList JSON-LD (canonical lowercase slugs)
     breadcrumb_items = [
         {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{base_url}/"},
         {"@type": "ListItem", "position": 2, "name": "Shop", "item": f"{base_url}/shop/"},
     ]
     pos = 3
     if product.category_ref and product.category_ref.slug:
+        cat_slug_lower = product.category_ref.slug.lower()
         breadcrumb_items.append({
             "@type": "ListItem",
             "position": pos,
             "name": cat_name,
-            "item": f"{base_url}/shop/?category={product.category_ref.slug}",
+            "item": f"{base_url}/shop/?category={cat_slug_lower}",
         })
         pos += 1
         if product.subcategory_ref and product.subcategory_ref.slug:
+            sub_slug_lower = product.subcategory_ref.slug.lower()
             breadcrumb_items.append({
                 "@type": "ListItem",
                 "position": pos,
                 "name": sub_name or product.subcategory_ref.name,
-                "item": f"{base_url}/shop/?category={product.category_ref.slug}&subcategory={product.subcategory_ref.slug}",
+                "item": f"{base_url}/shop/?category={cat_slug_lower}&subcategory={sub_slug_lower}",
             })
             pos += 1
     breadcrumb_items.append({
