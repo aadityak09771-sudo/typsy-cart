@@ -11,6 +11,7 @@ from django.utils.text import slugify
 from products.models import Product, Category, Subcategory, ProductColour, ColorMaster
 from Homepage.models import StoreSetting, HeroBanner, FAQItem
 from .signals import HOMEPAGE_CACHE_KEY, purge_homepage_cache
+from .context_processors import get_canonical_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -965,23 +966,10 @@ def health_check(request):
 def robots_txt(request):
     """
     Search engine robots directives. Allows indexing of public storefront pages
-    while strictly disallowing crawling of admin, accounts, dashboard, delivery portal,
+    while strictly disallowing crawling of admin, accounts, dashboard, driver/delivery portal,
     and checkout/cart endpoints.
     """
-    import os
-    from django.http import HttpResponse
-
-    custom_domain = os.getenv("CUSTOM_DOMAIN", "").strip().lower()
-    if custom_domain:
-        custom_domain = custom_domain.replace("https://", "").replace("http://", "").strip("/")
-        base_url = f"https://{custom_domain}"
-    elif os.getenv("RENDER_EXTERNAL_HOSTNAME"):
-        base_url = f"https://{os.getenv('RENDER_EXTERNAL_HOSTNAME').strip().lower()}"
-    elif request:
-        scheme = "https" if request.is_secure() else "http"
-        base_url = f"{scheme}://{request.get_host()}"
-    else:
-        base_url = "https://typsy-cart.onrender.com"
+    base_url = get_canonical_base_url()
 
     lines = [
         "User-agent: *",
@@ -1001,6 +989,7 @@ def robots_txt(request):
         "Disallow: /admin/",
         "Disallow: /accounts/",
         "Disallow: /dashboard/",
+        "Disallow: /driver/",
         "Disallow: /delivery/",
         "Disallow: /orders/checkout/",
         "Disallow: /orders/cart/",
@@ -1016,28 +1005,20 @@ def robots_txt(request):
     return HttpResponse("\n".join(lines), content_type="text/plain; charset=utf-8")
 
 
+SITEMAP_MAX_URLS = 50000
+
+
 def sitemap_xml(request):
     """
     XML sitemap for Google and search engines.
-    Dynamically includes all active storefront pages, category landing pages,
-    and active catalog products with proper lastmod and priorities.
-    Excludes all private customer, cart, and admin endpoints.
+    Dynamically includes all active storefront pages, active category/subcategory
+    landing pages, and all active catalog products with proper lastmod and priorities
+    using the single canonical production base URL.
+    Excludes all private customer, driver, cart, checkout, search, and admin endpoints.
     """
-    import os
-    from django.http import HttpResponse
     from django.utils.html import escape
 
-    custom_domain = os.getenv("CUSTOM_DOMAIN", "").strip().lower()
-    if custom_domain:
-        custom_domain = custom_domain.replace("https://", "").replace("http://", "").strip("/")
-        base_url = f"https://{custom_domain}"
-    elif os.getenv("RENDER_EXTERNAL_HOSTNAME"):
-        base_url = f"https://{os.getenv('RENDER_EXTERNAL_HOSTNAME').strip().lower()}"
-    elif request:
-        scheme = "https" if request.is_secure() else "http"
-        base_url = f"{scheme}://{request.get_host()}"
-    else:
-        base_url = "https://typsy-cart.onrender.com"
+    base_url = get_canonical_base_url()
 
     static_urls = [
         {"loc": f"{base_url}/", "changefreq": "daily", "priority": "1.0"},
@@ -1055,8 +1036,10 @@ def sitemap_xml(request):
 
     category_urls = []
     try:
-        active_categories = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order")
+        active_categories = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order", "id")
         for cat in active_categories:
+            if not cat.slug:
+                continue
             category_urls.append(
                 {
                     "loc": f"{base_url}/shop/?category={cat.slug}",
@@ -1064,7 +1047,9 @@ def sitemap_xml(request):
                     "priority": "0.85",
                 }
             )
-            for sub in cat.subcategories.filter(is_active=True):
+            for sub in cat.subcategories.filter(is_active=True).order_by("display_order", "name"):
+                if not sub.slug:
+                    continue
                 category_urls.append(
                     {
                         "loc": f"{base_url}/shop/?category={cat.slug}&subcategory={sub.slug}",
@@ -1077,17 +1062,23 @@ def sitemap_xml(request):
 
     product_entries = []
     try:
-        active_products = Product.objects.filter(is_active=True).order_by("-created_at")[:500]
-        for p in active_products:
-            lastmod = p.created_at.strftime("%Y-%m-%d") if p.created_at else ""
-            product_entries.append(
-                {
-                    "loc": f"{base_url}/product/{p.id}/",
-                    "lastmod": lastmod,
-                    "changefreq": "weekly",
-                    "priority": "0.8",
-                }
+        remaining_slots = max(0, SITEMAP_MAX_URLS - len(static_urls) - len(category_urls))
+        if remaining_slots > 0:
+            active_products = (
+                Product.objects.filter(is_active=True)
+                .only("id", "created_at")
+                .order_by("-created_at")[:remaining_slots]
             )
+            for p in active_products:
+                lastmod = p.created_at.strftime("%Y-%m-%d") if p.created_at else ""
+                product_entries.append(
+                    {
+                        "loc": f"{base_url}/product/{p.id}/",
+                        "lastmod": lastmod,
+                        "changefreq": "weekly",
+                        "priority": "0.8",
+                    }
+                )
     except Exception as e:
         logger.warning("Could not fetch products for sitemap: %s", e)
 
@@ -1095,7 +1086,7 @@ def sitemap_xml(request):
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ]
-    for item in static_urls + category_urls + product_entries:
+    for item in (static_urls + category_urls + product_entries)[:SITEMAP_MAX_URLS]:
         xml_lines.append("  <url>")
         xml_lines.append(f"    <loc>{escape(item['loc'])}</loc>")
         if item.get("lastmod"):

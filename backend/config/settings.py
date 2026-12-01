@@ -64,13 +64,22 @@ if render_host and render_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(render_host)
 
 # Automatic Custom Domain Support
-custom_domain = os.getenv("CUSTOM_DOMAIN", "tipsycart.in").strip().lower()
+custom_domain = (os.getenv("CUSTOM_DOMAIN") or "tipsycart.in").strip().lower()
 if custom_domain:
     # Clean protocol and slashes if user pasted a full URL into environment
     custom_domain = custom_domain.replace("https://", "").replace("http://", "").strip("/")
     for domain_variant in [custom_domain, f"www.{custom_domain}", f".{custom_domain}"]:
         if domain_variant not in ALLOWED_HOSTS:
             ALLOWED_HOSTS.append(domain_variant)
+
+# Single canonical production base URL for sitemap.xml, robots.txt, canonical & OG tags
+_canonical_host = custom_domain[4:] if custom_domain.startswith("www.") else custom_domain
+CANONICAL_DOMAIN = _canonical_host or "tipsycart.in"
+_explicit_site_url = (os.getenv("SITE_URL") or os.getenv("CANONICAL_BASE_URL") or "").strip().rstrip("/")
+if _explicit_site_url and "onrender.com" not in _explicit_site_url.lower():
+    CANONICAL_BASE_URL = _explicit_site_url
+else:
+    CANONICAL_BASE_URL = f"https://{CANONICAL_DOMAIN}"
 
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()

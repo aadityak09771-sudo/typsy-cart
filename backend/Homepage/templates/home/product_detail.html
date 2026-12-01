@@ -5,6 +5,8 @@
 
 {% block meta_description %}Buy {{ product.name }} online in Kanpur at ₹{{ product.price }}. {{ product.description|truncatewords:20|default:"Express delivery, genuine quality, and complete privacy from TipsyCart." }}{% endblock %}
 
+{% block canonical_url %}{{ canonical_base_url }}/product/{{ product.id }}/{% endblock %}
+{% block og_url %}{{ canonical_base_url }}/product/{{ product.id }}/{% endblock %}
 {% block og_title %}{{ product.name }} — Buy Online at Best Price | TipsyCart{% endblock %}
 {% block og_description %}Buy {{ product.name }} online at ₹{{ product.price }} in Kanpur with express delivery from TipsyCart.{% endblock %}
 {% block og_type %}product{% endblock %}
@@ -44,14 +46,14 @@
           "@type": "ListItem",
           "position": 4,
           "name": "{{ product.name|escapejs }}",
-          "item": "{{ canonical_url }}"
+          "item": "{{ canonical_base_url }}/product/{{ product.id }}/"
         }
         {% else %}
         {
           "@type": "ListItem",
           "position": 3,
           "name": "{{ product.name|escapejs }}",
-          "item": "{{ canonical_url }}"
+          "item": "{{ canonical_base_url }}/product/{{ product.id }}/"
         }
         {% endif %}
       ]
@@ -70,7 +72,7 @@
       },
       "offers": {
         "@type": "Offer",
-        "url": "{{ canonical_url }}",
+        "url": "{{ canonical_base_url }}/product/{{ product.id }}/",
         "priceCurrency": "INR",
         "price": "{{ product.price }}",
         "priceValidUntil": "2027-12-31",

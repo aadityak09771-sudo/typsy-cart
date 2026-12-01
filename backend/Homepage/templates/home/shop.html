@@ -7,6 +7,9 @@
 {% if selected_category %}Buy {{ selected_category.name }} online in Kanpur at best prices from TipsyCart. {{ selected_category.description|default:"Everyday essentials delivered fast with comfort and privacy." }}{% elif selected_subcategory %}Shop {{ selected_subcategory.name }} online in Kanpur at best prices from TipsyCart with express delivery.{% else %}Browse and buy fresh groceries, daily essentials, personal hygiene, and safety products online at TipsyCart Kanpur. Fast doorstep delivery.{% endif %}
 {% endblock %}
 
+{% block canonical_url %}{% if selected_category and selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}&subcategory={{ selected_subcategory.slug }}{% elif selected_category %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}{% elif selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_subcategory.category.slug }}&subcategory={{ selected_subcategory.slug }}{% else %}{{ canonical_base_url }}/shop/{% endif %}{% endblock %}
+{% block og_url %}{% if selected_category and selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}&subcategory={{ selected_subcategory.slug }}{% elif selected_category %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}{% elif selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_subcategory.category.slug }}&subcategory={{ selected_subcategory.slug }}{% else %}{{ canonical_base_url }}/shop/{% endif %}{% endblock %}
+
 {% block structured_data %}
 <script type="application/ld+json">
 {
