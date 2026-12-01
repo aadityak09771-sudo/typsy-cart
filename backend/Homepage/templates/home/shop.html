@@ -21,7 +21,7 @@
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/shop.css' %}?v=3.5">
+<link rel="stylesheet" href="{% static 'home/css/shop.css' %}?v=3.6">
 {% endblock %}
 
 {% block content %}
@@ -112,17 +112,14 @@
             </div>
         </div>
 
-        <!-- Crawlable Category Anchor Links -->
-        <nav class="tc-ssr-cat-nav" aria-label="Browse Product Categories">
-            <a href="/shop/" class="tc-ssr-cat-pill {% if not selected_category %}active{% endif %}">All Categories</a>
-            {% for cat in categories_list %}
-                {% if cat.slug %}
-                <a href="/shop/?category={{ cat.slug|lower }}" class="tc-ssr-cat-pill {% if selected_category and selected_category.id == cat.id %}active{% endif %}">{{ cat.name }}</a>
-                {% endif %}
-            {% endfor %}
-        </nav>
+        {% if selected_category %}
+        <!-- Category / Subcategory Context Bar: Hide unrelated main categories, link back cleanly -->
+        <div class="tc-cat-context-bar" aria-label="Category navigation">
+            <a href="/shop/" class="tc-back-cat-link">← All Categories</a>
+            <a href="/categories/" class="tc-browse-cats-link">Browse All Categories</a>
+        </div>
 
-        {% if selected_category and subcategories_for_selected %}
+        {% if subcategories_for_selected %}
         <nav class="tc-ssr-subcat-nav" aria-label="Browse {{ selected_category.name }} Subcategories">
             <a href="/shop/?category={{ selected_category.slug|lower }}" class="tc-ssr-subcat-pill {% if not selected_subcategory %}active{% endif %}">All {{ selected_category.name }}</a>
             {% for sub in subcategories_for_selected %}
@@ -130,44 +127,52 @@
             {% endfor %}
         </nav>
         {% endif %}
+        {% else %}
+        <!-- Crawlable Main Category Anchor Links (Unfiltered Shop Page Only) -->
+        <nav class="tc-ssr-cat-nav" aria-label="Browse Product Categories">
+            <a href="/shop/" class="tc-ssr-cat-pill active">All Categories</a>
+            {% for cat in categories_list %}
+                {% if cat.slug %}
+                <a href="/shop/?category={{ cat.slug|lower }}" class="tc-ssr-cat-pill">{{ cat.name }}</a>
+                {% endif %}
+            {% endfor %}
+        </nav>
+        {% endif %}
 
-        <div class="shop-toolbar">
+        <form id="shop-toolbar-form" class="shop-toolbar" method="get" action="/shop/">
+            {% if selected_category and selected_category.slug %}
+                <input type="hidden" name="category" value="{{ selected_category.slug|lower }}">
+            {% endif %}
+            {% if selected_subcategory and selected_subcategory.slug %}
+                <input type="hidden" name="subcategory" value="{{ selected_subcategory.slug|lower }}">
+            {% endif %}
+
             <div class="search-wrap">
                 <span class="search-icon" aria-hidden="true">⌕</span>
                 <input
                     id="search-input"
+                    name="search"
                     type="search"
-                    placeholder="Search products, brands and essentials..."
+                    value="{{ search_query }}"
+                    placeholder="Search {% if selected_category %}in {{ selected_category.name }}{% else %}products, brands and essentials{% endif %}..."
                     aria-label="Search products"
                 >
+                <button type="submit" class="tc-search-submit-btn">Search</button>
+                {% if search_query %}
+                    <a href="/shop/{% if selected_category and selected_category.slug %}?category={{ selected_category.slug|lower }}{% if selected_subcategory and selected_subcategory.slug %}&subcategory={{ selected_subcategory.slug|lower }}{% endif %}{% endif %}" class="tc-clear-search-link" aria-label="Clear search">Clear</a>
+                {% endif %}
             </div>
 
             <div class="filter-wrap">
-                <label class="visually-hidden" for="category-filter">Category</label>
-                <select id="category-filter" aria-label="Filter products">
-                    <option value="all">All Categories</option>
-                    {% for cat in categories_list %}
-                    <option value="{{ cat.slug }}">{{ cat.name }}</option>
-                    {% endfor %}
-                </select>
-
                 <label class="visually-hidden" for="sort-filter">Sort products</label>
-                <select id="sort-filter" aria-label="Sort products">
-                    <option value="default">Recommended</option>
-                    <option value="low">Price: Low to High</option>
-                    <option value="high">Price: High to Low</option>
-                    <option value="name">Name: A to Z</option>
+                <select id="sort-filter" name="sort" aria-label="Sort products">
+                    <option value="default" {% if selected_sort == 'default' or not selected_sort %}selected{% endif %}>Recommended</option>
+                    <option value="low" {% if selected_sort == 'low' or selected_sort == 'price-low' %}selected{% endif %}>Price: Low to High</option>
+                    <option value="high" {% if selected_sort == 'high' or selected_sort == 'price-high' %}selected{% endif %}>Price: High to Low</option>
+                    <option value="name" {% if selected_sort == 'name' %}selected{% endif %}>Name: A to Z</option>
                 </select>
             </div>
-        </div>
-
-        <!-- Dynamic Subcategory Filter Pills (Enhanced by JS) -->
-        <div id="subcategory-filter-container" class="subcategory-filter-container" hidden>
-            <div class="subcat-filter-header">
-                <span class="subcat-filter-label" id="subcat-filter-label">Explore Subcategories:</span>
-            </div>
-            <div id="subcategory-filter-bar" class="subcategory-filter-bar" role="tablist" aria-label="Subcategory filters"></div>
-        </div>
+        </form>
 
         <div class="product-results-header">
             <p id="results-count" class="results-count" aria-live="polite">
@@ -176,16 +181,27 @@
             <span class="secure-shopping-note">Kanpur Online Store</span>
         </div>
 
-        <section id="product-grid" class="product-grid" aria-label="Available products">
+        <section
+            id="product-grid"
+            class="product-grid"
+            aria-label="Available products"
+            data-ssr-ready="true"
+            data-selected-category="{{ selected_category.slug|lower|default:'all' }}"
+            data-selected-subcategory="{{ selected_subcategory.slug|lower|default:'all' }}"
+        >
             {% for product in ssr_products %}
             <article
                 class="product-card"
                 data-card-product-id="{{ product.id }}"
                 data-product-name="{{ product.name }}"
                 data-selected-variant-id="{{ product.selected_variant_id }}"
+                data-selected-price="{{ product.price }}"
+                data-selected-orig-price="{{ product.original_price }}"
+                data-selected-image="{{ product.image_url }}"
+                data-selected-variant-title="{{ product.selected_variant_title }}"
                 data-is-out-of-stock="{% if product.in_stock %}false{% else %}true{% endif %}"
             >
-                <div class="tc-card-slider">
+                <div class="tc-card-slider" data-images="{{ product.gallery_images_json }}" data-current-index="0">
                     {% if product.has_discount and product.discount_percentage > 0 %}
                         <span class="tc-card-discount-badge tc-discount-badge">{{ product.discount_percentage }}% OFF</span>
                     {% endif %}
@@ -200,6 +216,15 @@
                             onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';"
                         >
                     </a>
+                    {% if product.gallery_images|length > 1 %}
+                        <button type="button" class="tc-slider-arrow tc-slider-prev" onclick="event.preventDefault(); event.stopPropagation();" aria-label="Previous image">‹</button>
+                        <button type="button" class="tc-slider-arrow tc-slider-next" onclick="event.preventDefault(); event.stopPropagation();" aria-label="Next image">›</button>
+                        <div class="tc-slider-dots">
+                            {% for img_item in product.gallery_images %}
+                                <span class="tc-slider-dot {% if forloop.first %}active{% endif %}" data-index="{{ forloop.counter0 }}" onclick="event.preventDefault(); event.stopPropagation();"></span>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
                 </div>
 
                 <div class="product-tag-row" style="margin: 6px 0 3px;">
@@ -224,17 +249,51 @@
                 {% if product.is_variable and product.variants %}
                     <div class="tc-card-variants">
                         {% for v in product.variants %}
-                            <span class="tc-variant-chip {% if forloop.first %}active{% endif %}">{{ v.title }}</span>
+                            <span
+                                class="tc-variant-chip {% if product.selected_variant_id == v.id or forloop.first and not product.selected_variant_id %}active{% endif %}"
+                                data-variant-id="{{ v.id }}"
+                                data-price="{{ v.price }}"
+                                data-orig-price="{{ v.original_price }}"
+                                data-discount="{{ v.discount }}"
+                                data-stock="{{ v.stock }}"
+                                data-image="{{ v.image }}"
+                                data-title="{{ v.title }}"
+                                title="{{ v.title }}"
+                            >{{ v.title }}</span>
                         {% endfor %}
                     </div>
                 {% endif %}
 
+                {% if product.is_variable and product.colours %}
+                    <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:6px; margin: 4px 0 6px; flex-wrap:nowrap;">
+                        {% for c in product.colours %}
+                            <button
+                                type="button"
+                                class="tc-card-swatch-dot"
+                                data-colour-id="{{ c.id }}"
+                                data-colour-name="{{ c.name }}"
+                                data-img="{{ c.image_url }}"
+                                title="{{ c.name }}"
+                                aria-label="{{ c.name }}"
+                                style="width:15px; height:15px; border-radius:50%; background-color:{{ c.color_code|default:'#000000' }}; border:1.5px solid rgba(0,0,0,0.2); padding:0; cursor:pointer; outline:none;"
+                            ></button>
+                        {% endfor %}
+                        {% if product.extra_colours_count > 0 %}
+                            <a href="{{ product.detail_url }}" style="font-size:11px; color:#64748b; font-weight:700; text-decoration:none;" title="View all shades">+{{ product.extra_colours_count }}</a>
+                        {% endif %}
+                    </div>
+                {% endif %}
+
                 <div class="product-price">
-                    <div class="tc-price-wrap">
+                    <div class="tc-price-wrap {% if product.has_discount %}has-discount{% endif %}">
                         <div class="tc-price-row">
-                            <span class="tc-price-current">₹{{ product.price }}</span>
-                            {% if product.has_discount %}
-                                <span class="tc-price-original">₹{{ product.original_price }}</span>
+                            {% if product.has_price_range %}
+                                <span class="tc-price-current">₹{{ product.min_price }} – ₹{{ product.max_price }}</span>
+                            {% else %}
+                                <span class="tc-price-current">₹{{ product.price }}</span>
+                                {% if product.has_discount %}
+                                    <span class="tc-price-original">₹{{ product.original_price }}</span>
+                                {% endif %}
                             {% endif %}
                         </div>
                     </div>
@@ -248,10 +307,6 @@
                     {% endif %}
                 </div>
             </article>
-            {% empty %}
-            <div class="loading-products">
-                <p>No products matched the current filter.</p>
-            </div>
             {% endfor %}
         </section>
 
@@ -276,7 +331,7 @@
         <section id="empty-message" class="empty-message" {% if ssr_products %}hidden{% endif %}>
             <div class="empty-icon">🛍️</div>
             <h2>No products found</h2>
-            <p>Try another search or select a different category.</p>
+            <p>Try another search or browse <a href="/shop/" style="color:#be185d; font-weight:700;">All Categories</a>.</p>
         </section>
 
     </section>
@@ -285,5 +340,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'home/js/shop.js' %}?v=2.5"></script>
+<script src="{% static 'home/js/shop.js' %}?v=3.0"></script>
 {% endblock %}

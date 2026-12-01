@@ -1,4 +1,5 @@
 
+import json
 import logging
 from decimal import Decimal
 from django.shortcuts import render, redirect
@@ -34,8 +35,17 @@ def serialize_homepage_product(p):
     active_variants = [v for v in p.variants.all() if v.is_active] if is_var else []
     first_var = next((v for v in active_variants if v.is_in_stock and v.stock > 0), active_variants[0] if active_variants else None)
 
-    current_price = first_var.price if first_var else (p.min_price if is_var else p.price)
+    current_price = first_var.price if first_var else p.price
     orig_price = first_var.original_price if (first_var and first_var.original_price) else (p.original_price or current_price)
+    if is_var and active_variants:
+        var_prices = [v.price for v in active_variants if v.price is not None]
+        min_var_price = min(var_prices) if var_prices else current_price
+        max_var_price = max(var_prices) if var_prices else current_price
+        total_var_stock = sum(max(0, v.stock) for v in active_variants)
+    else:
+        min_var_price = current_price
+        max_var_price = current_price
+        total_var_stock = p.stock
 
     discount_pct = 0
     if first_var and getattr(first_var, "discount_percentage", None):
@@ -62,7 +72,7 @@ def serialize_homepage_product(p):
     elif first_var and first_var.unit:
         unit_str = first_var.unit
 
-    in_stock = (first_var.is_in_stock and first_var.stock > 0) if first_var else (p.total_stock > 0 if is_var else p.stock > 0)
+    in_stock = (first_var.is_in_stock and first_var.stock > 0) if first_var else (total_var_stock > 0 if is_var else p.stock > 0)
 
     # Format prices for clean display (e.g. ₹149 rather than ₹149.00 when whole)
     def clean_curr(val):
@@ -71,6 +81,8 @@ def serialize_homepage_product(p):
             return str(int(v)) if v % 1 == 0 else str(v.quantize(Decimal("0.01")))
         except Exception:
             return str(val)
+
+    main_img_url = p.get_image_url()
 
     variants_list = []
     if is_var and active_variants:
@@ -86,6 +98,33 @@ def serialize_homepage_product(p):
                 "image": v.get_image_url(),
             })
 
+    # Build prefetched colour swatches & gallery image list without extra SQL queries
+    colours_list = []
+    gallery_images = [main_img_url] if main_img_url else []
+    try:
+        for gi in p.gallery_images.all():
+            g_url = gi.get_image_url()
+            if g_url and g_url not in gallery_images:
+                gallery_images.append(g_url)
+    except Exception:
+        pass
+
+    if is_var:
+        for c in p.colours.all():
+            if not c.is_active:
+                continue
+            c_imgs = list(c.images.all())
+            primary_c_img = next((img for img in c_imgs if getattr(img, "is_primary", False)), c_imgs[0] if c_imgs else None)
+            c_img_url = primary_c_img.get_image_url() if primary_c_img else main_img_url
+            if c_img_url and c_img_url not in gallery_images:
+                gallery_images.append(c_img_url)
+            colours_list.append({
+                "id": c.id,
+                "name": c.name,
+                "color_code": c.color_code,
+                "image_url": c_img_url,
+            })
+
     return {
         "id": p.id,
         "name": p.name,
@@ -96,6 +135,9 @@ def serialize_homepage_product(p):
         "subcategory_slug": p.subcategory_ref.slug if p.subcategory_ref else "",
         "price": clean_curr(current_price),
         "price_raw": str(current_price),
+        "min_price": clean_curr(min_var_price),
+        "max_price": clean_curr(max_var_price),
+        "has_price_range": bool(min_var_price < max_var_price),
         "original_price": clean_curr(orig_price),
         "original_price_raw": str(orig_price),
         "has_discount": has_discount,
@@ -105,18 +147,14 @@ def serialize_homepage_product(p):
         "unit_name": p.unit or "",
         "is_variable": is_var,
         "variants": variants_list,
-        "colours": [
-            {
-                "id": c.id,
-                "name": c.name,
-                "color_code": c.color_code,
-                "image_url": c.get_primary_image_url(),
-            }
-            for c in p.colours.all() if c.is_active
-        ] if is_var else [],
+        "colours": colours_list[:7],
+        "extra_colours_count": max(0, len(colours_list) - 7),
         "selected_variant_id": first_var.id if first_var else "",
+        "selected_variant_title": (first_var.size.name if first_var.size else (first_var.variant_name or first_var.get_title())) if first_var else "",
         "in_stock": in_stock,
-        "image_url": p.get_image_url(),
+        "image_url": main_img_url,
+        "gallery_images": gallery_images,
+        "gallery_images_json": json.dumps(gallery_images),
         "detail_url": f"/product/{p.id}/",
     }
 
@@ -196,7 +234,7 @@ def home(request):
         ).filter(
             Q(is_deal_of_the_day=True) | Q(discount_enabled=True) | Q(original_price__gt=F("price"))
         ).select_related("category_ref", "subcategory_ref").prefetch_related(
-            "gallery_images", "variants", "colours", "sizes"
+            "gallery_images", "variants__size", "colours__images", "sizes"
         ).order_by("-is_deal_of_the_day", "-discount_value", "-created_at")[:10]
 
         todays_deals = [serialize_homepage_product(p) for p in deals_qs]
@@ -209,7 +247,7 @@ def home(request):
             ).exclude(
                 id__in=existing_ids
             ).select_related("category_ref", "subcategory_ref").prefetch_related(
-                "gallery_images", "variants", "colours", "sizes"
+                "gallery_images", "variants__size", "colours__images", "sizes"
             ).order_by("-is_featured", "-created_at")[:(8 - len(todays_deals))]
             for p in pad_qs:
                 todays_deals.append(serialize_homepage_product(p))
@@ -222,7 +260,7 @@ def home(request):
             ).filter(
                 Q(category_ref=cat) | Q(category__iexact=cat.name)
             ).select_related("category_ref", "subcategory_ref").prefetch_related(
-                "gallery_images", "variants", "colours", "sizes"
+                "gallery_images", "variants__size", "colours__images", "sizes"
             ).order_by("-is_featured", "-created_at")[:8]
 
             if cat_products_qs.exists():

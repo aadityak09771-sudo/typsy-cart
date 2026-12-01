@@ -39,32 +39,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const PRODUCTS_URL = "/orders/products/";
     const GUEST_CHECKOUT_URL = "/orders/checkout/guest-order/";
 
-    if (!productGrid || !searchInput || !categoryFilter || !sortFilter) {
+    if (!productGrid || !searchInput || !sortFilter) {
         console.error("Tipsy Cart: Required Shop HTML elements are missing.");
         return;
     }
 
+    const isSSRPage = productGrid.dataset.ssrReady === "true";
     let products = [];
     let cart = loadSavedCart();
     let busy = false;
-    let currentSubcategory = "all";
+    let currentSubcategory = productGrid.dataset.selectedSubcategory || "all";
     let currentPage = 1;
     let pendingRestoreScrollY = null;
 
-    const SHOP_STATE_KEY = "tipsy_shop_state_v1";
-
     function saveShopState() {
-        try {
-            const state = {
-                category: categoryFilter ? categoryFilter.value : "all",
-                subcategory: currentSubcategory || "all",
-                search: searchInput ? searchInput.value : "",
-                sort: sortFilter ? sortFilter.value : "default",
-                scrollY: window.scrollY || document.documentElement.scrollTop || 0,
-                timestamp: Date.now()
-            };
-            sessionStorage.setItem(SHOP_STATE_KEY, JSON.stringify(state));
-        } catch (e) {}
+        // Native browser GET navigation preserves Back/Forward history without sessionStorage overrides.
     }
     window.saveShopNavState = saveShopState;
 
@@ -596,11 +585,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 } else {
                     url.searchParams.delete("subcategory");
                 }
-                window.history.replaceState({}, "", url.toString());
-
-                saveShopState();
-                renderSubcategories();
-                renderProducts();
+                window.location.assign(url.toString());
             });
         });
     }
@@ -1322,42 +1307,68 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    searchInput.addEventListener("input", () => {
-        currentPage = 1;
-        saveShopState();
-        renderProducts();
-    });
+    const toolbarForm = get("shop-toolbar-form");
 
-    categoryFilter.addEventListener("change", () => {
-        currentSubcategory = "all";
-        currentPage = 1;
+    function navigateWithToolbarParams() {
         const url = new URL(window.location.href);
-        if (categoryFilter.value !== "all") {
-            url.searchParams.set("category", categoryFilter.value);
-        } else {
-            url.searchParams.delete("category");
-        }
-        url.searchParams.delete("subcategory");
         url.searchParams.delete("page");
-        window.history.replaceState({}, "", url.toString());
+        url.searchParams.delete("q");
 
-        saveShopState();
-        renderSubcategories();
+        const queryVal = searchInput ? searchInput.value.trim() : "";
+        if (queryVal) {
+            url.searchParams.set("search", queryVal);
+        } else {
+            url.searchParams.delete("search");
+        }
+
+        const sortVal = sortFilter ? sortFilter.value : "default";
+        if (sortVal && sortVal !== "default") {
+            url.searchParams.set("sort", sortVal);
+        } else {
+            url.searchParams.delete("sort");
+        }
+
+        window.location.href = url.toString();
+    }
+
+    if (toolbarForm) {
+        toolbarForm.addEventListener("submit", event => {
+            if (!isSSRPage) return;
+            event.preventDefault();
+            navigateWithToolbarParams();
+        });
+    }
+
+    searchInput.addEventListener("input", () => {
+        if (isSSRPage) return;
+        currentPage = 1;
         renderProducts();
     });
+
+    if (categoryFilter) {
+        categoryFilter.addEventListener("change", () => {
+            if (isSSRPage) {
+                const url = new URL(window.location.origin + "/shop/");
+                if (categoryFilter.value && categoryFilter.value !== "all") {
+                    url.searchParams.set("category", categoryFilter.value.toLowerCase());
+                }
+                window.location.href = url.toString();
+                return;
+            }
+            currentSubcategory = "all";
+            currentPage = 1;
+            renderSubcategories();
+            renderProducts();
+        });
+    }
 
     sortFilter.addEventListener("change", () => {
-        currentPage = 1;
-        saveShopState();
-        renderProducts();
-    });
-
-    // Save shop navigation state whenever user clicks to view product details
-    productGrid.addEventListener("click", event => {
-        const productLink = event.target.closest("a, .tc-slider-track, h2, h3");
-        if (productLink && !event.target.closest(".tc-slider-arrow, .tc-slider-dot, .tc-variant-chip, .tc-card-add-btn, .tc-stepper-btn")) {
-            saveShopState();
+        if (isSSRPage) {
+            navigateWithToolbarParams();
+            return;
         }
+        currentPage = 1;
+        renderProducts();
     });
 
     document.addEventListener("click", event => {
@@ -1383,34 +1394,17 @@ document.addEventListener("DOMContentLoaded", () => {
     continueShoppingButton?.addEventListener("click", continueShopping);
 
     // --------------------------------
-    // Category & Subcategory links from URL or SessionStorage
+    // Synchronize UI controls with URL query parameters (No sessionStorage hijacking)
     // --------------------------------
 
     const params = new URLSearchParams(window.location.search);
-    let requestedCategory = params.get("category");
-    let requestedSubcategory = params.get("subcategory");
-    let requestedSearch = params.get("search") || params.get("q");
-    let requestedSort = params.get("sort");
+    const requestedCategory = (params.get("category") || "").trim().toLowerCase();
+    const requestedSubcategory = (params.get("subcategory") || "").trim().toLowerCase();
+    const requestedSearch = params.get("search") || params.get("q") || "";
+    const requestedSort = params.get("sort") || "";
     const requestedPageNum = parseInt(params.get("page") || "1", 10);
     if (Number.isFinite(requestedPageNum) && requestedPageNum > 1) {
         currentPage = requestedPageNum;
-    }
-
-    // If URL has no category, subcategory, search, sort, or page, restore from sessionStorage
-    if (!requestedCategory && !requestedSubcategory && !requestedSearch && !requestedSort && !params.get("page")) {
-        try {
-            const raw = sessionStorage.getItem(SHOP_STATE_KEY);
-            if (raw) {
-                const saved = JSON.parse(raw);
-                if (saved && (Date.now() - (saved.timestamp || 0) < 2 * 60 * 60 * 1000)) {
-                    if (saved.category && saved.category !== "all") requestedCategory = saved.category;
-                    if (saved.subcategory && saved.subcategory !== "all") requestedSubcategory = saved.subcategory;
-                    if (saved.search) requestedSearch = saved.search;
-                    if (saved.sort && saved.sort !== "default") requestedSort = saved.sort;
-                    if (saved.scrollY && saved.scrollY > 0) pendingRestoreScrollY = saved.scrollY;
-                }
-            }
-        } catch (e) {}
     }
 
     if (requestedSearch && searchInput) {
@@ -1418,16 +1412,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (
+        categoryFilter &&
         requestedCategory &&
         [...categoryFilter.options].some(
-            option => option.value === requestedCategory
+            option => option.value.toLowerCase() === requestedCategory
         )
     ) {
         categoryFilter.value = requestedCategory;
     }
 
     if (requestedSubcategory) {
-        currentSubcategory = subcategorySlug(requestedSubcategory);
+        currentSubcategory = requestedSubcategory;
     }
 
     if (requestedSort && sortFilter) {
@@ -1438,10 +1433,16 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    // Listen to unified cart updates
+    // Listen to unified cart updates and browser Back/Forward bfcache restores
     window.addEventListener("tipsy:cartUpdated", () => {
         cart = loadSavedCart();
         renderCart();
+    });
+
+    window.addEventListener("pageshow", () => {
+        if (window.syncAllCardSteppers) {
+            window.syncAllCardSteppers(productGrid);
+        }
     });
 
     // --------------------------------
@@ -1450,6 +1451,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
     createCartButtonIfMissing();
     renderCart();
-    const hasSSRProducts = productGrid.querySelectorAll(".product-card").length > 0;
-    loadProducts({ showLoading: !hasSSRProducts });
+    if (isSSRPage) {
+        try { sessionStorage.removeItem("tipsy_shop_state_v1"); } catch (e) {}
+        if (window.syncAllCardSteppers) {
+            window.syncAllCardSteppers(productGrid);
+        }
+    } else {
+        loadProducts({ showLoading: true });
+    }
 });

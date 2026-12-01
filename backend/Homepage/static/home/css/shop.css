@@ -1461,3 +1461,125 @@ a.tc-slider-track {
     color: #ffffff;
     font-weight: 700;
 }
+
+.tc-cat-context-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 0 0 12px;
+}
+
+.tc-back-cat-link,
+.tc-browse-cats-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-decoration: none;
+    transition: all 0.18s ease;
+}
+
+.tc-back-cat-link {
+    background: #fff1f6;
+    color: #be185d;
+    border: 1px solid #fbcfe8;
+}
+
+.tc-back-cat-link:hover {
+    background: #be185d;
+    color: #ffffff;
+    border-color: #be185d;
+}
+
+.tc-browse-cats-link {
+    background: #ffffff;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+}
+
+.tc-browse-cats-link:hover {
+    color: #be185d;
+    border-color: #be185d;
+}
+
+.search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.search-wrap input {
+    flex: 1;
+    min-width: 0;
+}
+
+.tc-search-submit-btn {
+    min-height: 48px;
+    padding: 0 18px;
+    border-radius: 11px;
+    border: none;
+    background: #be185d;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.18s ease;
+}
+
+.tc-search-submit-btn:hover {
+    background: #9d174d;
+}
+
+.tc-clear-search-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    padding: 0 12px;
+    border-radius: 11px;
+    border: 1px solid #ead9e1;
+    background: #ffffff;
+    color: #475569;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-decoration: none;
+    flex-shrink: 0;
+}
+
+.tc-clear-search-link:hover {
+    border-color: #be185d;
+    color: #be185d;
+}
+
+@media (max-width: 767px) {
+    .tc-ssr-cat-nav,
+    .tc-ssr-subcat-nav {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 4px;
+    }
+
+    .tc-ssr-cat-nav::-webkit-scrollbar,
+    .tc-ssr-subcat-nav::-webkit-scrollbar {
+        display: none;
+    }
+
+    .tc-search-submit-btn {
+        padding: 0 14px;
+        min-height: 44px;
+    }
+
+    .search-wrap input,
+    .filter-wrap select,
+    .tc-clear-search-link {
+        min-height: 44px;
+    }
+}

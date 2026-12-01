@@ -801,3 +801,285 @@ class AuditFixRegressionTests(TestCase):
         pf_html = self.client.get(f"/product/{self.p_fresh.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
         self.assertNotIn("15 minutes", pf_html)
         self.assertNotIn("0–4°C", pf_html)
+
+
+class ShoppingUXNavigationTests(TestCase):
+    def setUp(self):
+        self.cat_beauty = Category.objects.create(
+            name="Beauty UX",
+            slug="beauty-ux",
+            is_active=True,
+            display_order=1,
+        )
+        self.cat_tools = Category.objects.create(
+            name="Tools UX",
+            slug="tools-ux",
+            is_active=True,
+            display_order=2,
+        )
+        self.sub_kajal = Subcategory.objects.create(
+            category=self.cat_beauty,
+            name="Kajal UX",
+            slug="kajal-ux",
+            is_active=True,
+            display_order=1,
+        )
+        self.sub_lipstick = Subcategory.objects.create(
+            category=self.cat_beauty,
+            name="Lipstick UX",
+            slug="lipstick-ux",
+            is_active=True,
+            display_order=2,
+        )
+        self.sub_wrench = Subcategory.objects.create(
+            category=self.cat_tools,
+            name="Wrenches UX",
+            slug="wrenches-ux",
+            is_active=True,
+            display_order=1,
+        )
+
+        self.prod_var = Product.objects.create(
+            name="Velvet Lip Crème UX",
+            brand="GlowLab",
+            category=self.cat_beauty.name,
+            category_ref=self.cat_beauty,
+            subcategory=self.sub_lipstick.name,
+            subcategory_ref=self.sub_lipstick,
+            product_type="variable",
+            price=Decimal("199.00"),
+            original_price=Decimal("249.00"),
+            stock=0,
+            is_active=True,
+            is_available=False,
+        )
+        c1 = ProductColour.objects.create(
+            product=self.prod_var,
+            name="Crimson",
+            color_code="#DC2626",
+            is_active=True,
+        )
+        s1 = ProductSize.objects.create(product=self.prod_var, name="3.5g", is_active=True)
+        self.variant = ProductVariant.objects.create(
+            product=self.prod_var,
+            colour=c1,
+            size=s1,
+            variant_name="3.5g",
+            price=Decimal("199.00"),
+            original_price=Decimal("249.00"),
+            stock=6,
+            is_active=True,
+        )
+        self.prod_kajal = Product.objects.create(
+            name="Longwear Kajal UX",
+            category=self.cat_beauty.name,
+            category_ref=self.cat_beauty,
+            subcategory=self.sub_kajal.name,
+            subcategory_ref=self.sub_kajal,
+            price=Decimal("149.00"),
+            stock=5,
+            is_active=True,
+            is_available=True,
+        )
+        self.prod_wrench = Product.objects.create(
+            name="Steel Wrench UX",
+            category=self.cat_tools.name,
+            category_ref=self.cat_tools,
+            subcategory=self.sub_wrench.name,
+            subcategory_ref=self.sub_wrench,
+            price=Decimal("320.00"),
+            stock=3,
+            is_active=True,
+            is_available=True,
+        )
+
+    def test_unfiltered_shop_keeps_main_categories_and_removes_duplicate_bars(self):
+        html = self.client.get("/shop/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('class="tc-ssr-cat-nav"', html)
+        self.assertIn('/shop/?category=beauty-ux', html)
+        self.assertIn('/shop/?category=tools-ux', html)
+        # Duplicate select dropdown & duplicate JS subcategory bar removed
+        self.assertNotIn('id="category-filter"', html)
+        self.assertNotIn('id="subcategory-filter-container"', html)
+
+    def test_selected_category_hides_unrelated_categories_and_shows_only_its_subcategories(self):
+        cat_html = self.client.get("/shop/?category=beauty-ux", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn('class="tc-ssr-cat-nav"', cat_html)
+        self.assertNotIn('id="category-filter"', cat_html)
+        self.assertNotIn('id="subcategory-filter-container"', cat_html)
+        # Unrelated main categories and their subcategories must not appear
+        self.assertNotIn('/shop/?category=tools-ux', cat_html)
+        self.assertNotIn('Wrenches UX', cat_html)
+        self.assertNotIn('Steel Wrench UX', cat_html)
+        # Accessible All Categories + Categories links + Beauty UX subcategories & products shown
+        self.assertIn('class="tc-back-cat-link"', cat_html)
+        self.assertIn('href="/categories/"', cat_html)
+        self.assertIn('All Beauty UX', cat_html)
+        self.assertIn('/shop/?category=beauty-ux&subcategory=kajal-ux', cat_html)
+        self.assertIn('/shop/?category=beauty-ux&subcategory=lipstick-ux', cat_html)
+        self.assertIn('Velvet Lip Crème UX', cat_html)
+        self.assertIn('Longwear Kajal UX', cat_html)
+
+    def test_selected_subcategory_shows_parent_and_siblings_only(self):
+        sub_html = self.client.get(
+            "/shop/?category=beauty-ux&subcategory=kajal-ux",
+            HTTP_HOST="tipsycart.in",
+        ).content.decode("utf-8")
+        self.assertNotIn('class="tc-ssr-cat-nav"', sub_html)
+        self.assertNotIn('/shop/?category=tools-ux', sub_html)
+        self.assertIn('All Beauty UX', sub_html)
+        self.assertIn('Lipstick UX', sub_html)
+        self.assertIn('Longwear Kajal UX', sub_html)
+        self.assertNotIn('Velvet Lip Crème UX', sub_html)
+
+    def test_navbar_retains_categories_and_core_links(self):
+        for path in ["/", "/shop/?category=beauty-ux"]:
+            html = self.client.get(path, HTTP_HOST="tipsycart.in").content.decode("utf-8")
+            nav_m = re.search(r'<nav class="site-nav".*?</nav>', html, re.S)
+            self.assertIsNotNone(nav_m)
+            nav_html = nav_m.group(0)
+            for href in ['href="/"', 'href="/categories/"', 'href="/shop/"', 'href="/about/"', 'href="/contact/"']:
+                self.assertIn(href, nav_html)
+            self.assertIn('id="nav-cart-btn"', html)
+            self.assertIn('/accounts/login/', html)
+
+    def test_ssr_product_cards_include_full_cart_variant_swatch_attributes(self):
+        html = self.client.get("/shop/?category=beauty-ux", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('data-ssr-ready="true"', html)
+        self.assertIn(f'data-card-product-id="{self.prod_var.id}"', html)
+        self.assertIn(f'data-selected-variant-id="{self.variant.id}"', html)
+        self.assertIn('data-selected-price="199"', html)
+        self.assertIn(f'data-variant-id="{self.variant.id}"', html)
+        self.assertIn('data-price="199"', html)
+        self.assertIn('class="tc-card-swatch-dot"', html)
+        self.assertIn('data-colour-name="Crimson"', html)
+        self.assertIn('class="tc-card-slider"', html)
+        self.assertIn('data-images=', html)
+
+    def test_toolbar_get_sort_search_preserves_category_and_disables_eager_api_fetch(self):
+        html = self.client.get(
+            "/shop/?category=beauty-ux&sort=low&search=Lip",
+            HTTP_HOST="tipsycart.in",
+        ).content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', html)
+        self.assertIn('<input type="hidden" name="category" value="beauty-ux">', html)
+        self.assertIn('value="low" selected', html)
+        self.assertIn('value="Lip"', html)
+        self.assertIn('href="/shop/?category=beauty-ux" class="tc-clear-search-link"', html)
+        self.assertIn('Velvet Lip Crème UX', html)
+        self.assertNotIn('Longwear Kajal UX', html)
+
+        from django.conf import settings
+        shop_js_path = settings.BASE_DIR / "Homepage" / "static" / "home" / "js" / "shop.js"
+        js_src = shop_js_path.read_text(encoding="utf-8")
+        self.assertIn("const isSSRPage = productGrid.dataset.ssrReady === \"true\"", js_src)
+        self.assertIn("if (isSSRPage) {", js_src)
+        self.assertNotIn("window.history.replaceState", js_src)
+
+
+class HomepageUIRedesignTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from django.core.cache import cache
+
+        cache.clear()
+        self.cat_with_logo_fallback = Category.objects.create(
+            name="Boutique Finds UI",
+            slug="boutique-finds-ui",
+            is_active=True,
+            show_on_homepage=True,
+            display_order=1,
+            homepage_display_order=1,
+        )
+        self.deal_prod = Product.objects.create(
+            name="Deal Serum UI",
+            category=self.cat_with_logo_fallback.name,
+            category_ref=self.cat_with_logo_fallback,
+            price=Decimal("299.00"),
+            original_price=Decimal("399.00"),
+            discount_enabled=True,
+            unit="30 ml",
+            stock=10,
+            is_active=True,
+            is_available=True,
+            is_deal_of_the_day=True,
+        )
+        self.regular_prod = Product.objects.create(
+            name="Regular Cleanser UI",
+            category=self.cat_with_logo_fallback.name,
+            category_ref=self.cat_with_logo_fallback,
+            price=Decimal("180.00"),
+            original_price=Decimal("180.00"),
+            discount_enabled=False,
+            unit="100 ml",
+            stock=8,
+            is_active=True,
+            is_available=True,
+            is_featured=True,
+        )
+        User = get_user_model()
+        self.staff_user = User.objects.create_user(
+            username="staff_ui_test",
+            email="staff_ui@tipsycart.in",
+            password="StrongPass!123",
+            first_name="Asha",
+            is_staff=True,
+        )
+
+    def test_announcement_bar_and_promotional_about_removed_from_homepage_while_preserving_footer_and_pages(self):
+        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        shop_html = self.client.get("/shop/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+
+        # Top pink announcement bars removed for public users
+        self.assertNotIn("tc-top-announcement", home_html)
+        self.assertNotIn('class="announcement-bar"', home_html)
+        self.assertNotIn('class="announcement-bar"', shop_html)
+
+        # Large homepage About block removed; dedicated /about/ & /contact/ remain intact
+        self.assertNotIn('id="about-tipsycart"', home_html)
+        self.assertNotIn("tc-section-why", home_html)
+        self.assertNotIn("About TipsyCart — Online Shopping in Kanpur", home_html)
+
+        # Useful Kanpur & support contact details remain accessible in footer and dedicated pages
+        self.assertIn("hello@tipsycart.in", home_html)
+        self.assertIn("Serving Kanpur, UP", home_html)
+        self.assertIn('href="/categories/"', home_html)
+
+        self.assertEqual(self.client.get("/about/", HTTP_HOST="tipsycart.in").status_code, 200)
+        self.assertEqual(self.client.get("/contact/", HTTP_HOST="tipsycart.in").status_code, 200)
+
+    def test_category_grid_uses_responsive_grid_and_svg_fallback_without_logo(self):
+        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('class="tc-category-grid"', home_html)
+        self.assertNotIn('id="tc-cat-prev"', home_html)
+        self.assertIn('href="/categories/"', home_html)
+        self.assertIn("View All Categories", home_html)
+
+        cat_section_m = re.search(
+            r'<section class="tc-section-category".*?</section>',
+            home_html,
+            re.S,
+        )
+        self.assertIsNotNone(cat_section_m)
+        cat_section_html = cat_section_m.group(0)
+        self.assertIn('class="tc-cat-fallback-icon"', cat_section_html)
+        self.assertNotIn("tipsycart-logo.png", cat_section_html)
+        self.assertNotIn("Show All Categories (0)", cat_section_html)
+
+    def test_homepage_product_cards_render_cleanly_in_deals_and_explore_and_auth_navbar_preserved(self):
+        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn("Deal Serum UI", home_html)
+        self.assertIn("25% OFF", home_html)
+        self.assertIn("Regular Cleanser UI", home_html)
+        self.assertIn('class="tc-card-add-btn"', home_html)
+        # Only one Explore rail should not duplicate id="tc-explore-rail"
+        self.assertNotIn('id="tc-explore-rail"', home_html)
+
+        self.client.force_login(self.staff_user)
+        auth_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('href="/admin/"', auth_html)
+        self.assertIn('My Orders', auth_html)
+        self.assertIn('id="nav-cart-btn"', auth_html)
+        self.assertIn('Asha', auth_html)
+        self.assertIn('/accounts/logout/', auth_html)
+

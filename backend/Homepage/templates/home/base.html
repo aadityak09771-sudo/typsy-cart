@@ -41,13 +41,11 @@
 
 <body class="{% block body_class %}{% endblock %}">
     {% block announcement_bar %}
+    {% if user.is_authenticated and user.delivery_profile %}
     <div class="announcement-bar">
-        {% if user.is_authenticated and user.delivery_profile %}
-            <p>🛵 Tipsy Cart Delivery Partner Network — Order Dispatch & Real-Time Delivery Management</p>
-        {% else %}
-            <p>TipsyCart — Online e-commerce platform serving Kanpur, Uttar Pradesh.</p>
-        {% endif %}
+        <p>🛵 Tipsy Cart Delivery Partner Network — Order Dispatch &amp; Real-Time Delivery Management</p>
     </div>
+    {% endif %}
     {% endblock %}
 
     <header class="site-header">

@@ -8,23 +8,10 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=1.7">
+<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.0">
 {% endblock %}
 
-{% block announcement_bar %}
-<!-- 1. TOP ANNOUNCEMENT BAR (PINK GRADIENT) -->
-<div class="tc-top-announcement">
-    <div class="tc-top-announcement-inner">
-        <span class="tc-announce-item"><span class="tc-announce-icon">📍</span> Serving Kanpur, Uttar Pradesh</span>
-        <span class="tc-announce-divider">|</span>
-        <span class="tc-announce-item"><span class="tc-announce-icon">🛍️</span> Multiple Everyday Categories</span>
-        <span class="tc-announce-divider">|</span>
-        <span class="tc-announce-item"><span class="tc-announce-icon">🔒</span> Online Website Checkout</span>
-        <span class="tc-announce-divider">|</span>
-        <span class="tc-announce-item"><span class="tc-announce-icon">✉️</span> Support: hello@tipsycart.in</span>
-    </div>
-</div>
-{% endblock %}
+{% block announcement_bar %}{% endblock %}
 
 {% block content %}
 <div class="tc-home-redesign">
@@ -57,31 +44,33 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
         </div>
     </section>
 
-    <!-- 3. SHOP BY CATEGORY SECTION (IMMEDIATELY BELOW HERO BANNER) -->
+    <!-- 3. SHOP BY CATEGORY SECTION (RESPONSIVE GRID) -->
     <section class="tc-section-category" id="shop-by-category">
         <div class="tc-home-container">
             <div class="tc-section-header">
                 <div class="tc-section-title-wrap">
                     <h2 class="tc-section-title">Shop by Category</h2>
                 </div>
-                <div style="display: flex; align-items: center; gap: 16px;">
-                    <a href="/categories/" class="tc-view-all-link">
-                        <span class="tc-view-all-desktop">View All Categories <span>→</span></span>
-                        <span class="tc-view-all-mobile">View All <span>→</span></span>
-                    </a>
-                    <div class="tc-rail-controls">
-                        <button type="button" class="tc-rail-btn" id="tc-cat-prev" aria-label="Scroll Categories Left">‹</button>
-                        <button type="button" class="tc-rail-btn" id="tc-cat-next" aria-label="Scroll Categories Right">›</button>
-                    </div>
-                </div>
+                <a href="/categories/" class="tc-view-all-link">
+                    <span>View All Categories</span> <span aria-hidden="true">→</span>
+                </a>
             </div>
 
             <div class="tc-category-rail-wrap">
-                <div class="tc-category-rail" id="tc-category-rail">
+                <div class="tc-category-grid" id="tc-category-rail">
                     {% for cat in homepage_categories %}
-                    <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-card-item tc-cat-size-{{ cat.card_size|default:'medium' }} tc-cat-style-{{ cat.display_style|default:'compact' }}{% if cat.is_featured %} tc-cat-featured{% endif %}{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
+                    <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-card-item{% if cat.is_featured %} tc-cat-featured{% endif %}{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
                         <div class="tc-cat-icon-container">
-                            <img src="{{ cat.image_url }}" alt="{{ cat.name }} online in Kanpur" width="80" height="80" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
+                            {% if cat.image_url and "tipsycart-logo.png" not in cat.image_url %}
+                                <img src="{{ cat.image_url }}" alt="{{ cat.name }} online in Kanpur" width="84" height="84" class="tc-cat-icon-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                <span class="tc-cat-fallback-icon" aria-hidden="true" style="display:none;">
+                                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                </span>
+                            {% else %}
+                                <span class="tc-cat-fallback-icon" aria-hidden="true">
+                                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                </span>
+                            {% endif %}
                         </div>
                         <span class="tc-cat-name">{{ cat.name }}</span>
                     </a>
@@ -89,7 +78,18 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                         {% for cat in categories_list %}
                         <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-card-item{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
                             <div class="tc-cat-icon-container">
-                                <img src="{{ cat.get_image_url }}" alt="{{ cat.name }} online in Kanpur" width="80" height="80" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
+                                {% with img_url=cat.get_image_url %}
+                                    {% if img_url and "tipsycart-logo.png" not in img_url %}
+                                        <img src="{{ img_url }}" alt="{{ cat.name }} online in Kanpur" width="84" height="84" class="tc-cat-icon-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                        <span class="tc-cat-fallback-icon" aria-hidden="true" style="display:none;">
+                                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                        </span>
+                                    {% else %}
+                                        <span class="tc-cat-fallback-icon" aria-hidden="true">
+                                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                        </span>
+                                    {% endif %}
+                                {% endwith %}
                             </div>
                             <span class="tc-cat-name">{{ cat.name }}</span>
                         </a>
@@ -100,7 +100,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                 {% if homepage_categories|length > 8 or categories_list|length > 8 %}
                 <div class="tc-cat-mobile-more-wrap">
                     <button type="button" class="tc-cat-mobile-more-btn" id="tc-cat-toggle-more">
-                        <span class="tc-cat-more-text">View All Categories ({{ homepage_categories|length|default:categories_list|length }})</span>
+                        <span class="tc-cat-more-text">Show All Categories ({% if homepage_categories %}{{ homepage_categories|length }}{% else %}{{ categories_list|length }}{% endif %})</span>
                         <span class="tc-cat-more-arrow">↓</span>
                     </button>
                 </div>
@@ -129,84 +129,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 
             <div class="tc-deals-rail" id="tc-deals-rail">
                 {% for p in todays_deals %}
-                <div class="tc-product-card-wrap">
-                    <article class="tc-product-card"
-                        data-card-product-id="{{ p.id }}"
-                        data-product-name="{{ p.name }}"
-                        data-selected-variant-id="{{ p.selected_variant_id }}"
-                        data-selected-price="{{ p.price_raw|default:p.price }}"
-                        data-selected-orig-price="{{ p.original_price_raw|default:p.original_price }}"
-                        data-selected-image="{{ p.image_url }}"
-                        data-selected-variant-title="{% if p.variants %}{{ p.variants.0.title }}{% endif %}"
-                        data-is-out-of-stock="{% if not p.in_stock %}true{% else %}false{% endif %}">
-                        {% if p.has_discount and p.discount_percentage > 0 %}
-                            <span class="tc-card-discount-badge">{{ p.discount_percentage }}% OFF</span>
-                        {% endif %}
-                        <div class="tc-card-img-box">
-                            <a href="{{ p.detail_url }}">
-                                <img src="{{ p.image_url }}" alt="{{ p.name }} — {{ p.category|default:'TipsyCart Kanpur' }}" width="165" height="165" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
-                            </a>
-                        </div>
-                        <div class="tc-card-content">
-                            <a href="{{ p.detail_url }}" class="tc-card-title">{{ p.name }}</a>
-                            {% if not p.is_variable or not p.variants %}
-                                {% if p.unit %}<div class="tc-card-unit">{{ p.unit }}</div>{% endif %}
-                            {% endif %}
-                            {% if p.is_variable and p.variants %}
-                                <div class="tc-card-variants">
-                                    {% for v in p.variants %}
-                                        <span
-                                            class="tc-variant-chip {% if forloop.first %}active{% endif %}"
-                                            data-variant-id="{{ v.id }}"
-                                            data-price="{{ v.price }}"
-                                            data-orig-price="{{ v.original_price }}"
-                                            data-discount="{{ v.discount }}"
-                                            data-stock="{{ v.stock }}"
-                                            data-image="{{ v.image|default:'' }}"
-                                            data-title="{{ v.title }}"
-                                        >
-                                            {{ v.title }}
-                                        </span>
-                                    {% endfor %}
-                                </div>
-                            {% endif %}
-                            {% if p.is_variable and p.colours %}
-                                <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:5px; margin: 4px 0 6px; flex-wrap:nowrap;">
-                                    {% for c in p.colours|slice:":7" %}
-                                    <button
-                                        type="button"
-                                        class="tc-card-swatch-dot"
-                                        data-colour-id="{{ c.id }}"
-                                        data-colour-name="{{ c.name }}"
-                                        data-img="{{ c.image_url }}"
-                                        title="{{ c.name }}"
-                                        aria-label="{{ c.name }}"
-                                        style="width:14px; height:14px; border-radius:50%; background-color:{{ c.color_code|default:'#000' }}; border:1.5px solid rgba(0,0,0,0.2); padding:0; cursor:pointer; outline:none; transition:transform 0.15s ease, box-shadow 0.15s ease;"
-                                    ></button>
-                                    {% endfor %}
-                                    {% if p.colours|length > 7 %}
-                                        <a href="/product/{{ p.id }}/" style="font-size:10px; color:#64748b; font-weight:700; text-decoration:none;" title="View all {{ p.colours|length }} shades">+{{ p.colours|length|add:"-7" }}</a>
-                                    {% endif %}
-                                </div>
-                            {% endif %}
-                            <div class="tc-card-bottom">
-                                <div class="tc-card-price-row">
-                                    <span class="tc-card-curr-price tc-current-price tc-price-current">₹{{ p.price }}</span>
-                                    {% if p.has_discount %}
-                                        <span class="tc-card-orig-price tc-original-price tc-price-original">₹{{ p.original_price }}</span>
-                                    {% endif %}
-                                </div>
-                                <div class="tc-card-action-wrap">
-                                    {% if p.in_stock %}
-                                        <button type="button" class="tc-card-add-btn">Add to Cart 🛒</button>
-                                    {% else %}
-                                        <button type="button" class="tc-card-add-btn disabled" disabled>Out of Stock</button>
-                                    {% endif %}
-                                </div>
-                            </div>
-                        </div>
-                    </article>
-                </div>
+                    {% include "home/partials/homepage_product_card.html" with p=p %}
                 {% endfor %}
             </div>
         </div>
@@ -273,86 +196,9 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
             <!-- Tabbed Product Panels -->
             {% for tab in top_categories_tabs %}
             <div class="tc-explore-panel{% if forloop.first %} active{% endif %}" data-panel-slug="{{ tab.slug }}">
-                <div class="tc-explore-rail" id="tc-explore-rail">
+                <div class="tc-explore-rail">
                     {% for p in tab.products %}
-                    <div class="tc-product-card-wrap">
-                        <article class="tc-product-card"
-                            data-card-product-id="{{ p.id }}"
-                            data-product-name="{{ p.name }}"
-                            data-selected-variant-id="{{ p.selected_variant_id }}"
-                            data-selected-price="{{ p.price_raw|default:p.price }}"
-                            data-selected-orig-price="{{ p.original_price_raw|default:p.original_price }}"
-                            data-selected-image="{{ p.image_url }}"
-                            data-selected-variant-title="{% if p.variants %}{{ p.variants.0.title }}{% endif %}"
-                            data-is-out-of-stock="{% if not p.in_stock %}true{% else %}false{% endif %}">
-                            {% if p.has_discount and p.discount_percentage > 0 %}
-                                <span class="tc-card-discount-badge">{{ p.discount_percentage }}% OFF</span>
-                            {% endif %}
-                            <div class="tc-card-img-box">
-                                <a href="{{ p.detail_url }}">
-                                    <img src="{{ p.image_url }}" alt="{{ p.name }} — {{ p.category|default:'TipsyCart Kanpur' }}" width="165" height="165" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
-                                </a>
-                            </div>
-                            <div class="tc-card-content">
-                                <a href="{{ p.detail_url }}" class="tc-card-title">{{ p.name }}</a>
-                                {% if not p.is_variable or not p.variants %}
-                                    {% if p.unit %}<div class="tc-card-unit">{{ p.unit }}</div>{% endif %}
-                                {% endif %}
-                                {% if p.is_variable and p.variants %}
-                                    <div class="tc-card-variants">
-                                        {% for v in p.variants %}
-                                            <span
-                                                class="tc-variant-chip {% if forloop.first %}active{% endif %}"
-                                                data-variant-id="{{ v.id }}"
-                                                data-price="{{ v.price }}"
-                                                data-orig-price="{{ v.original_price }}"
-                                                data-discount="{{ v.discount }}"
-                                                data-stock="{{ v.stock }}"
-                                                data-image="{{ v.image|default:'' }}"
-                                                data-title="{{ v.title }}"
-                                            >
-                                                {{ v.title }}
-                                            </span>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                                {% if p.is_variable and p.colours %}
-                                    <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:5px; margin: 4px 0 6px; flex-wrap:nowrap;">
-                                        {% for c in p.colours|slice:":7" %}
-                                        <button
-                                            type="button"
-                                            class="tc-card-swatch-dot"
-                                            data-colour-id="{{ c.id }}"
-                                            data-colour-name="{{ c.name }}"
-                                            data-img="{{ c.image_url }}"
-                                            title="{{ c.name }}"
-                                            aria-label="{{ c.name }}"
-                                            style="width:14px; height:14px; border-radius:50%; background-color:{{ c.color_code|default:'#000' }}; border:1.5px solid rgba(0,0,0,0.2); padding:0; cursor:pointer; outline:none; transition:transform 0.15s ease, box-shadow 0.15s ease;"
-                                        ></button>
-                                        {% endfor %}
-                                        {% if p.colours|length > 7 %}
-                                            <a href="/product/{{ p.id }}/" style="font-size:10px; color:#64748b; font-weight:700; text-decoration:none;" title="View all {{ p.colours|length }} shades">+{{ p.colours|length|add:"-7" }}</a>
-                                        {% endif %}
-                                    </div>
-                                {% endif %}
-                                <div class="tc-card-bottom">
-                                    <div class="tc-card-price-row">
-                                        <span class="tc-card-curr-price tc-current-price tc-price-current">₹{{ p.price }}</span>
-                                        {% if p.has_discount %}
-                                            <span class="tc-card-orig-price tc-original-price tc-price-original">₹{{ p.original_price }}</span>
-                                        {% endif %}
-                                    </div>
-                                    <div class="tc-card-action-wrap">
-                                        {% if p.in_stock %}
-                                            <button type="button" class="tc-card-add-btn">Add to Cart 🛒</button>
-                                        {% else %}
-                                            <button type="button" class="tc-card-add-btn disabled" disabled>Out of Stock</button>
-                                        {% endif %}
-                                    </div>
-                                </div>
-                            </div>
-                        </article>
-                    </div>
+                        {% include "home/partials/homepage_product_card.html" with p=p %}
                     {% endfor %}
                 </div>
             </div>
@@ -361,52 +207,11 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
     </section>
     {% endif %}
 
-    <!-- 8. ABOUT TIPSYCART KANPUR (BRAND & GEO OVERVIEW) -->
-    <section class="tc-section-why" id="about-tipsycart">
-        <div class="tc-home-container">
-            <div class="tc-why-card-outer">
-                <div class="tc-why-header">
-                    <h2 class="tc-why-title">About TipsyCart — Online Shopping in Kanpur</h2>
-                    <p class="tc-why-subtitle" style="max-width: 820px; margin: 10px auto 0; line-height: 1.7;">
-                        TipsyCart is a Kanpur-based online e-commerce platform where customers can explore and order everyday products across multiple categories, including {% for cat in categories_list %}{% if not forloop.first %}{% if forloop.last %}, and {% else %}, {% endif %}{% endif %}<a href="/shop/?category={{ cat.slug|lower }}" style="color:#be185d; font-weight:600; text-decoration:none;">{{ cat.name }}</a>{% empty %}groceries, daily essentials, personal care, household items, beauty, and fashion{% endfor %}. Browse active products on our website and reach our support team anytime at <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:600;">hello@tipsycart.in</a>.
-                    </p>
-                </div>
-                <div class="tc-why-grid">
-                    <div class="tc-why-item">
-                        <div class="tc-why-icon-box">📍</div>
-                        <h3>Serving Kanpur</h3>
-                        <p>Kanpur, Uttar Pradesh</p>
-                    </div>
-                    <div class="tc-why-item">
-                        <div class="tc-why-icon-box">🛍️</div>
-                        <h3>Multi-Category Store</h3>
-                        <p><a href="/categories/" style="color:inherit; text-decoration:underline;">Browse All Categories</a></p>
-                    </div>
-                    <div class="tc-why-item">
-                        <div class="tc-why-icon-box">🛒</div>
-                        <h3>Website Ordering</h3>
-                        <p><a href="/shop/" style="color:inherit; text-decoration:underline;">Shop Online</a></p>
-                    </div>
-                    <div class="tc-why-item">
-                        <div class="tc-why-icon-box">✉️</div>
-                        <h3>Customer Support</h3>
-                        <p><a href="/contact/" style="color:inherit; text-decoration:underline;">hello@tipsycart.in</a></p>
-                    </div>
-                </div>
-                <div style="text-align:center; margin-top:22px; display:flex; justify-content:center; gap:16px; flex-wrap:wrap; font-size:14px;">
-                    <a href="/about/" style="color:#be185d; font-weight:700; text-decoration:none;">About TipsyCart →</a>
-                    <a href="/faqs/" style="color:#be185d; font-weight:700; text-decoration:none;">Frequently Asked Questions →</a>
-                    <a href="/help-center/" style="color:#be185d; font-weight:700; text-decoration:none;">Help Center →</a>
-                </div>
-            </div>
-        </div>
-    </section>
-
 </div>
 {% endblock %}
 
 {% block extra_js %}
 {{ featured_products|json_script:"homepage-products-data" }}
 {{ categories_data|json_script:"homepage-categories-data" }}
-<script src="{% static 'home/js/homepage_redesign.js' %}?v=1.3"></script>
+<script src="{% static 'home/js/homepage_redesign.js' %}?v=2.0"></script>
 {% endblock %}

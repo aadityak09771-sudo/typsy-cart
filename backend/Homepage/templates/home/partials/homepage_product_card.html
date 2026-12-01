@@ -1,0 +1,79 @@
+{% load static %}
+<div class="tc-product-card-wrap">
+    <article class="tc-product-card"
+        data-card-product-id="{{ p.id }}"
+        data-product-name="{{ p.name }}"
+        data-selected-variant-id="{{ p.selected_variant_id }}"
+        data-selected-price="{{ p.price_raw|default:p.price }}"
+        data-selected-orig-price="{{ p.original_price_raw|default:p.original_price }}"
+        data-selected-image="{{ p.image_url }}"
+        data-selected-variant-title="{{ p.selected_variant_title|default:'' }}"
+        data-is-out-of-stock="{% if not p.in_stock %}true{% else %}false{% endif %}">
+        {% if p.has_discount and p.discount_percentage > 0 %}
+            <span class="tc-card-discount-badge">{{ p.discount_percentage }}% OFF</span>
+        {% endif %}
+        <div class="tc-card-img-box">
+            <a href="{{ p.detail_url }}" title="{{ p.name }}">
+                <img src="{{ p.image_url }}" alt="{{ p.name }} — {{ p.category|default:'TipsyCart Kanpur' }}" width="175" height="175" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
+            </a>
+        </div>
+        <div class="tc-card-content">
+            <a href="{{ p.detail_url }}" class="tc-card-title" title="{{ p.name }}">{{ p.name }}</a>
+            {% if not p.is_variable or not p.variants %}
+                {% if p.unit %}<div class="tc-card-unit">{{ p.unit }}</div>{% endif %}
+            {% endif %}
+            {% if p.is_variable and p.variants %}
+                <div class="tc-card-variants">
+                    {% for v in p.variants %}
+                        <span
+                            class="tc-variant-chip {% if forloop.first %}active{% endif %}"
+                            data-variant-id="{{ v.id }}"
+                            data-price="{{ v.price }}"
+                            data-orig-price="{{ v.original_price }}"
+                            data-discount="{{ v.discount }}"
+                            data-stock="{{ v.stock }}"
+                            data-image="{{ v.image|default:'' }}"
+                            data-title="{{ v.title }}"
+                        >
+                            {{ v.title }}
+                        </span>
+                    {% endfor %}
+                </div>
+            {% endif %}
+            {% if p.is_variable and p.colours %}
+                <div class="product-colours-indicator tc-card-swatches" style="display:flex; align-items:center; gap:5px; margin: 4px 0 6px; flex-wrap:nowrap;">
+                    {% for c in p.colours|slice:":7" %}
+                    <button
+                        type="button"
+                        class="tc-card-swatch-dot"
+                        data-colour-id="{{ c.id }}"
+                        data-colour-name="{{ c.name }}"
+                        data-img="{{ c.image_url }}"
+                        title="{{ c.name }}"
+                        aria-label="{{ c.name }}"
+                        style="width:14px; height:14px; border-radius:50%; background-color:{{ c.color_code|default:'#000' }}; border:1.5px solid rgba(0,0,0,0.2); padding:0; cursor:pointer; outline:none; transition:transform 0.15s ease, box-shadow 0.15s ease;"
+                    ></button>
+                    {% endfor %}
+                    {% if p.colours|length > 7 %}
+                        <a href="/product/{{ p.id }}/" style="font-size:10px; color:#64748b; font-weight:700; text-decoration:none;" title="View all {{ p.colours|length }} shades">+{{ p.colours|length|add:"-7" }}</a>
+                    {% endif %}
+                </div>
+            {% endif %}
+            <div class="tc-card-bottom">
+                <div class="tc-card-price-row">
+                    <span class="tc-card-curr-price tc-current-price tc-price-current">₹{{ p.price }}</span>
+                    {% if p.has_discount %}
+                        <span class="tc-card-orig-price tc-original-price tc-price-original">₹{{ p.original_price }}</span>
+                    {% endif %}
+                </div>
+                <div class="tc-card-action-wrap">
+                    {% if p.in_stock %}
+                        <button type="button" class="tc-card-add-btn">Add to Cart 🛒</button>
+                    {% else %}
+                        <button type="button" class="tc-card-add-btn disabled" disabled>Out of Stock</button>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </article>
+</div>
