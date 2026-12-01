@@ -48,6 +48,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let cart = loadSavedCart();
     let busy = false;
     let currentSubcategory = "all";
+    let currentPage = 1;
     let pendingRestoreScrollY = null;
 
     const SHOP_STATE_KEY = "tipsy_shop_state_v1";
@@ -691,12 +692,23 @@ document.addEventListener("DOMContentLoaded", () => {
             filtered.sort((a, b) => a.name.localeCompare(b.name));
         }
 
-        productGrid.innerHTML = filtered.map(product => {
+        const PAGE_SIZE = 24;
+        const paginationNav = get("shop-pagination");
+        const isDefaultBrowse = !query && (!sortFilter.value || sortFilter.value === "default");
+        const pagedProducts = isDefaultBrowse
+            ? filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+            : filtered;
+
+        if (paginationNav) {
+            paginationNav.hidden = !isDefaultBrowse || filtered.length <= PAGE_SIZE;
+        }
+
+        productGrid.innerHTML = pagedProducts.map(product => {
             const fallbackUrl = getCategoryFallbackImage(product.category);
             const images = Array.isArray(product.gallery_images) && product.gallery_images.length
                 ? product.gallery_images
                 : [product.image_url || fallbackUrl];
-            const altText = `${escapeHTML(product.name)} - Tipsy Cart Essentials`;
+            const altText = `${escapeHTML(product.name)}${product.brand ? ` by ${escapeHTML(product.brand)}` : ""} - ${escapeHTML(product.category || "TipsyCart Kanpur")}`;
 
             const isVariable = Boolean(product.is_variable || product.product_type === "variable");
             const activeVariants = isVariable && Array.isArray(product.variants) ? product.variants : [];
@@ -788,24 +800,26 @@ document.addEventListener("DOMContentLoaded", () => {
                                 ></button>
                             `;
                         }).join("")}
-                        ${product.colours.length > maxDots ? `<span style="font-size:11px; color:#64748b; font-weight:700; cursor:pointer;" title="View all ${product.colours.length} shades" onclick="window.location.href='${initialProductUrl}';">+${product.colours.length - maxDots}</span>` : ""}
+                        ${product.colours.length > maxDots ? `<a href="${initialProductUrl}" style="font-size:11px; color:#64748b; font-weight:700; text-decoration:none;" title="View all ${product.colours.length} shades">+${product.colours.length - maxDots}</a>` : ""}
                     </div>
                 `;
             }
 
-            // Slider markup - click on track navigates to product details, while arrows & dots only navigate photos
+            // Slider markup - anchor navigates to product details, while arrows & dots only navigate photos
             const sliderHtml = `
                 <div class="tc-card-slider" data-images="${escapeHTML(JSON.stringify(displayImages))}" data-current-index="0">
                     ${discountPct > 0 ? `<span class="tc-card-discount-badge tc-discount-badge">${discountPct}% OFF</span>` : ""}
-                    <div class="tc-slider-track" onclick="if(window.saveShopNavState)window.saveShopNavState(); window.location.href='${initialProductUrl}';" style="cursor:pointer;" title="View ${escapeHTML(product.name)}">
+                    <a href="${initialProductUrl}" class="tc-slider-track" onclick="if(window.saveShopNavState)window.saveShopNavState();" style="cursor:pointer;" title="View ${escapeHTML(product.name)}">
                         <img
                             class="product-image tc-slider-img"
                             src="${escapeHTML(displayImages[0])}"
                             alt="${altText}"
+                            width="165"
+                            height="165"
                             loading="lazy"
                             onerror="if (this.getAttribute('data-fallback') !== '1') { this.setAttribute('data-fallback', '1'); this.src = '${fallbackUrl}'; this.classList.add('tc-img-fallback'); }"
                         >
-                    </div>
+                    </a>
                     ${displayImages.length > 1 ? `
                         <button type="button" class="tc-slider-arrow tc-slider-prev" onclick="event.preventDefault(); event.stopPropagation();" aria-label="Previous image">‹</button>
                         <button type="button" class="tc-slider-arrow tc-slider-next" onclick="event.preventDefault(); event.stopPropagation();" aria-label="Next image">›</button>
@@ -1309,12 +1323,14 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     searchInput.addEventListener("input", () => {
+        currentPage = 1;
         saveShopState();
         renderProducts();
     });
 
     categoryFilter.addEventListener("change", () => {
         currentSubcategory = "all";
+        currentPage = 1;
         const url = new URL(window.location.href);
         if (categoryFilter.value !== "all") {
             url.searchParams.set("category", categoryFilter.value);
@@ -1322,6 +1338,7 @@ document.addEventListener("DOMContentLoaded", () => {
             url.searchParams.delete("category");
         }
         url.searchParams.delete("subcategory");
+        url.searchParams.delete("page");
         window.history.replaceState({}, "", url.toString());
 
         saveShopState();
@@ -1330,6 +1347,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     sortFilter.addEventListener("change", () => {
+        currentPage = 1;
         saveShopState();
         renderProducts();
     });
@@ -1373,9 +1391,13 @@ document.addEventListener("DOMContentLoaded", () => {
     let requestedSubcategory = params.get("subcategory");
     let requestedSearch = params.get("search") || params.get("q");
     let requestedSort = params.get("sort");
+    const requestedPageNum = parseInt(params.get("page") || "1", 10);
+    if (Number.isFinite(requestedPageNum) && requestedPageNum > 1) {
+        currentPage = requestedPageNum;
+    }
 
-    // If URL has no category or subcategory, restore from sessionStorage
-    if (!requestedCategory && !requestedSubcategory && !requestedSearch) {
+    // If URL has no category, subcategory, search, sort, or page, restore from sessionStorage
+    if (!requestedCategory && !requestedSubcategory && !requestedSearch && !requestedSort && !params.get("page")) {
         try {
             const raw = sessionStorage.getItem(SHOP_STATE_KEY);
             if (raw) {
@@ -1409,7 +1431,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (requestedSort && sortFilter) {
-        sortFilter.value = requestedSort;
+        const sortMap = { "price-low": "low", "price-high": "high" };
+        const mappedSort = sortMap[requestedSort] || requestedSort;
+        if ([...sortFilter.options].some(opt => opt.value === mappedSort)) {
+            sortFilter.value = mappedSort;
+        }
     }
 
     // Listen to unified cart updates
@@ -1424,5 +1450,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     createCartButtonIfMissing();
     renderCart();
-    loadProducts();
+    const hasSSRProducts = productGrid.querySelectorAll(".product-card").length > 0;
+    loadProducts({ showLoading: !hasSSRProducts });
 });

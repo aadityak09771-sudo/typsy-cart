@@ -1,4 +1,12 @@
 from django.conf import settings
+from .seo_utils import (
+    BRAND_NAME,
+    PRIMARY_CITY,
+    PRIMARY_STATE,
+    SUPPORT_EMAIL,
+    build_global_schema,
+    to_json_ld,
+)
 
 
 def get_canonical_base_url():
@@ -12,8 +20,8 @@ def get_canonical_base_url():
 
 def seo_context(request):
     """
-    Supplies canonical URLs, production domain, and site metadata
-    consistently across all templates.
+    Supplies canonical URLs, production domain, verified site metadata,
+    and safe OnlineStore/WebSite JSON-LD consistently across all templates.
     """
     canonical_base_url = get_canonical_base_url()
     path = request.path if request else "/"
@@ -23,8 +31,9 @@ def seo_context(request):
         "canonical_base_url": canonical_base_url,
         "canonical_url": canonical_url,
         "custom_domain_configured": bool(getattr(settings, "CANONICAL_DOMAIN", "")),
-        "site_name": "TipsyCart",
-        "site_phone": "+91 80000 00000",
-        "site_city": "Kanpur",
-        "site_region": "Uttar Pradesh",
+        "site_name": BRAND_NAME,
+        "support_email": SUPPORT_EMAIL,
+        "site_city": PRIMARY_CITY,
+        "site_region": PRIMARY_STATE,
+        "global_schema_json": to_json_ld(build_global_schema(canonical_base_url)),
     }

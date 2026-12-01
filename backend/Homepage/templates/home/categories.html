@@ -1,33 +1,14 @@
 {% extends "home/base.html" %}
 {% load static %}
 
-{% block title %}Shop by Category | Everyday Essentials & Personal Care | TipsyCart{% endblock %}
+{% block title %}Shop by Category Online in Kanpur | TipsyCart{% endblock %}
 
 {% block meta_description %}
-Explore TipsyCart categories: Daily Essentials, Groceries, Personal Care, Period Care, Safety, and Plastic Items. Quality essentials delivered with care in Kanpur.
+Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, including groceries, fresh cuts, frozen food, daily essentials, personal care, beauty, fashion, plastic items, and tools.
 {% endblock %}
 
 {% block structured_data %}
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "BreadcrumbList",
-  "itemListElement": [
-    {
-      "@type": "ListItem",
-      "position": 1,
-      "name": "Home",
-      "item": "{{ canonical_base_url }}/"
-    },
-    {
-      "@type": "ListItem",
-      "position": 2,
-      "name": "Categories",
-      "item": "{{ canonical_base_url }}/categories/"
-    }
-  ]
-}
-</script>
+<script type="application/ld+json">{{ categories_schema_json }}</script>
 {% endblock %}
 
 {% block extra_css %}
@@ -39,9 +20,9 @@ Explore TipsyCart categories: Daily Essentials, Groceries, Personal Care, Period
     <section class="tc-home-categories" id="categories-section">
         <div class="tc-home-category-container">
             <div class="tc-home-category-intro">
-                <p class="tc-cat-eyebrow">CARE • COMFORT • CONFIDENCE</p>
+                <p class="tc-cat-eyebrow">ONLINE SHOPPING IN KANPUR</p>
                 <h1 class="tc-cat-main-title">Shop by Category</h1>
-                <p class="tc-cat-subtitle">Thoughtfully selected essentials for your everyday needs.</p>
+                <p class="tc-cat-subtitle">Browse active TipsyCart categories available for online ordering across Kanpur, Uttar Pradesh.</p>
             </div>
 
             <div class="tc-home-category-grid">
@@ -56,15 +37,15 @@ Explore TipsyCart categories: Daily Essentials, Groceries, Personal Care, Period
                             </svg>
                         </div>
                         <h2 class="tc-cat-title">{{ cat.name }}</h2>
-                        <p class="tc-cat-desc">{{ cat.description|default:"Thoughtfully selected essentials for your everyday needs." }}</p>
+                        <p class="tc-cat-desc">{{ cat.description|default:"Browse available products in this category for online ordering in Kanpur." }}</p>
 
                         <a href="/shop/?category={{ cat.slug }}" class="tc-cat-btn">
-                            <span>Shop Now</span>
+                            <span>Shop {{ cat.name }}</span>
                             <span class="tc-cat-btn-arrow">→</span>
                         </a>
                     </div>
                     <div class="tc-cat-visual-wrap">
-                        <img src="{{ cat.get_image_url }}" alt="{{ cat.name }}" class="tc-cat-img" loading="lazy" onerror="this.onerror=null;this.src='/static/home/images/cat-plastic-items.jpg';">
+                        <img src="{{ cat.get_image_url }}" alt="{{ cat.name }} products online in Kanpur — TipsyCart" width="320" height="320" class="tc-cat-img" loading="lazy" onerror="this.onerror=null;this.src='/static/home/images/cat-plastic-items.jpg';">
                     </div>
                 </article>
                 {% empty %}

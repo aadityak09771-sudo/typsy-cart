@@ -1377,3 +1377,87 @@ button.tc-card-swatch-dot {
     box-shadow: 0 0 0 2.5px rgba(165, 22, 85, 0.3) !important;
     transform: scale(1.15) !important;
 }
+
+/* Crawlable SSR Category / Subcategory Pills & Pagination */
+a.tc-slider-track {
+    text-decoration: none;
+    color: inherit;
+}
+
+.tc-ssr-cat-nav,
+.tc-ssr-subcat-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 14px;
+}
+
+.tc-ssr-cat-pill,
+.tc-ssr-subcat-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 13px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-decoration: none;
+    color: #475569;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    transition: all 0.18s ease;
+    white-space: nowrap;
+}
+
+.tc-ssr-cat-pill:hover,
+.tc-ssr-subcat-pill:hover {
+    border-color: #be185d;
+    color: #be185d;
+    background: #fff1f6;
+}
+
+.tc-ssr-cat-pill.active,
+.tc-ssr-subcat-pill.active {
+    background: #be185d;
+    border-color: #be185d;
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.tc-pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 28px 0 10px;
+}
+
+.tc-page-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #334155;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: all 0.18s ease;
+}
+
+.tc-page-link:hover {
+    border-color: #be185d;
+    color: #be185d;
+    background: #fff1f6;
+}
+
+.tc-page-link.active {
+    background: #be185d;
+    border-color: #be185d;
+    color: #ffffff;
+    font-weight: 700;
+}

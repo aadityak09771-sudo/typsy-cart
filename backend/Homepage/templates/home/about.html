@@ -1,10 +1,14 @@
 {% extends "home/base.html" %}
 {% load static %}
 
-{% block title %}About TipsyCart | Everyday Essentials & Women Delivery Network in Kanpur{% endblock %}
+{% block title %}About TipsyCart | Online E-Commerce Platform in Kanpur{% endblock %}
 
 {% block meta_description %}
-Learn about TipsyCart: providing everyday essentials, personal hygiene, and safety products in Kanpur with privacy, dignity, and an empowering women delivery partner network.
+TipsyCart is an online e-commerce platform serving Kanpur, Uttar Pradesh, where customers can explore and order everyday products across multiple active categories through its website.
+{% endblock %}
+
+{% block structured_data %}
+<script type="application/ld+json">{{ about_schema_json }}</script>
 {% endblock %}
 
 {% block extra_css %}
@@ -20,14 +24,13 @@ Learn about TipsyCart: providing everyday essentials, personal hygiene, and safe
             <div class="tc-about-hero-content">
                 <div class="tc-about-badge">
                     <span class="tc-about-badge-icon" aria-hidden="true">ℹ</span>
-                    <span>About Us</span>
+                    <span>About TipsyCart</span>
                 </div>
 
-                <h1>Everyday Care,<br>Delivered with<br><span class="tc-about-highlight">Confidence.</span></h1>
+                <h1>Online Shopping in<br><span class="tc-about-highlight">Kanpur, Uttar Pradesh.</span></h1>
 
                 <p class="tc-about-hero-desc">
-                    We aim to make everyday essentials and personal care products
-                    easier to access, with a focus on comfort, convenience and dignity.
+                    TipsyCart is a Kanpur-based online e-commerce platform where customers can explore and order everyday products across multiple categories directly through our website.
                 </p>
 
                 <a class="tc-about-cta" href="/shop/">Explore Products →</a>
@@ -36,7 +39,10 @@ Learn about TipsyCart: providing everyday essentials, personal hygiene, and safe
             <div class="tc-about-hero-visual">
                 <img
                     src="{% static 'home/images/about-hero-bag.png' %}"
-                    alt="TipsyCart Essentials and Branded Shopping Bag"
+                    alt="TipsyCart online shopping in Kanpur, Uttar Pradesh"
+                    width="332"
+                    height="275"
+                    fetchpriority="high"
                     class="tc-about-hero-img"
                     loading="eager"
                 >
@@ -44,27 +50,41 @@ Learn about TipsyCart: providing everyday essentials, personal hygiene, and safe
         </div>
     </section>
 
-    <!-- 2. WHO WE ARE & MISSION / VISION SECTION -->
+    <!-- 2. WHO WE ARE & AVAILABLE CATEGORIES SECTION -->
     <section class="tc-about-who">
         <div class="tc-about-container tc-about-who-grid">
             <div class="tc-about-who-visual">
                 <img
                     src="{% static 'home/images/about-delivery-partner.png' %}"
-                    alt="TipsyCart Women Delivery Partner Network"
+                    alt="TipsyCart online delivery service in Kanpur"
+                    width="258"
+                    height="307"
                     class="tc-about-rider-img"
                     loading="lazy"
                 >
             </div>
 
             <div class="tc-about-who-content">
-                <h2 class="tc-about-section-title">Who <span class="tc-about-highlight">We Are</span></h2>
+                <h2 class="tc-about-section-title">What is <span class="tc-about-highlight">TipsyCart?</span></h2>
                 <p class="tc-about-intro-text">
-                    TipsyCart is an e-commerce initiative focused on daily essentials,
-                    menstrual hygiene products, personal care and everyday safety products.
+                    TipsyCart is an online e-commerce platform serving Kanpur, Uttar Pradesh, India. Customers can browse active products across {{ categories_list|length|default:"multiple" }} product categories{% if active_product_count %} ({{ active_product_count }} active listings currently available){% endif %}, add items to their cart, and place orders online at <a href="{{ canonical_base_url }}/" style="color:#be185d; font-weight:600;">tipsycart.in</a>.
                 </p>
 
+                {% if categories_list %}
+                <div style="margin: 14px 0 22px;">
+                    <h3 style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0 0 10px;">Active Product Categories on TipsyCart:</h3>
+                    <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                        {% for cat in categories_list %}
+                        <a href="/shop/?category={{ cat.slug }}" style="display:inline-block; padding:6px 12px; border-radius:999px; background:#fff0f6; border:1px solid #fbcfe8; color:#9d174d; font-size:13px; font-weight:600; text-decoration:none;">
+                            {{ cat.name }}
+                        </a>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+
                 <div class="tc-about-mission-grid">
-                    <!-- Our Mission Card -->
+                    <!-- How TipsyCart Works -->
                     <article class="tc-about-info-card">
                         <div class="tc-info-card-icon tc-icon-mission" aria-hidden="true">
                             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -73,27 +93,23 @@ Learn about TipsyCart: providing everyday essentials, personal hygiene, and safe
                                 <circle cx="12" cy="12" r="2"></circle>
                             </svg>
                         </div>
-                        <h3>Our Mission</h3>
+                        <h3>How Customers Use TipsyCart</h3>
                         <p>
-                            Our mission is to make essential products easier to discover and order,
-                            while building a customer experience based on privacy, respect and convenience.
+                            Browse products by category or search on the website, choose available variants or options, and complete checkout online for orders within Kanpur.
                         </p>
                     </article>
 
-                    <!-- Women-Led Delivery Vision Card -->
+                    <!-- Customer Support & Delivery Vision -->
                     <article class="tc-about-info-card">
                         <div class="tc-info-card-icon tc-icon-vision" aria-hidden="true">
                             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path>
-                                <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path>
-                                <path d="M9 12H4s.55-3.03 2-4.5c1.62-1.63 5-2.5 5-2.5"></path>
-                                <path d="M12 15v5s3.03-.55 4.5-2c1.63-1.62 2.5-5 2.5-5"></path>
+                                <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
+                                <polyline points="22,6 12,13 2,6"></polyline>
                             </svg>
                         </div>
-                        <h3>Women-Led Delivery Vision</h3>
+                        <h3>Support &amp; Website Access</h3>
                         <p>
-                            We aim to build a delivery service led by women, creating opportunities
-                            for women delivery partners and helping customers feel comfortable ordering personal care essentials.
+                            TipsyCart operates strictly through its official website (<a href="/" style="color:#be185d;">tipsycart.in</a>). Mobile apps are not available yet. For support, email <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:600;">hello@tipsycart.in</a>.
                         </p>
                     </article>
                 </div>

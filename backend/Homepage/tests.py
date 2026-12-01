@@ -1,11 +1,18 @@
 from decimal import Decimal
+from html import escape as html_escape
+import json
+import re
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.db import connection
+from django.template.loader import render_to_string
+from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from products.models import Category, Subcategory, Product
+from Homepage.models import FAQItem
+from products.models import Category, Subcategory, Product, ProductColour, ProductSize, ProductVariant
 
 
 class SitemapAndCanonicalSEOTests(TestCase):
@@ -216,11 +223,344 @@ class SitemapAndCanonicalSEOTests(TestCase):
                 self.assertEqual(resp.status_code, 200, f"{path} failed on host {host}")
                 html = resp.content.decode("utf-8")
                 self.assertNotIn("typsy-cart.onrender.com", html)
-                self.assertIn(f'<link rel="canonical" href="{expected}">', html)
-                self.assertIn(f'<meta property="og:url" content="{expected}">', html)
+                expected_attr = html_escape(expected, quote=False)
+                self.assertIn(f'<link rel="canonical" href="{expected_attr}">', html)
+                self.assertIn(f'<meta property="og:url" content="{expected_attr}">', html)
 
     def test_search_page_has_noindex_follow_meta_tag(self):
         resp = self.client.get("/search/?q=soap", HTTP_HOST="tipsycart.in")
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
         self.assertIn('<meta name="robots" content="noindex, follow">', html)
+
+
+class StageBSEOAndGEOTests(TestCase):
+    def setUp(self):
+        self.personal_cat = Category.objects.create(
+            name="Personal Care Kanpur",
+            slug="personal-care-kanpur",
+            is_active=True,
+            display_order=1,
+        )
+        self.beauty_cat = Category.objects.create(
+            name="Beauty & Care Kanpur",
+            slug="beauty-care-kanpur",
+            is_active=True,
+            display_order=2,
+        )
+        self.sub_soaps = Subcategory.objects.create(
+            category=self.personal_cat,
+            name="Bath Soaps",
+            slug="bath-soaps-kanpur",
+            is_active=True,
+            display_order=1,
+        )
+        self.sub_serums = Subcategory.objects.create(
+            category=self.beauty_cat,
+            name="Face Serums",
+            slug="face-serums-kanpur",
+            is_active=True,
+            display_order=1,
+        )
+
+        # Create 28 active products across categories to trigger pagination (>24)
+        self.products = []
+        for idx in range(1, 29):
+            cat = self.personal_cat if idx <= 25 else self.beauty_cat
+            sub = self.sub_soaps if idx <= 25 else self.sub_serums
+            self.products.append(
+                Product.objects.create(
+                    name=f"Kanpur Essential Item {idx}",
+                    brand="TipsyPick" if idx % 2 == 0 else "",
+                    category=cat.name,
+                    category_ref=cat,
+                    subcategory=sub.name,
+                    subcategory_ref=sub,
+                    price=Decimal(f"{50 + idx}.00"),
+                    original_price=Decimal(f"{70 + idx}.00"),
+                    unit="piece",
+                    stock=10,
+                    is_active=True,
+                    is_available=True,
+                    description="",
+                )
+            )
+
+        # Variable product with parent stock=0 but active in-stock variant
+        self.variable_product = Product.objects.create(
+            name="Herbal Face Mist Trio",
+            brand="GlowRoot",
+            category=self.beauty_cat.name,
+            category_ref=self.beauty_cat,
+            subcategory=self.sub_serums.name,
+            subcategory_ref=self.sub_serums,
+            product_type="variable",
+            price=Decimal("120.00"),
+            original_price=Decimal("150.00"),
+            unit="ml",
+            stock=0,
+            is_active=True,
+            is_available=False,
+            description="",
+        )
+        colour = ProductColour.objects.create(
+            product=self.variable_product,
+            name="Rosewater",
+            color_code="#E11D48",
+            is_active=True,
+        )
+        size_sm = ProductSize.objects.create(
+            product=self.variable_product,
+            name="100ml",
+            is_active=True,
+        )
+        size_lg = ProductSize.objects.create(
+            product=self.variable_product,
+            name="250ml",
+            is_active=True,
+        )
+        self.var_sm = ProductVariant.objects.create(
+            product=self.variable_product,
+            colour=colour,
+            size=size_sm,
+            variant_name="100ml",
+            price=Decimal("120.00"),
+            original_price=Decimal("150.00"),
+            stock=0,
+            is_active=True,
+        )
+        self.var_lg = ProductVariant.objects.create(
+            product=self.variable_product,
+            colour=colour,
+            size=size_lg,
+            variant_name="250ml",
+            price=Decimal("250.00"),
+            original_price=Decimal("300.00"),
+            stock=4,
+            is_active=True,
+        )
+
+    def _extract_json_ld_blocks(self, html):
+        matches = re.findall(
+            r'<script\s+type="application/ld\+json">\s*(.*?)\s*</script>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        self.assertGreater(len(matches), 0, "Expected at least one JSON-LD script block")
+        parsed = []
+        for raw in matches:
+            self.assertNotIn("&amp;", raw, f"HTML-escaped &amp; found inside JSON-LD: {raw[:200]}")
+            parsed.append(json.loads(raw))
+        return parsed
+
+    def _assert_no_unverified_placeholders(self, html):
+        forbidden = [
+            "91YOURNUMBER",
+            "Demo form",
+            "80000 00000",
+            "8000000000",
+            "support@tipsycart.in",
+            "#app-coming-soon",
+            "Get it on Google Play",
+            "Download on the App Store",
+            "208001",
+            "8 AM",
+            "24x7 Support",
+            "24×7 Support",
+            "Free Instant Delivery",
+        ]
+        for token in forbidden:
+            self.assertNotIn(token, html, f"Forbidden unverified placeholder leaked: {token}")
+
+    def _find_schema_node(self, schemas, target_type):
+        for s in schemas:
+            if s.get("@type") == target_type:
+                return s
+            for node in s.get("@graph", []):
+                if isinstance(node, dict) and node.get("@type") == target_type:
+                    return node
+        return None
+
+    def test_homepage_and_about_brand_identity_and_schemas(self):
+        home_resp = self.client.get("/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(home_resp.status_code, 200)
+        home_html = home_resp.content.decode("utf-8")
+        self._assert_no_unverified_placeholders(home_html)
+        self.assertIn("TipsyCart Online Shopping", home_html)
+        self.assertIn("in Kanpur, Uttar Pradesh.", home_html)
+        self.assertIn("hello@tipsycart.in", home_html)
+        self.assertIn('/shop/?category=personal-care-kanpur', home_html)
+        self.assertIn('/shop/?category=beauty-care-kanpur', home_html)
+        home_schemas = self._extract_json_ld_blocks(home_html)
+        self.assertIsNotNone(self._find_schema_node(home_schemas, "OnlineStore"))
+        self.assertIsNotNone(self._find_schema_node(home_schemas, "WebSite"))
+
+        about_resp = self.client.get("/about/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(about_resp.status_code, 200)
+        about_html = about_resp.content.decode("utf-8")
+        self._assert_no_unverified_placeholders(about_html)
+        self.assertIn("Kanpur, Uttar Pradesh, India", about_html)
+        self.assertIn("hello@tipsycart.in", about_html)
+        about_schemas = self._extract_json_ld_blocks(about_html)
+        self.assertIsNotNone(self._find_schema_node(about_schemas, "AboutPage"))
+        self.assertIsNotNone(self._find_schema_node(about_schemas, "BreadcrumbList"))
+
+    def test_contact_faqs_and_policy_pages_verified_facts_only(self):
+        FAQItem.objects.create(
+            category="Orders",
+            question="Does TipsyCart serve Kanpur, Uttar Pradesh?",
+            answer="Yes, TipsyCart is an online e-commerce platform serving customers in Kanpur, Uttar Pradesh, India.",
+            display_order=1,
+            is_active=True,
+        )
+        for path in [
+            "/contact/",
+            "/faqs/",
+            "/help-center/",
+            "/shipping-delivery/",
+            "/returns-refunds/",
+            "/privacy-policy/",
+            "/terms-conditions/",
+        ]:
+            resp = self.client.get(path, HTTP_HOST="tipsycart.in")
+            self.assertEqual(resp.status_code, 200, f"Failed GET {path}")
+            html = resp.content.decode("utf-8")
+            self._assert_no_unverified_placeholders(html)
+            self.assertIn("hello@tipsycart.in", html)
+
+        contact_schemas = self._extract_json_ld_blocks(
+            self.client.get("/contact/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        )
+        self.assertIsNotNone(self._find_schema_node(contact_schemas, "ContactPage"))
+
+        faq_html = self.client.get("/faqs/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn("Does TipsyCart serve Kanpur, Uttar Pradesh?", faq_html)
+        faq_schemas = self._extract_json_ld_blocks(faq_html)
+        self.assertIsNotNone(self._find_schema_node(faq_schemas, "FAQPage"))
+        self.assertIn("Does TipsyCart serve Kanpur, Uttar Pradesh?", json.dumps(faq_schemas))
+
+    def test_shop_ssr_categories_subcategories_pagination_and_noindex_filters(self):
+        # Unfiltered shop page 1: 24 SSR product cards + crawlable links + pagination
+        resp1 = self.client.get("/shop/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp1.status_code, 200)
+        html1 = resp1.content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="index, follow">', html1)
+        self.assertEqual(len(re.findall(r'<article\s+class="product-card\b', html1)), 24)
+        self.assertIn('href="/product/', html1)
+        self.assertIn('href="/shop/?category=personal-care-kanpur"', html1)
+        self.assertIn('href="/shop/?category=beauty-care-kanpur"', html1)
+        self.assertIn('id="shop-pagination"', html1)
+        self.assertIn('?page=2', html1)
+        shop_schemas = self._extract_json_ld_blocks(html1)
+        self.assertIsNotNone(self._find_schema_node(shop_schemas, "CollectionPage"))
+        self.assertIn("ItemList", json.dumps(shop_schemas))
+
+        # Page 2: remaining 5 active products (28 + 1 variable = 29 total -> 5 on page 2)
+        resp2 = self.client.get("/shop/?page=2", HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp2.status_code, 200)
+        html2 = resp2.content.decode("utf-8")
+        self.assertEqual(len(re.findall(r'<article\s+class="product-card\b', html2)), 5)
+        self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/?page=2">', html2)
+        self.assertIn('<meta name="robots" content="index, follow">', html2)
+
+        # Category & subcategory SSR metadata and unique H1/title/description
+        cat_resp = self.client.get("/shop/?category=personal-care-kanpur", HTTP_HOST="tipsycart.in")
+        cat_html = cat_resp.content.decode("utf-8")
+        self.assertIn('<h1 class="hero-title">Personal Care Kanpur Online in Kanpur</h1>', cat_html)
+        self.assertIn(
+            'href="/shop/?category=personal-care-kanpur&subcategory=bath-soaps-kanpur"',
+            cat_html,
+        )
+        self.assertIn('<meta name="robots" content="index, follow">', cat_html)
+
+        sub_resp = self.client.get(
+            "/shop/?category=personal-care-kanpur&subcategory=bath-soaps-kanpur",
+            HTTP_HOST="tipsycart.in",
+        )
+        sub_html = sub_resp.content.decode("utf-8")
+        self.assertIn('<h1 class="hero-title">Bath Soaps Online in Kanpur</h1>', sub_html)
+        self.assertIn('<meta name="robots" content="index, follow">', sub_html)
+
+        # Sorting & internal search queries must be noindex, follow
+        sort_resp = self.client.get("/shop/?sort=low", HTTP_HOST="tipsycart.in")
+        self.assertIn('<meta name="robots" content="noindex, follow">', sort_resp.content.decode("utf-8"))
+        q_resp = self.client.get("/shop/?search=Essential", HTTP_HOST="tipsycart.in")
+        self.assertIn('<meta name="robots" content="noindex, follow">', q_resp.content.decode("utf-8"))
+
+        # Categories directory page
+        cats_resp = self.client.get("/categories/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(cats_resp.status_code, 200)
+        cats_html = cats_resp.content.decode("utf-8")
+        self.assertIn("Beauty &amp; Care Kanpur", cats_html)
+        cats_schemas = self._extract_json_ld_blocks(cats_html)
+        self.assertIn("Beauty & Care Kanpur", json.dumps(cats_schemas))
+
+    def test_shop_query_count_is_bounded_and_n_plus_1_free(self):
+        with CaptureQueriesContext(connection) as ctx1:
+            resp1 = self.client.get("/shop/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp1.status_code, 200)
+        count1 = len(ctx1)
+        self.assertLessEqual(count1, 22, f"Unexpectedly high query count on /shop/: {count1}")
+
+        # Adding 5 more products must not grow the SQL query count on /shop/
+        for i in range(5):
+            Product.objects.create(
+                name=f"Extra Batch Product {i}",
+                category=self.personal_cat.name,
+                category_ref=self.personal_cat,
+                price=Decimal("45.00"),
+                stock=5,
+                is_active=True,
+                is_available=True,
+            )
+        with CaptureQueriesContext(connection) as ctx2:
+            resp2 = self.client.get("/shop/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(len(ctx2), count1, f"Query count grew with product count: {count1} -> {len(ctx2)}")
+
+    def test_product_detail_simple_and_variable_seo_and_json_ld(self):
+        simple_prod = self.products[1]  # has brand="TipsyPick", empty description
+        s_resp = self.client.get(f"/product/{simple_prod.id}/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(s_resp.status_code, 200)
+        s_html = s_resp.content.decode("utf-8")
+        self.assertIn("TipsyPick", s_html)
+        self.assertIn("Kanpur Essential Item 2", s_html)
+        s_schemas = self._extract_json_ld_blocks(s_html)
+        product_schema = self._find_schema_node(s_schemas, "Product")
+        self.assertIsNotNone(product_schema)
+        self.assertEqual(product_schema["offers"]["@type"], "Offer")
+        self.assertEqual(product_schema["offers"]["availability"], "https://schema.org/InStock")
+        self.assertNotIn("aggregateRating", product_schema)
+
+        # Variable product with & category, parent stock=0, and 1 in-stock variant
+        v_resp = self.client.get(f"/product/{self.variable_product.id}/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(v_resp.status_code, 200)
+        v_html = v_resp.content.decode("utf-8")
+        v_schemas = self._extract_json_ld_blocks(v_html)
+        v_prod_schema = self._find_schema_node(v_schemas, "Product")
+        self.assertIsNotNone(v_prod_schema)
+        self.assertEqual(v_prod_schema["category"], "Beauty & Care Kanpur")
+        self.assertEqual(v_prod_schema["offers"]["@type"], "AggregateOffer")
+        self.assertEqual(v_prod_schema["offers"]["lowPrice"], "120.00")
+        self.assertEqual(v_prod_schema["offers"]["highPrice"], "250.00")
+        self.assertEqual(v_prod_schema["offers"]["availability"], "https://schema.org/InStock")
+
+        # When all variants go out of stock -> OutOfStock in Product JSON-LD
+        self.var_lg.stock = 0
+        self.var_lg.save()
+        v_resp_oos = self.client.get(f"/product/{self.variable_product.id}/", HTTP_HOST="tipsycart.in")
+        v_oos_schemas = self._extract_json_ld_blocks(v_resp_oos.content.decode("utf-8"))
+        v_oos_schema = self._find_schema_node(v_oos_schemas, "Product")
+        self.assertEqual(v_oos_schema["offers"]["availability"], "https://schema.org/OutOfStock")
+
+    def test_private_delivery_dashboard_template_has_noindex_nofollow(self):
+        fake_request = RequestFactory().get("/delivery/dashboard/", HTTP_HOST="tipsycart.in")
+        rendered = render_to_string(
+            "delivery/dashboard.html",
+            {"driver": None, "orders": []},
+            request=fake_request,
+        )
+        self.assertIn('<meta name="robots" content="noindex, nofollow">', rendered)
+        for private_login in ["/admin/login/", "/driver/login/", "/accounts/login/"]:
+            resp = self.client.get(private_login, HTTP_HOST="tipsycart.in")
+            self.assertIn(resp.status_code, (200, 302), f"Unexpected status for {private_login}")

@@ -2,10 +2,14 @@
 {% extends "home/base.html" %}
 {% load static %}
 
-{% block title %}Contact TipsyCart | Customer Support & Assistance in Kanpur{% endblock %}
+{% block title %}Contact TipsyCart | Customer Support in Kanpur{% endblock %}
 
 {% block meta_description %}
-Get in touch with TipsyCart customer support for order tracking, product queries, delivery assistance, or partner inquiries in Kanpur.
+Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at hello@tipsycart.in for order, product, and delivery questions.
+{% endblock %}
+
+{% block structured_data %}
+<script type="application/ld+json">{{ contact_schema_json }}</script>
 {% endblock %}
 
 {% block extra_css %}
@@ -15,59 +19,53 @@ Get in touch with TipsyCart customer support for order tracking, product queries
 {% block content %}
 <div class="container">
     <section class="intro">
-        <p class="eyebrow">WE'RE HERE TO HELP</p>
-        <h1>Contact Tipsy Cart</h1>
-        <p>Have a question about products, orders or delivery? Send us a message.</p>
+        <p class="eyebrow">CUSTOMER SUPPORT</p>
+        <h1>Contact TipsyCart</h1>
+        <p>Questions about products, categories, or an order in Kanpur? Contact our support team by email.</p>
     </section>
 
     <section class="contact-layout">
         <div class="contact-info">
             <h2>Get in Touch</h2>
-            <p>We're happy to help with your everyday essentials and product queries.</p>
+            <p>TipsyCart is an online e-commerce platform serving Kanpur, Uttar Pradesh, India.</p>
+
+            <div class="info-card">
+                <span>✉️</span>
+                <div>
+                    <h3>Customer Support Email</h3>
+                    <p><a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:700; text-decoration:none;">hello@tipsycart.in</a></p>
+                </div>
+            </div>
 
             <div class="info-card">
                 <span>📦</span>
                 <div>
-                    <h3>Order Queries</h3>
-                    <p>Ask us about your order or products.</p>
+                    <h3>Order &amp; Product Queries</h3>
+                    <p>Include your Order ID or product name when writing to our support email. You can also check existing orders on <a href="/track-order/" style="color:#be185d; font-weight:600;">Track Your Order</a>.</p>
                 </div>
             </div>
 
             <div class="info-card">
-                <span>💬</span>
+                <span>📍</span>
                 <div>
-                    <h3>WhatsApp</h3>
-                    <p>Contact us directly using WhatsApp.</p>
+                    <h3>Service Area</h3>
+                    <p>Kanpur, Uttar Pradesh, India (online e-commerce platform; no physical retail storefront address).</p>
                 </div>
             </div>
-
-            <a
-                class="whatsapp-button"
-                href="https://wa.me/91YOURNUMBER"
-                target="_blank"
-                rel="noopener noreferrer"
-            >
-                Chat on WhatsApp
-            </a>
-
-            <p class="small-note">
-                Replace 91YOURNUMBER with your WhatsApp number,
-                including country code.
-            </p>
         </div>
 
         <form id="contact-form" class="contact-form">
-            <h2>Send a Message</h2>
+            <h2>Draft a Support Email</h2>
 
             <label for="name">Your Name</label>
             <input id="name" name="name" type="text"
                    required maxlength="100">
 
-            <label for="email">Email Address</label>
+            <label for="email">Your Email Address</label>
             <input id="email" name="email" type="email"
                    required maxlength="254">
 
-            <label for="subject">Subject</label>
+            <label for="subject">Topic</label>
             <select id="subject" name="subject" required>
                 <option value="">Select a topic</option>
                 <option value="product">Product enquiry</option>
@@ -80,12 +78,12 @@ Get in touch with TipsyCart customer support for order tracking, product queries
             <textarea id="message" name="message" rows="5"
                       required maxlength="2000"></textarea>
 
-            <button type="submit">Prepare Message</button>
+            <button type="submit">Open Email Draft to hello@tipsycart.in</button>
 
             <p id="form-status" role="status" aria-live="polite"></p>
 
             <p class="small-note">
-                Demo form: messages are not sent to or stored on a server.
+                Clicking the button opens your device's email app pre-addressed to <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:600;">hello@tipsycart.in</a>; messages are not submitted directly by this form.
             </p>
         </form>
     </section>

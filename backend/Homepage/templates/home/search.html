@@ -278,9 +278,9 @@
                 {% if p.discount_percentage > 0 %}
                     <span class="tc-card-discount-badge tc-discount-badge">{{ p.discount_percentage }}% OFF</span>
                 {% endif %}
-                <div class="tc-slider-track" onclick="window.location.href='/product/{{ p.id }}/';" style="cursor:pointer;" title="View {{ p.name }}">
-                    <img src="{{ p.get_image_url }}" alt="{{ p.name }}" class="tc-card-img tc-slider-img" loading="lazy">
-                </div>
+                <a href="/product/{{ p.id }}/" class="tc-slider-track" style="cursor:pointer; text-decoration:none; color:inherit;" title="View {{ p.name }}">
+                    <img src="{{ p.get_image_url }}" alt="{{ p.name }}{% if p.brand %} by {{ p.brand }}{% endif %} — {{ p.category|default:'TipsyCart Kanpur' }}" width="165" height="165" class="tc-card-img tc-slider-img" loading="lazy">
+                </a>
                 {% if p.get_all_images|length > 1 %}
                     <button type="button" class="tc-slider-arrow tc-slider-prev" onclick="event.preventDefault(); event.stopPropagation();" aria-label="Previous image">‹</button>
                     <button type="button" class="tc-slider-arrow tc-slider-next" onclick="event.preventDefault(); event.stopPropagation();" aria-label="Next image">›</button>
@@ -347,7 +347,7 @@
                         ></button>
                         {% endfor %}
                         {% if p.colours.all|length > 7 %}
-                            <span style="font-size:11px; color:#64748b; font-weight:700; cursor:pointer;" title="View all {{ p.colours.all|length }} shades" onclick="window.location.href='/product/{{ p.id }}/';">+{{ p.colours.all|length|add:"-7" }}</span>
+                            <a href="/product/{{ p.id }}/" style="font-size:11px; color:#64748b; font-weight:700; text-decoration:none;" title="View all {{ p.colours.all|length }} shades">+{{ p.colours.all|length|add:"-7" }}</a>
                         {% endif %}
                     </div>
                 {% endif %}

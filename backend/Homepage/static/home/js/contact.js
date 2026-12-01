@@ -19,10 +19,10 @@ contactForm.addEventListener("submit", function (event) {
         data.get("message")
     ].join("\n");
 
-    const mailto = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const mailto = `mailto:hello@tipsycart.in?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
     formStatus.textContent =
-        "Your email app will open if configured. The message has not been sent by this website.";
+        "Opening your default email app addressed to hello@tipsycart.in. Please send the email from your mail client.";
 
     window.location.href = mailto;
 });

@@ -1,27 +1,27 @@
 {% extends "home/base.html" %}
 {% load static %}
 
-{% block title %}TipsyCart — Everyday Essentials, Groceries & Personal Care | Kanpur{% endblock %}
+{% block title %}TipsyCart — Online Shopping in Kanpur, Uttar Pradesh{% endblock %}
 
 {% block meta_description %}
-Shop everyday essentials, fresh groceries, personal hygiene, period care, safety and household products in Kanpur with express delivery, comfort and complete privacy from TipsyCart.
+TipsyCart is a Kanpur-based online e-commerce platform where customers can explore and order everyday products across multiple categories including groceries, fresh cuts, frozen food, daily essentials, personal care, beauty, fashion, plastic items, tools and more.
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=1.6">
+<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=1.7">
 {% endblock %}
 
 {% block announcement_bar %}
 <!-- 1. TOP ANNOUNCEMENT BAR (PINK GRADIENT) -->
 <div class="tc-top-announcement">
     <div class="tc-top-announcement-inner">
-        <span class="tc-announce-item"><span class="tc-announce-icon">🚚</span> Free Delivery on Orders Above ₹{% if store_setting and store_setting.free_delivery_threshold and store_setting.free_delivery_threshold < 299 %}{{ store_setting.free_delivery_threshold|floatformat:0 }}{% else %}89{% endif %}</span>
+        <span class="tc-announce-item"><span class="tc-announce-icon">📍</span> Serving Kanpur, Uttar Pradesh</span>
         <span class="tc-announce-divider">|</span>
-        <span class="tc-announce-item"><span class="tc-announce-icon">🌿</span> Fresh Products</span>
+        <span class="tc-announce-item"><span class="tc-announce-icon">🛍️</span> Multiple Everyday Categories</span>
         <span class="tc-announce-divider">|</span>
-        <span class="tc-announce-item"><span class="tc-announce-icon">🔒</span> Secure Payments</span>
+        <span class="tc-announce-item"><span class="tc-announce-icon">🔒</span> Online Website Checkout</span>
         <span class="tc-announce-divider">|</span>
-        <span class="tc-announce-item"><span class="tc-announce-icon">🔄</span> Easy Returns</span>
+        <span class="tc-announce-item"><span class="tc-announce-icon">✉️</span> Support: hello@tipsycart.in</span>
     </div>
 </div>
 {% endblock %}
@@ -35,17 +35,17 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
             <div class="tc-hero-slider">
                 <div class="tc-hero-banner-wrap">
                     <!-- Real Authentic Banner Artwork (1024x512) -->
-                    <img src="{% static 'home/images/hero-banner-new.jpg' %}" alt="Everything you need, all in one cart — TipsyCart" class="tc-hero-banner-img" loading="eager">
+                    <img src="{% static 'home/images/hero-banner-new.jpg' %}" alt="TipsyCart online shopping platform serving Kanpur, Uttar Pradesh" width="1024" height="512" fetchpriority="high" class="tc-hero-banner-img" loading="eager">
 
                     <!-- Overlay Content Sitting Directly Over the Left Pink Studio Area -->
                     <div class="tc-hero-overlay">
-                        <span class="tc-hero-tag-pill">KANPUR'S HYPERLOCAL LIFESTYLE STORE</span>
+                        <span class="tc-hero-tag-pill">KANPUR'S ONLINE E-COMMERCE STORE</span>
                         <h1 class="tc-hero-title">
-                            Everything you need,<br>
-                            <span class="tc-hero-highlight">all in one cart.</span>
+                            TipsyCart Online Shopping<br>
+                            <span class="tc-hero-highlight">in Kanpur, Uttar Pradesh.</span>
                         </h1>
                         <p class="tc-hero-desc">
-                            Fresh Groceries • Daily Essentials • Personal Care and More, Now at Your Doorstep in Kanpur.
+                            Explore and order groceries, fresh cuts, daily essentials, personal care, beauty, fashion, household items and more through our website.
                         </p>
                         <a href="/shop/" class="tc-hero-btn">
                             <span>Explore Products</span>
@@ -81,7 +81,7 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
                     {% for cat in homepage_categories %}
                     <a href="/shop/?category={{ cat.slug }}" class="tc-cat-card-item tc-cat-size-{{ cat.card_size|default:'medium' }} tc-cat-style-{{ cat.display_style|default:'compact' }}{% if cat.is_featured %} tc-cat-featured{% endif %}{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
                         <div class="tc-cat-icon-container">
-                            <img src="{{ cat.image_url }}" alt="{{ cat.name }}" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
+                            <img src="{{ cat.image_url }}" alt="{{ cat.name }} online in Kanpur" width="80" height="80" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
                         </div>
                         <span class="tc-cat-name">{{ cat.name }}</span>
                     </a>
@@ -89,7 +89,7 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
                         {% for cat in categories_list %}
                         <a href="/shop/?category={{ cat.slug }}" class="tc-cat-card-item{% if forloop.counter > 8 %} tc-cat-extra-mobile{% endif %}" title="{{ cat.name }}">
                             <div class="tc-cat-icon-container">
-                                <img src="{{ cat.get_image_url }}" alt="{{ cat.name }}" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
+                                <img src="{{ cat.get_image_url }}" alt="{{ cat.name }} online in Kanpur" width="80" height="80" class="tc-cat-icon-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
                             </div>
                             <span class="tc-cat-name">{{ cat.name }}</span>
                         </a>
@@ -144,7 +144,7 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
                         {% endif %}
                         <div class="tc-card-img-box">
                             <a href="{{ p.detail_url }}">
-                                <img src="{{ p.image_url }}" alt="{{ p.name }}" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
+                                <img src="{{ p.image_url }}" alt="{{ p.name }} — {{ p.category|default:'TipsyCart Kanpur' }}" width="165" height="165" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
                             </a>
                         </div>
                         <div class="tc-card-content">
@@ -185,7 +185,7 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
                                     ></button>
                                     {% endfor %}
                                     {% if p.colours|length > 7 %}
-                                        <span style="font-size:10px; color:#64748b; font-weight:700; cursor:pointer;" title="View all {{ p.colours|length }} shades" onclick="window.location.href='/product/{{ p.id }}/';">+{{ p.colours|length|add:"-7" }}</span>
+                                        <a href="/product/{{ p.id }}/" style="font-size:10px; color:#64748b; font-weight:700; text-decoration:none;" title="View all {{ p.colours|length }} shades">+{{ p.colours|length|add:"-7" }}</a>
                                     {% endif %}
                                 </div>
                             {% endif %}
@@ -217,27 +217,27 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
     <section class="tc-promo-dual">
         <div class="tc-home-container">
             <div class="tc-promo-grid">
-                <!-- Banner 1: Mobile Accessories -->
-                <a href="/shop/?search=mobile" class="tc-promo-banner-card tc-promo-banner-1">
+                <!-- Banner 1: Tools & Daily Essentials -->
+                <a href="/shop/?category=tools-accessories" class="tc-promo-banner-card tc-promo-banner-1">
                     <div class="tc-promo-text">
-                        <h3>Mobile Accessories</h3>
-                        <p>Latest Gadgets & Essentials</p>
+                        <h3>Tools &amp; Daily Essentials</h3>
+                        <p>Browse Hardware, Utilities &amp; Household Supplies</p>
                         <span class="tc-promo-btn">Shop Now →</span>
                     </div>
                     <div class="tc-promo-visual">
-                        <img src="{% static 'home/images/shop-banner-mobile.png' %}" alt="Mobile Accessories" class="tc-promo-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/hero-banner.png' %}';">
+                        <img src="{% static 'home/images/shop-banner-mobile.png' %}" alt="Tools and Daily Essentials on TipsyCart Kanpur" width="160" height="213" class="tc-promo-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/hero-banner.png' %}';">
                     </div>
                 </a>
 
                 <!-- Banner 2: Fashion & Jewellery -->
-                <a href="/shop/?category=apparel-fashion" class="tc-promo-banner-card tc-promo-banner-2">
+                <a href="/shop/?category=fashion-jewellery" class="tc-promo-banner-card tc-promo-banner-2">
                     <div class="tc-promo-text">
-                        <h3>Fashion & Jewellery</h3>
-                        <p>Style for Every Occasion</p>
+                        <h3>Fashion &amp; Jewellery</h3>
+                        <p>Explore Jewellery, Accessories &amp; Everyday Styles</p>
                         <span class="tc-promo-btn">Shop Now →</span>
                     </div>
                     <div class="tc-promo-visual">
-                        <img src="{% static 'home/images/cat-daily-essentials.jpg' %}" alt="Fashion & Jewellery" class="tc-promo-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
+                        <img src="{% static 'home/images/cat-daily-essentials.jpg' %}" alt="Fashion and Jewellery on TipsyCart Kanpur" width="180" height="180" class="tc-promo-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
                     </div>
                 </a>
             </div>
@@ -290,7 +290,7 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
                             {% endif %}
                             <div class="tc-card-img-box">
                                 <a href="{{ p.detail_url }}">
-                                    <img src="{{ p.image_url }}" alt="{{ p.name }}" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
+                                    <img src="{{ p.image_url }}" alt="{{ p.name }} — {{ p.category|default:'TipsyCart Kanpur' }}" width="165" height="165" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
                                 </a>
                             </div>
                             <div class="tc-card-content">
@@ -331,7 +331,7 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
                                         ></button>
                                         {% endfor %}
                                         {% if p.colours|length > 7 %}
-                                            <span style="font-size:10px; color:#64748b; font-weight:700; cursor:pointer;" title="View all {{ p.colours|length }} shades" onclick="window.location.href='/product/{{ p.id }}/';">+{{ p.colours|length|add:"-7" }}</span>
+                                            <a href="/product/{{ p.id }}/" style="font-size:10px; color:#64748b; font-weight:700; text-decoration:none;" title="View all {{ p.colours|length }} shades">+{{ p.colours|length|add:"-7" }}</a>
                                         {% endif %}
                                     </div>
                                 {% endif %}
@@ -361,35 +361,42 @@ Shop everyday essentials, fresh groceries, personal hygiene, period care, safety
     </section>
     {% endif %}
 
-    <!-- 8. WHY SHOP WITH TIPSYCART? SECTION -->
-    <section class="tc-section-why">
+    <!-- 8. ABOUT TIPSYCART KANPUR (BRAND & GEO OVERVIEW) -->
+    <section class="tc-section-why" id="about-tipsycart">
         <div class="tc-home-container">
             <div class="tc-why-card-outer">
                 <div class="tc-why-header">
-                    <h2 class="tc-why-title">Why Shop with TipsyCart?</h2>
-                    <p class="tc-why-subtitle">Delivering comfort, convenience and genuine quality right to your doorstep in Kanpur.</p>
+                    <h2 class="tc-why-title">About TipsyCart — Online Shopping in Kanpur</h2>
+                    <p class="tc-why-subtitle" style="max-width: 820px; margin: 10px auto 0; line-height: 1.7;">
+                        TipsyCart is a Kanpur-based online e-commerce platform where customers can explore and order everyday products across multiple categories, including {% for cat in categories_list %}{% if not forloop.first %}{% if forloop.last %}, and {% else %}, {% endif %}{% endif %}<a href="/shop/?category={{ cat.slug }}" style="color:#be185d; font-weight:600; text-decoration:none;">{{ cat.name }}</a>{% empty %}groceries, daily essentials, personal care, household items, beauty, and fashion{% endfor %}. Browse active products on our website and reach our support team anytime at <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:600;">hello@tipsycart.in</a>.
+                    </p>
                 </div>
                 <div class="tc-why-grid">
                     <div class="tc-why-item">
-                        <div class="tc-why-icon-box">🚚</div>
-                        <h4>Same Day Delivery</h4>
-                        <p>In Kanpur</p>
+                        <div class="tc-why-icon-box">📍</div>
+                        <h3>Serving Kanpur</h3>
+                        <p>Kanpur, Uttar Pradesh</p>
                     </div>
                     <div class="tc-why-item">
                         <div class="tc-why-icon-box">🛍️</div>
-                        <h4>Wide Range</h4>
-                        <p>Groceries to Gadgets</p>
+                        <h3>Multi-Category Store</h3>
+                        <p><a href="/categories/" style="color:inherit; text-decoration:underline;">Browse All Categories</a></p>
                     </div>
                     <div class="tc-why-item">
-                        <div class="tc-why-icon-box">🏷️</div>
-                        <h4>Best Prices</h4>
-                        <p>Great Deals & Offers</p>
+                        <div class="tc-why-icon-box">🛒</div>
+                        <h3>Website Ordering</h3>
+                        <p><a href="/shop/" style="color:inherit; text-decoration:underline;">Shop Online</a></p>
                     </div>
                     <div class="tc-why-item">
-                        <div class="tc-why-icon-box">🎧</div>
-                        <h4>Support</h4>
-                        <p>Dedicated Customer Support</p>
+                        <div class="tc-why-icon-box">✉️</div>
+                        <h3>Customer Support</h3>
+                        <p><a href="/contact/" style="color:inherit; text-decoration:underline;">hello@tipsycart.in</a></p>
                     </div>
+                </div>
+                <div style="text-align:center; margin-top:22px; display:flex; justify-content:center; gap:16px; flex-wrap:wrap; font-size:14px;">
+                    <a href="/about/" style="color:#be185d; font-weight:700; text-decoration:none;">About TipsyCart →</a>
+                    <a href="/faqs/" style="color:#be185d; font-weight:700; text-decoration:none;">Frequently Asked Questions →</a>
+                    <a href="/help-center/" style="color:#be185d; font-weight:700; text-decoration:none;">Help Center →</a>
                 </div>
             </div>
         </div>

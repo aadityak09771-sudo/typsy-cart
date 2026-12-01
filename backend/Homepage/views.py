@@ -4,14 +4,24 @@ from decimal import Decimal
 from django.shortcuts import render, redirect
 from django.http import HttpResponse, JsonResponse
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q, F
+from django.db.models import Q, F, Count
 from django.core.cache import cache
+from django.core.paginator import Paginator
 from django.utils.text import slugify
 
 from products.models import Product, Category, Subcategory, ProductColour, ColorMaster
 from Homepage.models import StoreSetting, HeroBanner, FAQItem
 from .signals import HOMEPAGE_CACHE_KEY, purge_homepage_cache
 from .context_processors import get_canonical_base_url
+from .seo_utils import (
+    BRAND_NAME,
+    BRAND_OVERVIEW_TEXT,
+    PRIMARY_CITY,
+    PRIMARY_STATE,
+    SUPPORT_EMAIL,
+    build_product_seo,
+    to_json_ld,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +87,11 @@ def serialize_homepage_product(p):
     return {
         "id": p.id,
         "name": p.name,
+        "brand": p.brand or "",
         "category": p.category,
         "category_slug": p.category_ref.slug if p.category_ref else "",
         "subcategory": p.subcategory,
+        "subcategory_slug": p.subcategory_ref.slug if p.subcategory_ref else "",
         "price": clean_curr(current_price),
         "price_raw": str(current_price),
         "original_price": clean_curr(orig_price),
@@ -335,18 +347,69 @@ def home(request):
 
 
 def categories(request):
+    base_url = get_canonical_base_url()
     try:
         ensure_categories_exist()
-        categories_list = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order")
+        categories_list = list(
+            Category.objects.filter(is_active=True)
+            .annotate(active_product_count=Count("products", filter=Q(products__is_active=True)))
+            .prefetch_related("subcategories")
+            .order_by("display_order", "name")
+        )
     except Exception as e:
         logger.exception("Error fetching categories: %s", e)
         categories_list = []
+
+    item_list = [
+        {
+            "@type": "ListItem",
+            "position": idx,
+            "name": cat.name,
+            "url": f"{base_url}/shop/?category={cat.slug}",
+        }
+        for idx, cat in enumerate(categories_list, start=1)
+        if cat.slug
+    ]
+    categories_schema = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{base_url}/"},
+                    {"@type": "ListItem", "position": 2, "name": "Categories", "item": f"{base_url}/categories/"},
+                ],
+            },
+            {
+                "@type": "CollectionPage",
+                "name": f"Product Categories on {BRAND_NAME} in {PRIMARY_CITY}",
+                "url": f"{base_url}/categories/",
+                "description": (
+                    f"Explore active product categories available on {BRAND_NAME} for online ordering in {PRIMARY_CITY}, {PRIMARY_STATE}."
+                ),
+                "mainEntity": {
+                    "@type": "ItemList",
+                    "numberOfItems": len(item_list),
+                    "itemListElement": item_list,
+                },
+            },
+        ],
+    }
+
     return render(request, "home/categories.html", {
-        "categories_list": categories_list
+        "categories_list": categories_list,
+        "categories_schema_json": to_json_ld(categories_schema),
     })
 
 
 def shop(request):
+    base_url = get_canonical_base_url()
+    category_slug = request.GET.get("category", "").strip().lower()
+    subcategory_slug = request.GET.get("subcategory", "").strip().lower()
+    search_query = (request.GET.get("search", "") or request.GET.get("q", "")).strip()
+    sort = request.GET.get("sort", "default").strip().lower()
+    page_param = request.GET.get("page", "1").strip()
+
     try:
         ensure_categories_exist()
         if not Product.objects.exists():
@@ -356,37 +419,249 @@ def shop(request):
             except Exception as se:
                 logger.warning("Could not auto-seed initial products: %s", se)
 
-        products = Product.objects.filter(
-            is_active=True
-        ).order_by("-created_at")
-        categories_list = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order")
-
-        # Dynamic SEO category & subcategory resolution
-        category_slug = request.GET.get("category", "").strip().lower()
-        subcategory_slug = request.GET.get("subcategory", "").strip().lower()
+        categories_list = list(
+            Category.objects.filter(is_active=True)
+            .prefetch_related("subcategories")
+            .order_by("display_order", "name")
+        )
 
         selected_category = None
         selected_subcategory = None
-
-        if category_slug:
+        if category_slug and category_slug != "all":
             selected_category = Category.objects.filter(slug__iexact=category_slug, is_active=True).first()
+        if subcategory_slug and subcategory_slug != "all":
+            sub_qs = Subcategory.objects.filter(slug__iexact=subcategory_slug, is_active=True).select_related("category")
+            if selected_category:
+                selected_subcategory = sub_qs.filter(category=selected_category).first() or sub_qs.first()
+            else:
+                selected_subcategory = sub_qs.first()
+            if selected_subcategory and not selected_category and selected_subcategory.category.is_active:
+                selected_category = selected_subcategory.category
 
-        if subcategory_slug:
-            selected_subcategory = Subcategory.objects.filter(slug__iexact=subcategory_slug, is_active=True).first()
+        products_qs = (
+            Product.objects.filter(is_active=True)
+            .select_related("category_ref", "subcategory_ref")
+            .prefetch_related(
+                "gallery_images",
+                "variants",
+                "variants__size",
+                "variants__colour",
+                "colours",
+                "colours__images",
+                "sizes",
+            )
+        )
+
+        if selected_category:
+            cat_filter = Q(category_ref=selected_category) | Q(category__iexact=selected_category.name)
+            if selected_category.slug == "period-care":
+                cat_filter |= (
+                    Q(subcategory__icontains="period")
+                    | Q(subcategory__icontains="menstrual")
+                    | Q(subcategory__icontains="sanitary")
+                    | Q(name__icontains="sanitary")
+                    | Q(name__icontains="menstrual")
+                    | Q(name__icontains="period pad")
+                )
+            products_qs = products_qs.filter(cat_filter)
+        elif category_slug and category_slug != "all":
+            clean_cat = category_slug.replace("-", " ")
+            products_qs = products_qs.filter(
+                Q(category_ref__slug__iexact=category_slug) | Q(category__iexact=clean_cat)
+            )
+
+        if selected_subcategory:
+            products_qs = products_qs.filter(
+                Q(subcategory_ref=selected_subcategory) | Q(subcategory__iexact=selected_subcategory.name)
+            )
+        elif subcategory_slug and subcategory_slug != "all":
+            clean_sub = subcategory_slug.replace("-", " ")
+            products_qs = products_qs.filter(
+                Q(subcategory_ref__slug__iexact=subcategory_slug) | Q(subcategory__iexact=clean_sub)
+            )
+
+        if search_query:
+            products_qs = products_qs.filter(
+                Q(name__icontains=search_query)
+                | Q(brand__icontains=search_query)
+                | Q(category__icontains=search_query)
+                | Q(subcategory__icontains=search_query)
+                | Q(description__icontains=search_query)
+            )
+
+        if sort in ("price-low", "low"):
+            products_qs = products_qs.order_by("price", "-id")
+        elif sort in ("price-high", "high"):
+            products_qs = products_qs.order_by("-price", "-id")
+        elif sort == "name":
+            products_qs = products_qs.order_by("name", "-id")
+        elif sort == "newest":
+            products_qs = products_qs.order_by("-created_at", "-id")
+        elif sort == "discount":
+            products_qs = products_qs.order_by("-discount_value", "-created_at", "-id")
+        else:
+            products_qs = products_qs.order_by("-is_featured", "-created_at", "-id")
+
+        paginator = Paginator(products_qs, 24)
+        page_obj = paginator.get_page(page_param)
+        ssr_products = [serialize_homepage_product(p) for p in page_obj.object_list]
+        total_products_count = paginator.count
+
+        subcategories_for_selected = []
+        if selected_category:
+            subcategories_for_selected = [
+                sub for sub in selected_category.subcategories.all() if sub.is_active and sub.slug
+            ]
 
     except Exception as e:
         logger.exception("Error fetching products for shop page: %s", e)
-        products = []
         categories_list = []
         selected_category = None
         selected_subcategory = None
+        subcategories_for_selected = []
+        page_obj = None
+        ssr_products = []
+        total_products_count = 0
+
+    # Dynamic SEO metadata, H1, intro copy, canonical, and robots rules
+    has_sort_or_search = bool(search_query or (sort and sort != "default"))
+    base_shop_path = "/shop/"
+    query_parts = []
+    if selected_category and selected_category.slug:
+        query_parts.append(f"category={selected_category.slug}")
+        if selected_subcategory and selected_subcategory.slug:
+            query_parts.append(f"subcategory={selected_subcategory.slug}")
+    elif selected_subcategory and selected_subcategory.slug:
+        query_parts.append(f"category={selected_subcategory.category.slug}")
+        query_parts.append(f"subcategory={selected_subcategory.slug}")
+
+    clean_category_url = f"{base_url}{base_shop_path}" + (f"?{'&'.join(query_parts)}" if query_parts else "")
+    page_num = page_obj.number if page_obj else 1
+    if page_num > 1 and not has_sort_or_search:
+        sep = "&" if query_parts else "?"
+        canonical_shop_url = f"{clean_category_url}{sep}page={page_num}"
+    else:
+        canonical_shop_url = clean_category_url
+
+    pagination_query_prefix = "&".join(query_parts + ([f"search={search_query}"] if search_query else []) + ([f"sort={sort}"] if sort and sort != "default" else []))
+
+    if selected_subcategory:
+        cat_label = selected_category.name if selected_category else selected_subcategory.category.name
+        page_h1 = f"{selected_subcategory.name} Online in {PRIMARY_CITY}"
+        seo_title = f"{selected_subcategory.name} — {cat_label} in {PRIMARY_CITY} | {BRAND_NAME}"
+        raw_sub_desc = (selected_subcategory.description or "").strip()
+        if raw_sub_desc:
+            category_intro = raw_sub_desc
+            seo_description = f"Shop {selected_subcategory.name} in {PRIMARY_CITY} on {BRAND_NAME}. {raw_sub_desc[:120]}"
+        else:
+            category_intro = (
+                f"Browse {total_products_count} product(s) in {selected_subcategory.name} under {cat_label} "
+                f"available for online ordering in {PRIMARY_CITY}, {PRIMARY_STATE} via {BRAND_NAME}."
+            )
+            seo_description = (
+                f"Order {selected_subcategory.name} online in {PRIMARY_CITY} from {cat_label} on {BRAND_NAME}. "
+                f"Explore {total_products_count} available product(s) on our website."
+            )
+    elif selected_category:
+        page_h1 = f"{selected_category.name} Online in {PRIMARY_CITY}"
+        seo_title = f"{selected_category.name} Online in {PRIMARY_CITY} | {BRAND_NAME}"
+        raw_cat_desc = (selected_category.description or "").strip()
+        sub_names = [s.name for s in subcategories_for_selected[:5]]
+        sub_summary = f" Explore subcategories including {', '.join(sub_names)}." if sub_names else ""
+        if raw_cat_desc:
+            category_intro = f"{raw_cat_desc}{sub_summary}"
+            seo_description = f"Shop {selected_category.name} online in {PRIMARY_CITY} on {BRAND_NAME}. {raw_cat_desc[:115]}"
+        else:
+            category_intro = (
+                f"Browse {total_products_count} product(s) in {selected_category.name} available for online ordering "
+                f"in {PRIMARY_CITY}, {PRIMARY_STATE} on {BRAND_NAME}.{sub_summary}"
+            )
+            seo_description = (
+                f"Explore and order {selected_category.name} online in {PRIMARY_CITY}, {PRIMARY_STATE} on {BRAND_NAME}. "
+                f"{total_products_count} product(s) available.{sub_summary}"
+            )
+    else:
+        page_h1 = f"Shop Products Online in {PRIMARY_CITY}"
+        seo_title = f"Shop Everyday Products Online in {PRIMARY_CITY} | {BRAND_NAME}"
+        cat_sample = ", ".join(c.name for c in categories_list[:6])
+        category_intro = (
+            f"Explore {total_products_count} available product(s) across active {BRAND_NAME} categories"
+            f"{' such as ' + cat_sample if cat_sample else ''} for online ordering in {PRIMARY_CITY}, {PRIMARY_STATE}."
+        )
+        seo_description = (
+            f"Shop everyday products online in {PRIMARY_CITY}, {PRIMARY_STATE} with {BRAND_NAME}. "
+            f"Browse active categories and order directly through our website."
+        )
+
+    if page_num > 1 and not has_sort_or_search:
+        seo_title = f"{seo_title} (Page {page_num})"
+
+    # BreadcrumbList + CollectionPage + ItemList JSON-LD
+    breadcrumb_items = [
+        {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{base_url}/"},
+        {"@type": "ListItem", "position": 2, "name": "Shop", "item": f"{base_url}/shop/"},
+    ]
+    if selected_category and selected_category.slug:
+        breadcrumb_items.append({
+            "@type": "ListItem",
+            "position": 3,
+            "name": selected_category.name,
+            "item": f"{base_url}/shop/?category={selected_category.slug}",
+        })
+        if selected_subcategory and selected_subcategory.slug:
+            breadcrumb_items.append({
+                "@type": "ListItem",
+                "position": 4,
+                "name": selected_subcategory.name,
+                "item": f"{base_url}/shop/?category={selected_category.slug}&subcategory={selected_subcategory.slug}",
+            })
+
+    shop_item_list = [
+        {
+            "@type": "ListItem",
+            "position": idx,
+            "name": item["name"],
+            "url": f"{base_url}/product/{item['id']}/",
+        }
+        for idx, item in enumerate(ssr_products, start=1)
+    ]
+    shop_schema = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {"@type": "BreadcrumbList", "itemListElement": breadcrumb_items},
+            {
+                "@type": "CollectionPage",
+                "name": page_h1,
+                "url": canonical_shop_url,
+                "description": seo_description,
+                "mainEntity": {
+                    "@type": "ItemList",
+                    "numberOfItems": len(shop_item_list),
+                    "itemListElement": shop_item_list,
+                },
+            },
+        ],
+    }
 
     return render(request, "home/shop.html", {
-        "products": products,
+        "ssr_products": ssr_products,
+        "page_obj": page_obj,
+        "total_products_count": total_products_count,
         "categories_list": categories_list,
         "selected_category": selected_category,
         "selected_subcategory": selected_subcategory,
-        "search_query": request.GET.get("search", "").strip() or request.GET.get("q", "").strip(),
+        "subcategories_for_selected": subcategories_for_selected,
+        "search_query": search_query,
+        "selected_sort": sort,
+        "page_h1": page_h1,
+        "seo_title": seo_title,
+        "seo_description": seo_description,
+        "category_intro": category_intro,
+        "canonical_shop_url": canonical_shop_url,
+        "clean_category_url": clean_category_url,
+        "should_noindex": has_sort_or_search,
+        "pagination_query_prefix": pagination_query_prefix,
+        "shop_schema_json": to_json_ld(shop_schema),
     })
 
 
@@ -662,11 +937,73 @@ def search_suggestions_api(request):
 
 
 def about(request):
-    return render(request, "home/about.html")
+    base_url = get_canonical_base_url()
+    try:
+        categories_list = list(
+            Category.objects.filter(is_active=True).order_by("display_order", "name")
+        )
+        active_product_count = Product.objects.filter(is_active=True).count()
+    except Exception as e:
+        logger.warning("Error loading about page categories: %s", e)
+        categories_list = []
+        active_product_count = 0
+
+    about_schema = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{base_url}/"},
+                    {"@type": "ListItem", "position": 2, "name": "About Us", "item": f"{base_url}/about/"},
+                ],
+            },
+            {
+                "@type": "AboutPage",
+                "name": f"About {BRAND_NAME} — Online Shopping in {PRIMARY_CITY}",
+                "url": f"{base_url}/about/",
+                "description": BRAND_OVERVIEW_TEXT,
+                "about": {"@id": f"{base_url}/#organization"},
+            },
+        ],
+    }
+
+    return render(request, "home/about.html", {
+        "categories_list": categories_list,
+        "active_product_count": active_product_count,
+        "about_schema_json": to_json_ld(about_schema),
+    })
 
 
 def contact(request):
-    return render(request, "home/contact.html")
+    base_url = get_canonical_base_url()
+    contact_schema = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{base_url}/"},
+                    {"@type": "ListItem", "position": 2, "name": "Contact Us", "item": f"{base_url}/contact/"},
+                ],
+            },
+            {
+                "@type": "ContactPage",
+                "name": f"Contact {BRAND_NAME} | Customer Support in {PRIMARY_CITY}",
+                "url": f"{base_url}/contact/",
+                "description": f"Contact {BRAND_NAME} customer support in {PRIMARY_CITY}, {PRIMARY_STATE} via email at {SUPPORT_EMAIL}.",
+                "mainEntity": {
+                    "@type": "Organization",
+                    "@id": f"{base_url}/#organization",
+                    "name": BRAND_NAME,
+                    "email": SUPPORT_EMAIL,
+                },
+            },
+        ],
+    }
+    return render(request, "home/contact.html", {
+        "contact_schema_json": to_json_ld(contact_schema),
+    })
 
 
 @login_required
@@ -719,13 +1056,76 @@ def returns_refunds(request):
 
 
 def faqs(request):
+    base_url = get_canonical_base_url()
+    fallback_faqs = [
+        {
+            "question": "What is TipsyCart?",
+            "answer": BRAND_OVERVIEW_TEXT,
+        },
+        {
+            "question": "Where does TipsyCart operate?",
+            "answer": f"{BRAND_NAME} currently serves customers in {PRIMARY_CITY}, {PRIMARY_STATE}, India.",
+        },
+        {
+            "question": "How do I browse and order products on TipsyCart?",
+            "answer": (
+                f"You can browse active product categories on {base_url}/categories/ or {base_url}/shop/, "
+                "add items to your cart, and place an order online through our website checkout."
+            ),
+        },
+        {
+            "question": "What payment methods are accepted on TipsyCart?",
+            "answer": "Available payment methods are shown during checkout, including supported online payments and Cash on Delivery (COD) where enabled.",
+        },
+        {
+            "question": "How can I contact TipsyCart customer support?",
+            "answer": f"You can reach our customer support team by email at {SUPPORT_EMAIL} or through our Contact Us page.",
+        },
+    ]
     try:
-        faq_items = FAQItem.objects.filter(is_active=True).order_by("display_order", "id")
+        faq_items = list(FAQItem.objects.filter(is_active=True).order_by("display_order", "id"))
     except Exception as e:
         logger.exception("Error fetching FAQs: %s", e)
         faq_items = []
+
+    visible_faqs = (
+        [{"question": item.question, "answer": item.answer} for item in faq_items]
+        if faq_items
+        else fallback_faqs
+    )
+
+    faq_schema = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{base_url}/"},
+                    {"@type": "ListItem", "position": 2, "name": "FAQs", "item": f"{base_url}/faqs/"},
+                ],
+            },
+            {
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {
+                        "@type": "Question",
+                        "name": qa["question"],
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": qa["answer"],
+                        },
+                    }
+                    for qa in visible_faqs
+                    if qa.get("question") and qa.get("answer")
+                ],
+            },
+        ],
+    }
+
     return render(request, "home/faqs.html", {
-        "faq_items": faq_items
+        "faq_items": faq_items,
+        "fallback_faqs": fallback_faqs,
+        "faq_schema_json": to_json_ld(faq_schema),
     })
 
 
@@ -792,8 +1192,8 @@ def product_detail(request, pk):
         logger.warning("Error fetching similar products: %s", e)
         similar_products = []
 
-    has_active_variants = product.variants.filter(is_active=True).exists()
-    is_variable = bool(product.is_variable and has_active_variants)
+    active_variants_list = [v for v in product.variants.all() if v.is_active]
+    is_variable = bool(product.is_variable and active_variants_list)
 
     # -------------------------------------------------------------------------
     # LINKED SIMILAR PRODUCTS / STYLES (MEESHO / AMAZON STYLE)
@@ -829,10 +1229,14 @@ def product_detail(request, pk):
         "requested_colour_id": requested_colour_id,
     }
 
+    colours = []
+    sizes = []
+    variants = []
+
     if is_variable:
-        colours = list(product.colours.filter(is_active=True))
-        sizes = list(product.sizes.filter(is_active=True))
-        variants = list(product.variants.filter(is_active=True))
+        colours = [c for c in product.colours.all() if c.is_active]
+        sizes = [s for s in product.sizes.all() if s.is_active]
+        variants = active_variants_list
 
         # Only synthesize sizes if product has NEITHER colours NOR explicit sizes (size-only variants)
         if not colours and not sizes and variants:
@@ -889,6 +1293,16 @@ def product_detail(request, pk):
             "colours_json": json.dumps(colours_data),
             "variants_json": json.dumps(variants_data),
         })
+
+    product_seo = build_product_seo(
+        product=product,
+        is_variable=is_variable,
+        variants=variants,
+        colours=colours,
+        sizes=sizes,
+        base_url=get_canonical_base_url(),
+    )
+    context.update(product_seo)
 
     return render(request, "home/product_detail.html", context)
 

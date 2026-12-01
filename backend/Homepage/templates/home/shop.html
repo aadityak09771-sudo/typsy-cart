@@ -1,48 +1,27 @@
 {% extends "home/base.html" %}
 {% load static %}
 
-{% block title %}{% if selected_category %}{{ selected_category.name }} Online in Kanpur | TipsyCart{% elif selected_subcategory %}{{ selected_subcategory.name }} in Kanpur | TipsyCart{% else %}Shop Online in Kanpur | Groceries, Essentials & Care | TipsyCart{% endif %}{% endblock %}
+{% block title %}{{ seo_title }}{% endblock %}
 
-{% block meta_description %}
-{% if selected_category %}Buy {{ selected_category.name }} online in Kanpur at best prices from TipsyCart. {{ selected_category.description|default:"Everyday essentials delivered fast with comfort and privacy." }}{% elif selected_subcategory %}Shop {{ selected_subcategory.name }} online in Kanpur at best prices from TipsyCart with express delivery.{% else %}Browse and buy fresh groceries, daily essentials, personal hygiene, and safety products online at TipsyCart Kanpur. Fast doorstep delivery.{% endif %}
+{% block meta_description %}{{ seo_description }}{% endblock %}
+
+{% block meta_robots %}
+{% if should_noindex %}
+<meta name="robots" content="noindex, follow">
+{% else %}
+<meta name="robots" content="index, follow">
+{% endif %}
 {% endblock %}
 
-{% block canonical_url %}{% if selected_category and selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}&subcategory={{ selected_subcategory.slug }}{% elif selected_category %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}{% elif selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_subcategory.category.slug }}&subcategory={{ selected_subcategory.slug }}{% else %}{{ canonical_base_url }}/shop/{% endif %}{% endblock %}
-{% block og_url %}{% if selected_category and selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}&subcategory={{ selected_subcategory.slug }}{% elif selected_category %}{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}{% elif selected_subcategory %}{{ canonical_base_url }}/shop/?category={{ selected_subcategory.category.slug }}&subcategory={{ selected_subcategory.slug }}{% else %}{{ canonical_base_url }}/shop/{% endif %}{% endblock %}
+{% block canonical_url %}{{ canonical_shop_url }}{% endblock %}
+{% block og_url %}{{ canonical_shop_url }}{% endblock %}
 
 {% block structured_data %}
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "BreadcrumbList",
-  "itemListElement": [
-    {
-      "@type": "ListItem",
-      "position": 1,
-      "name": "Home",
-      "item": "{{ canonical_base_url }}/"
-    },
-    {
-      "@type": "ListItem",
-      "position": 2,
-      "name": "Shop",
-      "item": "{{ canonical_base_url }}/shop/"
-    }
-    {% if selected_category %}
-    ,{
-      "@type": "ListItem",
-      "position": 3,
-      "name": "{{ selected_category.name }}",
-      "item": "{{ canonical_base_url }}/shop/?category={{ selected_category.slug }}"
-    }
-    {% endif %}
-  ]
-}
-</script>
+<script type="application/ld+json">{{ shop_schema_json }}</script>
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/shop.css' %}?v=3.4">
+<link rel="stylesheet" href="{% static 'home/css/shop.css' %}?v=3.5">
 {% endblock %}
 
 {% block content %}
@@ -58,7 +37,9 @@
             <!-- Fallback Image -->
             <img
                 src="{% static 'home/images/shop-banner-desktop.png' %}"
-                alt="TipsyCart - Kanpur's Hyperlocal Lifestyle Store"
+                alt="TipsyCart — {{ page_h1 }}"
+                width="1440"
+                height="480"
                 class="shop-hero-img"
                 loading="eager"
                 fetchpriority="high"
@@ -70,11 +51,9 @@
 
         <!-- Code-based Text Content -->
         <div class="shop-hero-content">
-            <span class="hero-label">KANPUR'S HYPERLOCAL LIFESTYLE STORE</span>
-            <h1 class="hero-title">Everything you need,<br><span>all in one cart.</span></h1>
-            <p class="hero-desc">
-                From fresh groceries to personal care and safety essentials, shop what matters with TipsyCart.
-            </p>
+            <span class="hero-label">ONLINE SHOPPING IN KANPUR, UTTAR PRADESH</span>
+            <h1 class="hero-title">{{ page_h1 }}</h1>
+            <p class="hero-desc">{{ category_intro }}</p>
 
             <a href="#shop-products" class="hero-shop-button" id="hero-explore-btn">
                 <span>Explore Products</span>
@@ -83,41 +62,74 @@
         </div>
     </section>
 
-    <section class="shop-benefits" aria-label="Shopping benefits">
+    <section class="shop-benefits" aria-label="Shopping overview">
         <div class="benefit-item">
-            <span class="benefit-icon">🛒</span>
+            <span class="benefit-icon">📍</span>
             <div>
-                <strong>Everyday Essentials</strong>
-                <small>Your daily needs in one place</small>
+                <strong>Serving Kanpur, UP</strong>
+                <small>Online shopping through tipsycart.in</small>
             </div>
         </div>
 
         <div class="benefit-item">
-            <span class="benefit-icon">💗</span>
+            <span class="benefit-icon">🛍️</span>
             <div>
-                <strong>Care With Confidence</strong>
-                <small>Personal care and safety products</small>
+                <strong>Multiple Categories</strong>
+                <small>Everyday products in one catalog</small>
             </div>
         </div>
 
         <div class="benefit-item">
             <span class="benefit-icon">📦</span>
             <div>
-                <strong>Easy Shopping</strong>
-                <small>Simple cart and checkout</small>
+                <strong>Website Checkout</strong>
+                <small>Simple cart &amp; order tracking</small>
             </div>
         </div>
     </section>
 
     <section class="shop-section" id="shop-products">
 
+        <nav aria-label="Breadcrumb" style="font-size: 13px; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <a href="/" style="color: #64748b; text-decoration: none; font-weight: 600;">Home</a>
+            <span style="color: #cbd5e1;">/</span>
+            <a href="/shop/" style="color: #64748b; text-decoration: none; font-weight: 600;">Shop</a>
+            {% if selected_category %}
+            <span style="color: #cbd5e1;">/</span>
+            <a href="/shop/?category={{ selected_category.slug }}" style="color: #64748b; text-decoration: none; font-weight: 600;">{{ selected_category.name }}</a>
+            {% endif %}
+            {% if selected_subcategory %}
+            <span style="color: #cbd5e1;">/</span>
+            <span style="color: #0f172a; font-weight: 700;">{{ selected_subcategory.name }}</span>
+            {% endif %}
+        </nav>
+
         <div class="section-heading">
             <div>
-                <span class="section-eyebrow">THE TIPSY CART COLLECTION</span>
-                <h2>Shop your essentials</h2>
-                <p>Find your favourites and add them to your cart.</p>
+                <span class="section-eyebrow">TIPSYCART CATALOG</span>
+                <h2>{% if selected_subcategory %}{{ selected_subcategory.name }}{% elif selected_category %}{{ selected_category.name }}{% else %}Explore Active Products{% endif %}</h2>
+                <p>{{ category_intro }}</p>
             </div>
         </div>
+
+        <!-- Crawlable Category Anchor Links -->
+        <nav class="tc-ssr-cat-nav" aria-label="Browse Product Categories">
+            <a href="/shop/" class="tc-ssr-cat-pill {% if not selected_category %}active{% endif %}">All Categories</a>
+            {% for cat in categories_list %}
+                {% if cat.slug %}
+                <a href="/shop/?category={{ cat.slug }}" class="tc-ssr-cat-pill {% if selected_category and selected_category.id == cat.id %}active{% endif %}">{{ cat.name }}</a>
+                {% endif %}
+            {% endfor %}
+        </nav>
+
+        {% if selected_category and subcategories_for_selected %}
+        <nav class="tc-ssr-subcat-nav" aria-label="Browse {{ selected_category.name }} Subcategories">
+            <a href="/shop/?category={{ selected_category.slug }}" class="tc-ssr-subcat-pill {% if not selected_subcategory %}active{% endif %}">All {{ selected_category.name }}</a>
+            {% for sub in subcategories_for_selected %}
+                <a href="/shop/?category={{ selected_category.slug }}&subcategory={{ sub.slug }}" class="tc-ssr-subcat-pill {% if selected_subcategory and selected_subcategory.id == sub.id %}active{% endif %}">{{ sub.name }}</a>
+            {% endfor %}
+        </nav>
+        {% endif %}
 
         <div class="shop-toolbar">
             <div class="search-wrap">
@@ -149,7 +161,7 @@
             </div>
         </div>
 
-        <!-- Dynamic Subcategory Filter Pills (Linked from Admin Panel) -->
+        <!-- Dynamic Subcategory Filter Pills (Enhanced by JS) -->
         <div id="subcategory-filter-container" class="subcategory-filter-container" hidden>
             <div class="subcat-filter-header">
                 <span class="subcat-filter-label" id="subcat-filter-label">Explore Subcategories:</span>
@@ -159,19 +171,109 @@
 
         <div class="product-results-header">
             <p id="results-count" class="results-count" aria-live="polite">
-                Loading products...
+                {{ total_products_count }} product(s) found
             </p>
-            <span class="secure-shopping-note">♡ Shopping made simple</span>
+            <span class="secure-shopping-note">Kanpur Online Store</span>
         </div>
 
         <section id="product-grid" class="product-grid" aria-label="Available products">
+            {% for product in ssr_products %}
+            <article
+                class="product-card"
+                data-card-product-id="{{ product.id }}"
+                data-product-name="{{ product.name }}"
+                data-selected-variant-id="{{ product.selected_variant_id }}"
+                data-is-out-of-stock="{% if product.in_stock %}false{% else %}true{% endif %}"
+            >
+                <div class="tc-card-slider">
+                    {% if product.has_discount and product.discount_percentage > 0 %}
+                        <span class="tc-card-discount-badge tc-discount-badge">{{ product.discount_percentage }}% OFF</span>
+                    {% endif %}
+                    <a href="{{ product.detail_url }}" class="tc-slider-track" title="View {{ product.name }}">
+                        <img
+                            class="product-image tc-slider-img"
+                            src="{{ product.image_url }}"
+                            alt="{{ product.name }}{% if product.brand %} by {{ product.brand }}{% endif %} — {{ product.category|default:'TipsyCart Kanpur' }}"
+                            width="165"
+                            height="165"
+                            loading="lazy"
+                            onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';"
+                        >
+                    </a>
+                </div>
+
+                <div class="product-tag-row" style="margin: 6px 0 3px;">
+                    <span class="product-tag-cat">{{ product.category|default:"Essentials" }}</span>
+                    {% if product.subcategory %}<span class="product-tag-subcat">{{ product.subcategory }}</span>{% endif %}
+                </div>
+
+                <h2 style="margin: 4px 0 2px;">
+                    <a href="{{ product.detail_url }}" class="tc-card-link-title" style="color:inherit; text-decoration:none;">
+                        {{ product.name }}
+                    </a>
+                </h2>
+
+                {% if product.brand %}
+                    <p class="product-brand">{{ product.brand }}</p>
+                {% endif %}
+
+                {% if product.unit and not product.is_variable %}
+                    <div class="tc-card-unit-badge">{{ product.unit }}</div>
+                {% endif %}
+
+                {% if product.is_variable and product.variants %}
+                    <div class="tc-card-variants">
+                        {% for v in product.variants %}
+                            <span class="tc-variant-chip {% if forloop.first %}active{% endif %}">{{ v.title }}</span>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                <div class="product-price">
+                    <div class="tc-price-wrap">
+                        <div class="tc-price-row">
+                            <span class="tc-price-current">₹{{ product.price }}</span>
+                            {% if product.has_discount %}
+                                <span class="tc-price-original">₹{{ product.original_price }}</span>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tc-card-action-wrap">
+                    {% if product.in_stock %}
+                        <button type="button" class="tc-card-add-btn">Add to Cart 🛒</button>
+                    {% else %}
+                        <button type="button" class="tc-card-add-btn disabled" disabled>Out of Stock</button>
+                    {% endif %}
+                </div>
+            </article>
+            {% empty %}
             <div class="loading-products">
-                <span class="loading-spinner"></span>
-                <p>Getting your essentials ready...</p>
+                <p>No products matched the current filter.</p>
             </div>
+            {% endfor %}
         </section>
 
-        <section id="empty-message" class="empty-message" hidden>
+        {% if page_obj and page_obj.paginator.num_pages > 1 %}
+        <nav id="shop-pagination" class="tc-pagination" aria-label="Product catalog pagination">
+            {% if page_obj.has_previous %}
+                <a class="tc-page-link" href="/shop/?{% if pagination_query_prefix %}{{ pagination_query_prefix }}&{% endif %}page={{ page_obj.previous_page_number }}">← Previous</a>
+            {% endif %}
+            {% for num in page_obj.paginator.page_range %}
+                {% if num == page_obj.number %}
+                    <span class="tc-page-link active" aria-current="page">{{ num }}</span>
+                {% elif num <= 3 or num > page_obj.paginator.num_pages|add:"-2" or num >= page_obj.number|add:"-1" and num <= page_obj.number|add:"1" %}
+                    <a class="tc-page-link" href="/shop/?{% if pagination_query_prefix %}{{ pagination_query_prefix }}&{% endif %}page={{ num }}">{{ num }}</a>
+                {% endif %}
+            {% endfor %}
+            {% if page_obj.has_next %}
+                <a class="tc-page-link" href="/shop/?{% if pagination_query_prefix %}{{ pagination_query_prefix }}&{% endif %}page={{ page_obj.next_page_number }}">Next →</a>
+            {% endif %}
+        </nav>
+        {% endif %}
+
+        <section id="empty-message" class="empty-message" {% if ssr_products %}hidden{% endif %}>
             <div class="empty-icon">🛍️</div>
             <h2>No products found</h2>
             <p>Try another search or select a different category.</p>
@@ -183,5 +285,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'home/js/shop.js' %}?v=2.4"></script>
+<script src="{% static 'home/js/shop.js' %}?v=2.5"></script>
 {% endblock %}

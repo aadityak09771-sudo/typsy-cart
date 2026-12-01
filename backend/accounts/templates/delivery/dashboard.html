@@ -3,6 +3,10 @@
 
 {% block title %}Delivery Dashboard | Tipsy Cart{% endblock %}
 
+{% block meta_robots %}
+<meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
 {% block content %}
 <div style="max-width:1100px;margin:35px auto;padding:20px;">
     <h1>Welcome, {{ partner.user.username }}!</h1>
