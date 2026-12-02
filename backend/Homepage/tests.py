@@ -11,7 +11,10 @@ from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from Homepage.models import FAQItem
+from orders.models import Coupon, Order
 from products.models import Category, Subcategory, Product, ProductColour, ProductSize, ProductVariant
 
 
@@ -1094,3 +1097,186 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn('id="nav-cart-btn"', auth_html)
         self.assertIn('Asha', auth_html)
         self.assertIn('/accounts/logout/', auth_html)
+
+
+class HomepageOffersAndDayWiseTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.cat, _ = Category.objects.get_or_create(
+            slug="groceries-offers-test",
+            defaults={
+                "name": "Groceries Offers Test",
+                "is_active": True,
+                "show_on_homepage": True,
+                "display_order": 1,
+                "homepage_display_order": 1,
+            },
+        )
+        self.deal_prod = Product.objects.create(
+            name="Monday Special Atta",
+            category=self.cat.name,
+            category_ref=self.cat,
+            price=Decimal("180.00"),
+            original_price=Decimal("220.00"),
+            discount_enabled=True,
+            is_deal_of_the_day=True,
+            stock=25,
+            is_active=True,
+            is_available=True,
+        )
+        self.first50 = Coupon.objects.create(
+            code="FIRST50",
+            discount_type="fixed",
+            discount_value=Decimal("50.00"),
+            min_order_amount=Decimal("299.00"),
+            first_order_only=True,
+            per_user_limit=1,
+            exclude_discounted_items=True,
+            is_active=True,
+        )
+        User = get_user_model()
+        self.new_user = User.objects.create_user(
+            username="freshuser_hp",
+            email="freshuser_hp@tipsycart.in",
+            password="StrongPass!123",
+        )
+        self.returning_user = User.objects.create_user(
+            username="olduser_hp",
+            email="olduser_hp@tipsycart.in",
+            password="StrongPass!123",
+        )
+        from orders.models import Order
+        Order.objects.create(
+            user=self.returning_user,
+            full_name="Returning Shopper",
+            phone="9876543210",
+            address="Civil Lines",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208001",
+            total_amount=Decimal("250.00"),
+            status="Delivered",
+            payment_method="COD",
+        )
+
+    def test_offers_section_daywise_schedule_and_eligibility_visibility(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from Homepage.models import DayWiseOffer, StoreSetting
+
+        now = timezone.now()
+        today_wd = timezone.localtime(now).weekday()
+
+        active_today = DayWiseOffer.objects.create(
+            day_of_week=today_wd,
+            title="Fresh Today Deal",
+            subtitle="Groceries & Essentials",
+            category=self.cat,
+            is_active=True,
+        )
+        active_today.featured_products.add(self.deal_prod)
+
+        expired_offer = DayWiseOffer.objects.create(
+            day_of_week=(today_wd + 1) % 7,
+            title="Expired Offer Card",
+            subtitle="Should Stay Hidden",
+            end_datetime=now - timedelta(hours=2),
+            is_active=True,
+        )
+
+        # Warm homepage cache as anonymous user -> shows FIRST50 + active day offer, hides expired offer
+        anon_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('id="offers-deals"', anon_html)
+        self.assertIn("FIRST50", anon_html)
+        self.assertIn("₹50 OFF", anon_html)
+        self.assertIn("Fresh Today Deal", anon_html)
+        self.assertNotIn(expired_offer.title, anon_html)
+        # Product price and inventory remain untouched
+        self.deal_prod.refresh_from_db()
+        self.assertEqual(self.deal_prod.price, Decimal("180.00"))
+        self.assertEqual(self.deal_prod.stock, 25)
+
+        # Returning logged-in customer must NOT see FIRST50 welcome card even with warm cache
+        self.client.force_login(self.returning_user)
+        ret_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn("Fresh Today Deal", ret_html)
+        self.assertNotIn('data-coupon-code="FIRST50"', ret_html)
+
+        # Eligible logged-in new customer DOES see FIRST50
+        self.client.force_login(self.new_user)
+        new_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('data-coupon-code="FIRST50"', new_html)
+
+        # Expired fixed_datetime Today's Deals hides active deals section
+        setting = StoreSetting.get_settings()
+        setting.deals_timer_mode = "fixed_datetime"
+        setting.deals_end_datetime = now - timedelta(minutes=10)
+        setting.save()
+        expired_deals_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn('id="todays-deals"', expired_deals_html)
+
+    def test_admin_pages_for_coupons_daywise_offers_and_products_accessible(self):
+        User = get_user_model()
+        staff = User.objects.create_user(
+            username="admin_smoke",
+            email="admin_smoke@tipsycart.in",
+            password="StrongPass!123",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(staff)
+        for admin_path in (
+            "/admin/orders/coupon/",
+            "/admin/orders/couponredemption/",
+            "/admin/Homepage/daywiseoffer/",
+            "/admin/products/product/add/",
+        ):
+            res = self.client.get(admin_path, HTTP_HOST="tipsycart.in")
+            self.assertEqual(res.status_code, 200, f"Admin route {admin_path} failed with {res.status_code}")
+
+    def test_daywise_offer_future_start_bounds_cache_ttl_and_first50_requires_valid_config(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from Homepage.models import DayWiseOffer
+
+        now = timezone.now()
+        today_wd = timezone.localtime(now).weekday()
+
+        # Schedule a DayWiseOffer starting in 90 seconds
+        DayWiseOffer.objects.create(
+            day_of_week=today_wd,
+            title="Scheduled Launch Offer",
+            subtitle="Activates at exact start_datetime",
+            category=self.cat,
+            start_datetime=now + timedelta(seconds=90),
+            is_active=True,
+        )
+
+        # 1. Future start_datetime must NOT render yet, and cache TTL must be bounded <= 90s (not 1800s)
+        with patch("Homepage.views.cache.set") as mock_cache_set:
+            html_before = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+            self.assertNotIn("Scheduled Launch Offer", html_before)
+            self.assertTrue(mock_cache_set.called)
+            used_timeout = mock_cache_set.call_args.kwargs.get("timeout")
+            self.assertIsNotNone(used_timeout)
+            self.assertLessEqual(used_timeout, 95)
+
+        # 2. Once start_datetime arrives (mocking timezone.now +95s), offer activates immediately
+        cache.clear()
+        future_now = now + timedelta(seconds=95)
+        with patch("Homepage.views.timezone.now", return_value=future_now):
+            html_after = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+            self.assertIn("Scheduled Launch Offer", html_after)
+
+        # 3. Misconfigured FIRST50 (e.g. first_order_only=False) must NOT display welcome card
+        self.first50.first_order_only = False
+        self.first50.save()
+        misconfig_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn('data-coupon-code="FIRST50"', misconfig_html)
+
+        # 4. Restoring first_order_only=True with exclude_discounted_items=False also hides FIRST50 welcome card
+        self.first50.first_order_only = True
+        self.first50.exclude_discounted_items = False
+        self.first50.save()
+        unprotected_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn('data-coupon-code="FIRST50"', unprotected_html)

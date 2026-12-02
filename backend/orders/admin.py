@@ -11,7 +11,8 @@ from django.utils.safestring import mark_safe
 
 from accounts.models import PushDevice
 from delivery.models import DeliveryPartner, DeliveryAssignment, OrderStatusHistory
-from .models import Cart, CartItem, Order, OrderItem, Coupon
+from .models import Cart, CartItem, Order, OrderItem, Coupon, CouponRedemption
+from .services import sync_coupon_redemption_for_order_status
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,9 @@ class CouponAdmin(admin.ModelAdmin):
         "discount_value_display",
         "min_order_amount",
         "max_discount_amount",
+        "first_order_only",
+        "per_user_limit",
+        "exclude_discounted_items",
         "times_used",
         "usage_limit",
         "is_active",
@@ -123,7 +127,14 @@ class CouponAdmin(admin.ModelAdmin):
         "end_date",
         "created_at",
     )
-    list_filter = ("discount_type", "is_active", "start_date", "end_date")
+    list_filter = (
+        "discount_type",
+        "is_active",
+        "first_order_only",
+        "exclude_discounted_items",
+        "start_date",
+        "end_date",
+    )
     search_fields = ("code",)
     list_editable = ("is_active",)
     list_per_page = 25
@@ -131,6 +142,7 @@ class CouponAdmin(admin.ModelAdmin):
     fieldsets = (
         ("Coupon Code", {"fields": ("code", "is_active")}),
         ("Discount Rules", {"fields": ("discount_type", "discount_value", "min_order_amount", "max_discount_amount")}),
+        ("Eligibility & Stacking", {"fields": ("first_order_only", "per_user_limit", "exclude_discounted_items")}),
         ("Usage & Limits", {"fields": ("usage_limit", "times_used")}),
         ("Validity Period", {"fields": ("start_date", "end_date")}),
     )
@@ -141,6 +153,40 @@ class CouponAdmin(admin.ModelAdmin):
         if obj.discount_type == "percentage":
             return format_html('<span style="color: #b91c1c; font-weight: 700;">{}% OFF</span>', obj.discount_value)
         return format_html('<span style="color: #15803d; font-weight: 700;">₹{} OFF</span>', obj.discount_value)
+
+
+@admin.register(CouponRedemption)
+class CouponRedemptionAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "coupon",
+        "user",
+        "order",
+        "status",
+        "is_active",
+        "discount_amount",
+        "created_at",
+    )
+    list_filter = ("status", "is_active", "coupon")
+    search_fields = ("coupon__code", "user__username", "user__email", "order__id")
+    readonly_fields = (
+        "coupon",
+        "user",
+        "order",
+        "status",
+        "is_active",
+        "enforce_single_per_user",
+        "discount_amount",
+        "created_at",
+        "updated_at",
+    )
+    list_per_page = 25
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(CartItem)
@@ -447,6 +493,9 @@ class OrderAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
         if old_status is not None and old_status != obj.status:
+            with transaction.atomic():
+                sync_coupon_redemption_for_order_status(obj, obj.status, previous_status=old_status)
+
             OrderStatusHistory.objects.create(
                 order=obj,
                 previous_status=old_status,

@@ -398,6 +398,19 @@ class Coupon(models.Model):
         blank=True,
         help_text="Expiry date and time for this coupon",
     )
+    first_order_only = models.BooleanField(
+        default=False,
+        help_text="Restrict coupon to authenticated customers with no prior qualifying orders",
+    )
+    per_user_limit = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Maximum active/successful redemptions allowed per authenticated customer",
+    )
+    exclude_discounted_items = models.BooleanField(
+        default=False,
+        help_text="Exclude products already discounted through Today's Deals or existing product discounts",
+    )
     is_active = models.BooleanField(
         default=True,
         help_text="Enable or disable this coupon",
@@ -418,7 +431,8 @@ class Coupon(models.Model):
             self.code = self.code.strip().upper()
         super().save(*args, **kwargs)
 
-    def is_valid(self, order_amount: Decimal) -> tuple[bool, str]:
+    def is_currently_available(self) -> tuple[bool, str]:
+        """Check coupon active toggle, schedule window, and global usage limit."""
         now = timezone.now()
         if not self.is_active:
             return False, "This coupon is currently inactive."
@@ -426,8 +440,14 @@ class Coupon(models.Model):
             return False, "This coupon promotion has not started yet."
         if self.end_date and now > self.end_date:
             return False, "This coupon has expired."
-        if self.usage_limit and self.times_used >= self.usage_limit:
+        if self.usage_limit is not None and self.times_used >= self.usage_limit:
             return False, "This coupon has reached its maximum usage limit."
+        return True, "Coupon is active."
+
+    def is_valid(self, order_amount: Decimal) -> tuple[bool, str]:
+        ok, reason = self.is_currently_available()
+        if not ok:
+            return False, reason
         if order_amount < self.min_order_amount:
             return False, f"Minimum order amount of ₹{self.min_order_amount} required to use this coupon."
         return True, "Coupon is valid."
@@ -446,3 +466,72 @@ class Coupon(models.Model):
 
         return max(Decimal("0.00"), round(discount, 2))
 
+
+class CouponRedemption(models.Model):
+    """
+    Tracks per-customer coupon reservations and successful redemptions tied to an Order.
+    Pending/active orders reserve eligibility (is_active=True); Delivered transitions
+    status='redeemed'; Cancelled and Delivery Failed transition status='released' (is_active=False).
+    """
+    STATUS_CHOICES = [
+        ("reserved", "Reserved (Order Active)"),
+        ("redeemed", "Redeemed (Delivered)"),
+        ("released", "Released (Cancelled / Delivery Failed)"),
+    ]
+
+    coupon = models.ForeignKey(
+        Coupon,
+        on_delete=models.CASCADE,
+        related_name="redemptions",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="coupon_redemptions",
+    )
+    order = models.OneToOneField(
+        Order,
+        on_delete=models.CASCADE,
+        related_name="coupon_redemption",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default="reserved",
+        db_index=True,
+    )
+    is_active = models.BooleanField(
+        default=True,
+        db_index=True,
+        help_text="True while reservation/redemption counts toward user and coupon limits",
+    )
+    enforce_single_per_user = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Enforces database-level 1 active/successful redemption per (coupon, user)",
+    )
+    discount_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Coupon Redemption"
+        verbose_name_plural = "Coupon Redemptions"
+        indexes = [
+            models.Index(fields=["coupon", "user", "is_active"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["coupon", "user"],
+                condition=models.Q(is_active=True, enforce_single_per_user=True),
+                name="uniq_active_single_use_coupon_redemption_per_user",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.coupon.code} -> {self.user} (Order #{self.order_id}: {self.status})"

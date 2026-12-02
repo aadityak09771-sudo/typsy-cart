@@ -11,6 +11,7 @@ from django.views.decorators.http import require_POST
 
 from .models import DeliveryPartner, DeliveryAssignment, OrderStatusHistory
 from .forms import DeliveryPartnerRegistrationForm
+from orders.services import sync_coupon_redemption_for_order_status
 
 
 def _get_client_ip(request):
@@ -364,6 +365,7 @@ def deliver_assignment(request, assignment_id):
 
         assignment.order.status = "Delivered"
         assignment.order.save(update_fields=["status"])
+        sync_coupon_redemption_for_order_status(assignment.order, "Delivered", previous_status=old_status)
 
         OrderStatusHistory.objects.create(
             order=assignment.order,
@@ -400,6 +402,7 @@ def fail_assignment(request, assignment_id):
 
         assignment.order.status = "Delivery Failed"
         assignment.order.save(update_fields=["status"])
+        sync_coupon_redemption_for_order_status(assignment.order, "Delivery Failed", previous_status=old_status)
 
         OrderStatusHistory.objects.create(
             order=assignment.order,

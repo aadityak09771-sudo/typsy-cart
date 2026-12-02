@@ -342,4 +342,47 @@ document.addEventListener("DOMContentLoaded", () => {
     window.addEventListener("pagehide", () => {
         teardowns.forEach((fn) => fn());
     }, { once: true });
+
+    // 4. First-Order Offer Copy Code Button
+    document.querySelectorAll(".tc-offer-code-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+            const code = btn.getAttribute("data-copy-code") || "";
+            if (!code) return;
+            const statusEl = btn.parentElement?.querySelector(".tc-copy-status");
+            let copied = false;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(code);
+                    copied = true;
+                }
+            } catch (err) {
+                copied = false;
+            }
+            if (!copied) {
+                try {
+                    const tmp = document.createElement("textarea");
+                    tmp.value = code;
+                    tmp.setAttribute("readonly", "");
+                    tmp.style.position = "absolute";
+                    tmp.style.left = "-9999px";
+                    document.body.appendChild(tmp);
+                    tmp.select();
+                    copied = document.execCommand("copy");
+                    document.body.removeChild(tmp);
+                } catch (err2) {
+                    copied = false;
+                }
+            }
+            if (copied) {
+                btn.classList.add("is-copied");
+                if (statusEl) statusEl.textContent = `Copied ${code}! Apply at checkout.`;
+                setTimeout(() => {
+                    btn.classList.remove("is-copied");
+                    if (statusEl) statusEl.textContent = "";
+                }, 2200);
+            } else if (statusEl) {
+                statusEl.textContent = `Use code ${code} at checkout.`;
+            }
+        });
+    });
 });

@@ -106,6 +106,107 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
         </div>
     </section>
 
+    <!-- 4. TIPSYCART OFFERS & DEALS SECTION -->
+    {% if first_order_offer or daywise_offers %}
+    <section class="tc-section-offers" id="offers-deals" aria-label="TipsyCart Offers and Deals">
+        <div class="tc-home-container">
+            <div class="tc-offers-card">
+                <div class="tc-offers-header">
+                    <div class="tc-offers-title-wrap">
+                        <span class="tc-offers-icon" aria-hidden="true">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"></polyline><rect x="2" y="7" width="20" height="5"></rect><line x1="12" y1="22" x2="12" y2="7"></line><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path></svg>
+                        </span>
+                        <h2 class="tc-section-title tc-offers-heading"><span>TipsyCart</span> Offers &amp; Deals</h2>
+                    </div>
+                    <a href="/shop/?sort=discount" class="tc-view-all-link">
+                        <span>View All Offers</span> <span aria-hidden="true">→</span>
+                    </a>
+                </div>
+
+                <div class="tc-offers-grid{% if not first_order_offer or not daywise_offers %} tc-offers-grid--single{% endif %}">
+                    {% if first_order_offer %}
+                    <div class="tc-welcome-offer-card" data-coupon-code="{{ first_order_offer.code }}">
+                        <div class="tc-welcome-gift-art" aria-hidden="true">
+                            <svg width="86" height="86" viewBox="0 0 96 96" fill="none">
+                                <circle cx="48" cy="48" r="42" fill="#fce7f3"/>
+                                <rect x="20" y="40" width="56" height="38" rx="7" fill="#e11d48"/>
+                                <rect x="16" y="31" width="64" height="13" rx="5" fill="#be123c"/>
+                                <rect x="43" y="31" width="10" height="47" fill="#fbbf24"/>
+                                <path d="M48 31C42 20 29 19 29 26.5C29 31 41 31 48 31Z" fill="#f59e0b"/>
+                                <path d="M48 31C54 20 67 19 67 26.5C67 31 55 31 48 31Z" fill="#fbbf24"/>
+                                <circle cx="23" cy="22" r="3" fill="#f472b6"/>
+                                <circle cx="77" cy="24" r="2.5" fill="#fbbf24"/>
+                            </svg>
+                        </div>
+                        <div class="tc-welcome-copy">
+                            <span class="tc-welcome-eyebrow">NEW HERE?</span>
+                            <h3 class="tc-welcome-title">
+                                Get <span class="tc-welcome-amount">{% if first_order_offer.discount_type == 'percentage' %}{{ first_order_offer.discount_amount }}% OFF{% else %}₹{{ first_order_offer.discount_amount }} OFF{% endif %}</span><br>
+                                on Your First Order
+                            </h3>
+                            <button type="button" class="tc-offer-code-btn" data-copy-code="{{ first_order_offer.code }}" aria-label="Copy coupon code {{ first_order_offer.code }}">
+                                <span class="tc-code-prefix">Use Code:</span>
+                                <strong class="tc-code-value">{{ first_order_offer.code }}</strong>
+                                <span class="tc-code-copy-icon" aria-hidden="true">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                                </span>
+                            </button>
+                            <span class="tc-copy-status" role="status" aria-live="polite"></span>
+                            <p class="tc-welcome-terms">
+                                Minimum Order: ₹{{ first_order_offer.min_order_amount }} | Only for New Customers • COD
+                            </p>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if daywise_offers %}
+                    <div class="tc-daywise-panel">
+                        <div class="tc-daywise-pill-row">
+                            <span class="tc-daywise-pill">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                                Day-Wise Special Offers
+                            </span>
+                        </div>
+
+                        <div class="tc-daywise-grid">
+                            {% for offer in daywise_offers %}
+                            <a href="{{ offer.target_url }}" class="tc-daywise-card tc-daywise-card--{{ offer.theme_key }}{% if offer.is_today %} is-today{% endif %}" title="{{ offer.title }}">
+                                <div class="tc-daywise-day-tag">
+                                    <span>{{ offer.short_day }}</span>
+                                    {% if offer.is_today %}<span class="tc-daywise-today-dot" title="Active Today">Today</span>{% endif %}
+                                </div>
+                                <div class="tc-daywise-text">
+                                    <h3 class="tc-daywise-title">{{ offer.title }}</h3>
+                                    {% if offer.subtitle %}
+                                        <p class="tc-daywise-sub">{{ offer.subtitle }}</p>
+                                    {% endif %}
+                                    {% if offer.badge_text %}
+                                        <span class="tc-daywise-badge">{{ offer.badge_text }}</span>
+                                    {% endif %}
+                                </div>
+                                <div class="tc-daywise-thumb">
+                                    {% if offer.image_url and "tipsycart-logo.png" not in offer.image_url %}
+                                        <img src="{{ offer.image_url }}" alt="{{ offer.title }}" width="76" height="56" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                        <span class="tc-daywise-thumb-fallback" aria-hidden="true" style="display:none;">
+                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
+                                        </span>
+                                    {% else %}
+                                        <span class="tc-daywise-thumb-fallback" aria-hidden="true">
+                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
+                                        </span>
+                                    {% endif %}
+                                </div>
+                            </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </section>
+    {% endif %}
+
     <!-- 5. TODAY'S DEALS SECTION -->
     {% if todays_deals %}
     <section class="tc-section-deals" id="todays-deals">

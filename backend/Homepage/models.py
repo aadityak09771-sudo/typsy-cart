@@ -1,5 +1,6 @@
 from decimal import Decimal
 from django.db import models
+from django.utils import timezone
 
 
 class StoreSetting(models.Model):
@@ -55,6 +56,13 @@ class StoreSetting(models.Model):
             setting.free_delivery_threshold = Decimal("89.00")
             setting.save(update_fields=["free_delivery_threshold"])
         return setting
+
+    def is_deals_expired(self, now=None) -> bool:
+        """Return True when Today's Deals uses fixed_datetime mode and its deadline has passed."""
+        if self.deals_timer_mode == "fixed_datetime" and self.deals_end_datetime:
+            ref = now or timezone.now()
+            return ref >= self.deals_end_datetime
+        return False
 
 
 class HeroBanner(models.Model):
@@ -114,3 +122,140 @@ class FAQItem(models.Model):
 
     def __str__(self):
         return f"[{self.category}] {self.question[:60]}"
+
+
+class DayWiseOffer(models.Model):
+    """
+    Admin-managed Monday-Sunday promotional schedule extending Today's Deals
+    without hardcoding discount values or altering product selling prices/inventory.
+    """
+    DAY_CHOICES = [
+        (0, "Mon — Monday"),
+        (1, "Tue — Tuesday"),
+        (2, "Wed — Wednesday"),
+        (3, "Thu — Thursday"),
+        (4, "Fri — Friday"),
+        (5, "Sat — Saturday"),
+        (6, "Sun — Sunday"),
+    ]
+    SHORT_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    DAY_THEMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+    day_of_week = models.PositiveSmallIntegerField(
+        choices=DAY_CHOICES,
+        db_index=True,
+        help_text="Weekday on which this promotional theme is highlighted",
+    )
+    title = models.CharField(
+        max_length=100,
+        help_text="Card heading (e.g. Fresh Monday, Grocery Deals, Beauty Wednesday)",
+    )
+    subtitle = models.CharField(
+        max_length=140,
+        blank=True,
+        help_text="Short subheading (e.g. Fruits & Veg Deals, Household Must-Haves)",
+    )
+    badge_text = models.CharField(
+        max_length=50,
+        blank=True,
+        help_text="Optional short promotional badge label configured by Admin",
+    )
+    category = models.ForeignKey(
+        "products.Category",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="daywise_offers",
+        help_text="Optional category linked to this weekday offer",
+    )
+    featured_products = models.ManyToManyField(
+        "products.Product",
+        blank=True,
+        related_name="daywise_offers",
+        help_text="Optional active deal products to prioritize in Today's Deals on this day",
+    )
+    image = models.ImageField(
+        upload_to="offers/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Optional custom thumbnail for the day card (defaults to category image)",
+    )
+    image_url = models.CharField(
+        max_length=500,
+        blank=True,
+        help_text="Optional external image URL",
+    )
+    target_url = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Optional destination link (defaults to selected category or deals)",
+    )
+    start_datetime = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Optional schedule start date & time",
+    )
+    end_datetime = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Optional schedule expiry date & time (hidden automatically once expired)",
+    )
+    display_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["day_of_week", "display_order", "id"]
+        verbose_name = "Day-Wise Offer"
+        verbose_name_plural = "Day-Wise Offers"
+
+    def __str__(self):
+        return f"{self.short_day}: {self.title}"
+
+    @property
+    def short_day(self) -> str:
+        return self.SHORT_DAYS[self.day_of_week] if 0 <= self.day_of_week < 7 else "Day"
+
+    @property
+    def theme_key(self) -> str:
+        return self.DAY_THEMES[self.day_of_week] if 0 <= self.day_of_week < 7 else "mon"
+
+    def is_currently_valid(self, now=None) -> bool:
+        if not self.is_active:
+            return False
+        ref = now or timezone.now()
+        if self.start_datetime and ref < self.start_datetime:
+            return False
+        if self.end_datetime and ref >= self.end_datetime:
+            return False
+        return True
+
+    def is_active_today(self, now=None) -> bool:
+        ref = now or timezone.now()
+        if not self.is_currently_valid(ref):
+            return False
+        return self.day_of_week == timezone.localtime(ref).weekday()
+
+    def get_image_url(self) -> str:
+        if self.image:
+            try:
+                return self.image.url
+            except Exception:
+                pass
+        if self.image_url:
+            return self.image_url
+        if self.category:
+            try:
+                return self.category.get_image_url()
+            except Exception:
+                pass
+        return ""
+
+    def get_target_url(self) -> str:
+        if self.target_url and self.target_url.strip():
+            return self.target_url.strip()
+        if self.category and getattr(self.category, "slug", ""):
+            return f"/shop/?category={self.category.slug.lower()}"
+        return "/shop/?sort=discount"

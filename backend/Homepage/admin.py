@@ -4,7 +4,7 @@ from django.contrib import admin
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from .models import StoreSetting, HeroBanner, FAQItem
+from .models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer
 from products.admin import validate_direct_image_url
 
 
@@ -135,4 +135,33 @@ class FAQItemAdmin(admin.ModelAdmin):
     fieldsets = (
         ("FAQ Info", {"fields": ("category", "question", "answer")}),
         ("Display", {"fields": ("display_order", "is_active")}),
+    )
+
+
+@admin.register(DayWiseOffer)
+class DayWiseOfferAdmin(admin.ModelAdmin):
+    list_display = (
+        "day_of_week",
+        "title",
+        "subtitle",
+        "category",
+        "is_active",
+        "start_datetime",
+        "end_datetime",
+        "display_order",
+    )
+    list_filter = ("day_of_week", "is_active", "category")
+    list_editable = ("is_active", "display_order")
+    search_fields = ("title", "subtitle", "badge_text", "category__name")
+    filter_horizontal = ("featured_products",)
+    ordering = ("day_of_week", "display_order", "id")
+
+    fieldsets = (
+        ("Weekday & Text", {"fields": ("day_of_week", "title", "subtitle", "badge_text")}),
+        ("Target Category & Deal Products", {
+            "fields": ("category", "featured_products", "target_url"),
+            "description": "Select a category and/or existing discounted/deal products without altering selling prices or inventory.",
+        }),
+        ("Thumbnail Image (Optional)", {"fields": ("image", "image_url")}),
+        ("Schedule & Status", {"fields": ("is_active", "display_order", "start_datetime", "end_datetime")}),
     )

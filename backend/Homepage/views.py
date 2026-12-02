@@ -1,6 +1,7 @@
 
 import json
 import logging
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from django.shortcuts import render, redirect
 from django.http import HttpResponse, JsonResponse
@@ -8,11 +9,14 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Q, F, Count
 from django.core.cache import cache
 from django.core.paginator import Paginator
+from django.utils import timezone
 from django.utils.text import slugify
 
 from products.models import Product, Category, Subcategory, ProductColour, ColorMaster
-from Homepage.models import StoreSetting, HeroBanner, FAQItem
-from .signals import HOMEPAGE_CACHE_KEY, purge_homepage_cache
+from Homepage.models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer
+from orders.models import Coupon, CouponRedemption
+from orders.services import user_has_qualifying_order
+from .signals import HOMEPAGE_CACHE_KEY, get_homepage_cache_key, purge_homepage_cache
 from .context_processors import get_canonical_base_url
 from .seo_utils import (
     BRAND_NAME,
@@ -169,12 +173,78 @@ def ensure_categories_exist():
         logger.warning("Could not auto-seed categories: %s", e)
 
 
-def home(request):
-    # Check in-memory cache first for ultra-fast instant page load (<20ms)
+def _get_first_order_offer_for_request(request):
+    """
+    Evaluate whether an active first-order welcome coupon (e.g. FIRST50) is properly
+    configured with first_order_only=True, active validity, and positive benefit, and
+    should be shown to this visitor without leaking shared user cache.
+    """
     try:
-        cached_context = cache.get(HOMEPAGE_CACHE_KEY)
+        explicit_first50 = Coupon.objects.filter(code__iexact="FIRST50").first()
+        if explicit_first50 is not None:
+            coupon = explicit_first50
+        else:
+            coupon = Coupon.objects.filter(first_order_only=True, is_active=True).order_by("-created_at").first()
+
+        if not coupon or not coupon.first_order_only:
+            return None
+        if coupon.per_user_limit is not None and coupon.per_user_limit < 1:
+            return None
+        if not coupon.discount_value or coupon.discount_value <= Decimal("0.00"):
+            return None
+        if coupon.code.upper() == "FIRST50":
+            if (
+                coupon.discount_type != "fixed"
+                or coupon.discount_value != Decimal("50.00")
+                or coupon.min_order_amount < Decimal("299.00")
+                or not coupon.exclude_discounted_items
+            ):
+                return None
+
+        available, _ = coupon.is_currently_available()
+        if not available:
+            return None
+
+        user = getattr(request, "user", None)
+        if user is not None and getattr(user, "is_authenticated", False):
+            if user_has_qualifying_order(user):
+                return None
+            max_per_user = coupon.per_user_limit if coupon.per_user_limit is not None else 1
+            if CouponRedemption.objects.filter(coupon=coupon, user=user, is_active=True).count() >= max_per_user:
+                return None
+
+        def fmt_num(val):
+            d = Decimal(str(val or "0"))
+            return str(int(d)) if d % 1 == 0 else str(d.quantize(Decimal("0.01")))
+
+        return {
+            "code": coupon.code,
+            "discount_amount": fmt_num(coupon.discount_value),
+            "discount_type": coupon.discount_type,
+            "min_order_amount": fmt_num(coupon.min_order_amount),
+            "first_order_only": coupon.first_order_only,
+        }
+    except Exception as exc:
+        logger.warning("Could not evaluate first order offer: %s", exc)
+        return None
+
+
+def home(request):
+    now = timezone.now()
+    local_now = timezone.localtime(now)
+    today_local = local_now.date()
+    today_weekday = today_local.weekday()
+    cache_key = get_homepage_cache_key(today_local)
+
+    # Check shared day-keyed cache first for instant page load
+    try:
+        cached_context = cache.get(cache_key)
         if cached_context and isinstance(cached_context, dict):
-            return render(request, "home/index.html", cached_context)
+            render_context = {
+                **cached_context,
+                "first_order_offer": _get_first_order_offer_for_request(request),
+            }
+            return render(request, "home/index.html", render_context)
     except Exception as ce:
         logger.warning("Cache check error: %s", ce)
 
@@ -224,33 +294,120 @@ def home(request):
         ]
         categories_data = homepage_categories
 
-        # Today's Deals: Priority to is_deal_of_the_day, then discounted products
+        # Active Day-Wise Offers (Admin-managed Mon-Sun schedule)
+        active_daywise_qs = (
+            DayWiseOffer.objects.filter(is_active=True)
+            .filter(Q(start_datetime__isnull=True) | Q(start_datetime__lte=now))
+            .filter(Q(end_datetime__isnull=True) | Q(end_datetime__gt=now))
+            .select_related("category")
+            .prefetch_related("featured_products")
+            .order_by("day_of_week", "display_order", "id")
+        )
+        seen_days = set()
+        daywise_offers = []
+        active_today_offer = None
+        next_expiry_dt = (
+            DayWiseOffer.objects.filter(is_active=True, start_datetime__gt=now)
+            .filter(Q(end_datetime__isnull=True) | Q(end_datetime__gt=F("start_datetime")))
+            .order_by("start_datetime")
+            .values_list("start_datetime", flat=True)
+            .first()
+        )
+
+        for offer in active_daywise_qs:
+            if offer.end_datetime and (next_expiry_dt is None or offer.end_datetime < next_expiry_dt):
+                next_expiry_dt = offer.end_datetime
+            if offer.day_of_week in seen_days:
+                continue
+            seen_days.add(offer.day_of_week)
+            is_today = offer.day_of_week == today_weekday
+            serialized_offer = {
+                "id": offer.id,
+                "day_of_week": offer.day_of_week,
+                "short_day": offer.short_day,
+                "theme_key": offer.theme_key,
+                "title": offer.title,
+                "subtitle": offer.subtitle,
+                "badge_text": offer.badge_text,
+                "image_url": offer.get_image_url(),
+                "target_url": offer.get_target_url(),
+                "is_today": is_today,
+            }
+            daywise_offers.append(serialized_offer)
+            if is_today and active_today_offer is None:
+                active_today_offer = offer
+
+        # Today's Deals: Respect fixed_datetime expiry; prioritize active weekday offer products & category deals
         deals_end_iso = ""
+        deals_expired = bool(store_setting and store_setting.is_deals_expired(now))
         if store_setting and getattr(store_setting, "deals_timer_mode", "") == "fixed_datetime" and getattr(store_setting, "deals_end_datetime", None):
             deals_end_iso = store_setting.deals_end_datetime.isoformat()
+            if not deals_expired and (next_expiry_dt is None or store_setting.deals_end_datetime < next_expiry_dt):
+                next_expiry_dt = store_setting.deals_end_datetime
 
-        deals_qs = Product.objects.filter(
-            is_active=True
-        ).filter(
-            Q(is_deal_of_the_day=True) | Q(discount_enabled=True) | Q(original_price__gt=F("price"))
-        ).select_related("category_ref", "subcategory_ref").prefetch_related(
-            "gallery_images", "variants__size", "colours__images", "sizes"
-        ).order_by("-is_deal_of_the_day", "-discount_value", "-created_at")[:10]
+        if deals_expired:
+            todays_deals = []
+        else:
+            prioritized_deals = []
+            picked_ids = set()
 
-        todays_deals = [serialize_homepage_product(p) for p in deals_qs]
+            if active_today_offer is not None:
+                linked_products = [p for p in active_today_offer.featured_products.all() if p.is_active]
+                if linked_products:
+                    linked_ids = [p.id for p in linked_products]
+                    linked_qs = Product.objects.filter(id__in=linked_ids, is_active=True).select_related(
+                        "category_ref", "subcategory_ref"
+                    ).prefetch_related("gallery_images", "variants__size", "colours__images", "sizes")
+                    for p in linked_qs:
+                        if p.id not in picked_ids:
+                            prioritized_deals.append(serialize_homepage_product(p))
+                            picked_ids.add(p.id)
 
-        # If database has fewer than 5 discounted items, pad with popular active items
-        if len(todays_deals) < 5:
-            existing_ids = {d["id"] for d in todays_deals}
-            pad_qs = Product.objects.filter(
-                is_active=True
-            ).exclude(
-                id__in=existing_ids
-            ).select_related("category_ref", "subcategory_ref").prefetch_related(
-                "gallery_images", "variants__size", "colours__images", "sizes"
-            ).order_by("-is_featured", "-created_at")[:(8 - len(todays_deals))]
-            for p in pad_qs:
-                todays_deals.append(serialize_homepage_product(p))
+                if active_today_offer.category_id and len(prioritized_deals) < 10:
+                    cat_deals_qs = Product.objects.filter(
+                        is_active=True
+                    ).filter(
+                        Q(category_ref=active_today_offer.category) | Q(category__iexact=active_today_offer.category.name)
+                    ).filter(
+                        Q(is_deal_of_the_day=True) | Q(discount_enabled=True) | Q(original_price__gt=F("price"))
+                    ).exclude(
+                        id__in=picked_ids
+                    ).select_related("category_ref", "subcategory_ref").prefetch_related(
+                        "gallery_images", "variants__size", "colours__images", "sizes"
+                    ).order_by("-is_deal_of_the_day", "-discount_value", "-created_at")[:(10 - len(prioritized_deals))]
+                    for p in cat_deals_qs:
+                        prioritized_deals.append(serialize_homepage_product(p))
+                        picked_ids.add(p.id)
+
+            if len(prioritized_deals) < 10:
+                deals_qs = Product.objects.filter(
+                    is_active=True
+                ).filter(
+                    Q(is_deal_of_the_day=True) | Q(discount_enabled=True) | Q(original_price__gt=F("price"))
+                ).exclude(
+                    id__in=picked_ids
+                ).select_related("category_ref", "subcategory_ref").prefetch_related(
+                    "gallery_images", "variants__size", "colours__images", "sizes"
+                ).order_by("-is_deal_of_the_day", "-discount_value", "-created_at")[:(10 - len(prioritized_deals))]
+
+                for p in deals_qs:
+                    prioritized_deals.append(serialize_homepage_product(p))
+                    picked_ids.add(p.id)
+
+            todays_deals = prioritized_deals
+
+            # If database has fewer than 5 discounted items (and deals are not expired), pad with popular active items
+            if len(todays_deals) < 5:
+                existing_ids = {d["id"] for d in todays_deals}
+                pad_qs = Product.objects.filter(
+                    is_active=True
+                ).exclude(
+                    id__in=existing_ids
+                ).select_related("category_ref", "subcategory_ref").prefetch_related(
+                    "gallery_images", "variants__size", "colours__images", "sizes"
+                ).order_by("-is_featured", "-created_at")[:(8 - len(todays_deals))]
+                for p in pad_qs:
+                    todays_deals.append(serialize_homepage_product(p))
 
         # Explore Our Top Categories: Tabs of products grouped by category
         top_categories_tabs = []
@@ -361,8 +518,10 @@ def home(request):
         homepage_categories = []
         todays_deals = []
         top_categories_tabs = []
+        daywise_offers = []
         store_setting = None
         deals_end_iso = ""
+        next_expiry_dt = None
 
     context = {
         "featured_products": featured_products,
@@ -374,16 +533,27 @@ def home(request):
         "todays_deals": todays_deals,
         "deals_end_iso": deals_end_iso,
         "deals_title": getattr(store_setting, "deals_title", "Today's Deals") if store_setting else "Today's Deals",
+        "daywise_offers": daywise_offers,
         "top_categories_tabs": top_categories_tabs,
         "store_setting": store_setting,
     }
 
     try:
-        cache.set(HOMEPAGE_CACHE_KEY, context, timeout=3600)
+        # Expire cache cleanly at midnight or next scheduled offer expiry (max 1800s)
+        tz = timezone.get_current_timezone()
+        next_midnight = timezone.make_aware(datetime.combine(today_local + timedelta(days=1), time.min), tz)
+        ttl_candidates = [1800, max(1, int((next_midnight - now).total_seconds()))]
+        if next_expiry_dt is not None and next_expiry_dt > now:
+            ttl_candidates.append(max(1, int((next_expiry_dt - now).total_seconds())))
+        cache.set(cache_key, context, timeout=min(ttl_candidates))
     except Exception as ce:
         logger.warning("Could not cache homepage context: %s", ce)
 
-    return render(request, "home/index.html", context)
+    render_context = {
+        **context,
+        "first_order_offer": _get_first_order_offer_for_request(request),
+    }
+    return render(request, "home/index.html", render_context)
 
 
 def categories(request):

@@ -25,6 +25,16 @@ from delivery.models import DeliveryAssignment, OrderStatusHistory
 from products.models import Product, Category, Subcategory, ProductVariant, ProductColour, ProductSize, ColorMaster
 
 from .models import Cart, CartItem, Order, OrderItem, Coupon
+from .services import (
+    CouponValidationError,
+    check_coupon_rate_limit,
+    has_non_empty_coupon_input,
+    parse_single_coupon_code,
+    record_coupon_abuse_attempt,
+    record_coupon_redemption,
+    sync_coupon_redemption_for_order_status,
+    validate_and_calculate_coupon,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -558,32 +568,99 @@ def clear_cart(request):
     })
 
 
-# PUBLIC / LOGGED-IN: Validate and apply coupon code
+# PUBLIC / LOGGED-IN: Validate and apply coupon code (server-side price calculation)
 @require_POST
 def apply_coupon(request):
+    allowed, rl_error = check_coupon_rate_limit(request, user=request.user)
+    if not allowed:
+        return JsonResponse({"error": rl_error}, status=429)
+
     data = read_json_object(request)
     if data is None:
         return JsonResponse({"error": "Invalid JSON request."}, status=400)
 
-    code = str(data.get("code", "")).strip().upper()
+    raw_code = data.get("coupon_codes") if "coupon_codes" in data else data.get("code", "")
+    try:
+        code = parse_single_coupon_code(raw_code)
+    except CouponValidationError as ce:
+        record_coupon_abuse_attempt(request, str(raw_code), ce.abuse_reason, user=request.user)
+        return JsonResponse({"error": ce.message}, status=ce.status)
+
     if not code:
         return JsonResponse({"error": "Please enter a coupon code."}, status=400)
 
+    priced_items = []
+    raw_items = data.get("items")
+    if raw_items is not None:
+        requested_items, err = validate_mobile_order_items(raw_items)
+        if err:
+            return JsonResponse({"error": err}, status=400)
+
+        product_ids = sorted({item["product_id"] for item in requested_items})
+        variant_ids = sorted({item["variant_id"] for item in requested_items if item["variant_id"]})
+        products_map = {
+            p.id: p for p in Product.objects.filter(id__in=product_ids, is_active=True)
+        }
+        variants_map = {
+            v.id: v for v in ProductVariant.objects.filter(id__in=variant_ids, is_active=True)
+        } if variant_ids else {}
+
+        for item_req in requested_items:
+            product = products_map.get(item_req["product_id"])
+            if not product:
+                return JsonResponse({"error": "One or more products are unavailable."}, status=400)
+            v_id = item_req["variant_id"]
+            variant = None
+            if v_id:
+                variant = variants_map.get(v_id)
+                if variant is None or variant.product_id != product.id:
+                    return JsonResponse({"error": f"A selected variant for {product.name} is unavailable."}, status=400)
+                unit_price = variant.price
+            else:
+                unit_price = product.price
+            priced_items.append((product, variant, unit_price, item_req["quantity"]))
+    elif request.user.is_authenticated:
+        cart = Cart.objects.filter(user=request.user).first()
+        if not cart:
+            return JsonResponse({"error": "Your cart is empty."}, status=400)
+        cart_items = list(cart.items.select_related("product", "variant").all())
+        if not cart_items:
+            return JsonResponse({"error": "Your cart is empty."}, status=400)
+        for item in cart_items:
+            if not item.product.is_active:
+                return JsonResponse({"error": "A product in your cart is unavailable."}, status=400)
+            if item.variant and (not item.variant.is_active or item.variant.product_id != item.product_id):
+                return JsonResponse({"error": f"A selected variant for {item.product.name} is unavailable."}, status=400)
+            priced_items.append((item.product, item.variant, item.unit_price, item.quantity))
+    else:
+        coupon_probe = Coupon.objects.filter(code__iexact=code).first()
+        if not coupon_probe:
+            record_coupon_abuse_attempt(request, code, "not_found", user=request.user)
+            return JsonResponse({"error": f"Coupon '{code}' does not exist."}, status=404)
+        if coupon_probe.first_order_only or coupon_probe.per_user_limit is not None:
+            record_coupon_abuse_attempt(request, code, "anonymous_ineligible", user=request.user)
+            return JsonResponse(
+                {"error": f"Please log in with your customer account to redeem {coupon_probe.code}."},
+                status=401,
+            )
+        return JsonResponse(
+            {"error": "Please log in or provide cart items to validate this coupon."},
+            status=400,
+        )
+
     try:
-        cart_total = Decimal(str(data.get("cart_total", "0.00")))
-    except Exception:
-        cart_total = Decimal("0.00")
+        pricing = validate_and_calculate_coupon(
+            priced_items,
+            code,
+            user=request.user,
+            lock_for_update=False,
+        )
+    except CouponValidationError as ce:
+        record_coupon_abuse_attempt(request, code, ce.abuse_reason, user=request.user)
+        return JsonResponse({"error": ce.message}, status=ce.status)
 
-    coupon = Coupon.objects.filter(code__iexact=code).first()
-    if not coupon:
-        return JsonResponse({"error": f"Coupon '{code}' does not exist."}, status=404)
-
-    valid, reason = coupon.is_valid(cart_total)
-    if not valid:
-        return JsonResponse({"error": reason}, status=400)
-
-    discount = coupon.calculate_discount(cart_total)
-    new_total = max(Decimal("0.00"), cart_total - discount)
+    coupon = pricing["coupon"]
+    discount = pricing["discount_amount"]
 
     return JsonResponse({
         "success": True,
@@ -591,7 +668,9 @@ def apply_coupon(request):
         "discount_type": coupon.discount_type,
         "discount_value": str(coupon.discount_value),
         "discount_amount": str(discount),
-        "new_total": str(new_total),
+        "subtotal": str(pricing["raw_subtotal"]),
+        "eligible_subtotal": str(pricing["eligible_subtotal"]),
+        "new_total": str(pricing["final_total"]),
         "message": f"Coupon {coupon.code} applied successfully! You saved ₹{discount}.",
     })
 
@@ -608,10 +687,23 @@ def place_order(request):
             status=400,
         )
 
+    payment_method = str(data.get("payment_method", "COD") or "COD").strip().upper()
+    if payment_method != "COD":
+        return JsonResponse(
+            {"error": "Only Cash on Delivery (COD) is currently supported."},
+            status=400,
+        )
+
     delivery, error = validate_delivery_details(data)
 
     if error:
         return JsonResponse({"error": error}, status=400)
+
+    raw_coupon_input = data.get("coupon_codes") if "coupon_codes" in data else data.get("coupon_code", "")
+    if has_non_empty_coupon_input(raw_coupon_input):
+        allowed, rl_error = check_coupon_rate_limit(request, user=request.user, scope="checkout")
+        if not allowed:
+            return JsonResponse({"error": rl_error}, status=429)
 
     try:
         with transaction.atomic():
@@ -662,8 +754,8 @@ def place_order(request):
                 .order_by("id")
             } if variant_ids else {}
 
-            total = Decimal("0.00")
             checked_items = []
+            priced_items = []
 
             for item in cart_items:
                 product = locked_products.get(item.product_id)
@@ -704,23 +796,18 @@ def place_order(request):
                         status=400,
                     )
 
-                total += item_price * item.quantity
                 checked_items.append((item, product, variant, item_price))
+                priced_items.append((product, variant, item_price, item.quantity))
 
-            # Apply coupon discount if provided
-            coupon_code = str(data.get("coupon_code", "")).strip().upper()
-            applied_coupon = None
-            discount_amount = Decimal("0.00")
-
-            if coupon_code:
-                c = Coupon.objects.filter(code__iexact=coupon_code, is_active=True).first()
-                if c:
-                    valid, _ = c.is_valid(total)
-                    if valid:
-                        discount_amount = c.calculate_discount(total)
-                        applied_coupon = c
-
-            final_total = max(Decimal("0.00"), total - discount_amount)
+            pricing = validate_and_calculate_coupon(
+                priced_items,
+                raw_coupon_input,
+                user=request.user,
+                lock_for_update=True,
+            )
+            applied_coupon = pricing["coupon"]
+            discount_amount = pricing["discount_amount"]
+            final_total = pricing["final_total"]
 
             order = Order.objects.create(
                 user=request.user,
@@ -733,7 +820,7 @@ def place_order(request):
             )
 
             if applied_coupon:
-                Coupon.objects.filter(id=applied_coupon.id).update(times_used=F("times_used") + 1)
+                record_coupon_redemption(order, applied_coupon, request.user, discount_amount)
 
             for item, product, variant, item_price in checked_items:
                 OrderItem.objects.create(
@@ -781,6 +868,9 @@ def place_order(request):
             "success": True,
             "message": "Order placed successfully!",
             "order_id": order.id,
+            "subtotal": str(pricing["raw_subtotal"]),
+            "discount_amount": str(order.discount_amount),
+            "coupon_code": applied_coupon.code if applied_coupon else "",
             "total_amount": str(order.total_amount),
             "status": order.status,
             "payment_method": order.payment_method,
@@ -791,6 +881,15 @@ def place_order(request):
             "step_info": order.step_info,
             "redirect_url": f"/dashboard/?order_placed={order.id}#active-tracking",
         }, status=201)
+
+    except CouponValidationError as ce:
+        record_coupon_abuse_attempt(
+            request,
+            str(raw_coupon_input) if not isinstance(raw_coupon_input, (list, dict)) else "MULTI",
+            ce.abuse_reason,
+            user=request.user,
+        )
+        return JsonResponse({"error": ce.message}, status=ce.status)
 
     except Exception:
         logger.exception("Logged-in order placement failed.")
@@ -830,13 +929,19 @@ def mobile_place_order(request):
     if error:
         return JsonResponse({"error": error}, status=400)
 
-    payment_method = data.get("payment_method", "COD")
+    payment_method = str(data.get("payment_method", "COD") or "COD").strip().upper()
 
-    if payment_method not in ("COD", "UPI"):
+    if payment_method != "COD":
         return JsonResponse(
-            {"error": "Choose COD or UPI as your payment method."},
+            {"error": "Only Cash on Delivery (COD) is currently supported."},
             status=400,
         )
+
+    raw_coupon_input = data.get("coupon_codes") if "coupon_codes" in data else data.get("coupon_code", "")
+    if has_non_empty_coupon_input(raw_coupon_input):
+        allowed, rl_error = check_coupon_rate_limit(request, user=request.user, scope="checkout")
+        if not allowed:
+            return JsonResponse({"error": rl_error}, status=429)
 
     try:
         with transaction.atomic():
@@ -874,8 +979,8 @@ def mobile_place_order(request):
                     status=400,
                 )
 
-            total = Decimal("0.00")
             checked_items = []
+            priced_items = []
 
             for item_req in requested_items:
                 product = locked_products[item_req["product_id"]]
@@ -908,16 +1013,31 @@ def mobile_place_order(request):
                         status=400,
                     )
 
-                total += price * quantity
                 checked_items.append((product, variant, price, quantity))
+                priced_items.append((product, variant, price, quantity))
+
+            pricing = validate_and_calculate_coupon(
+                priced_items,
+                raw_coupon_input,
+                user=request.user,
+                lock_for_update=True,
+            )
+            applied_coupon = pricing["coupon"]
+            discount_amount = pricing["discount_amount"]
+            final_total = pricing["final_total"]
 
             order = Order.objects.create(
                 user=request.user,
                 **delivery,
-                total_amount=total,
-                payment_method=payment_method,
+                total_amount=final_total,
+                discount_amount=discount_amount,
+                coupon=applied_coupon,
+                payment_method="COD",
                 status="Pending",
             )
+
+            if applied_coupon:
+                record_coupon_redemption(order, applied_coupon, request.user, discount_amount)
 
             for product, variant, price, quantity in checked_items:
                 OrderItem.objects.create(
@@ -942,15 +1062,23 @@ def mobile_place_order(request):
             "success": True,
             "message": "Your order has been received.",
             "order_id": order.id,
+            "subtotal": str(pricing["raw_subtotal"]),
+            "discount_amount": str(order.discount_amount),
+            "coupon_code": applied_coupon.code if applied_coupon else "",
             "total_amount": str(order.total_amount),
             "status": order.status,
             "payment_method": order.payment_method,
-            "payment_status": (
-                "Payment not completed"
-                if payment_method == "UPI"
-                else "Pay on delivery"
-            ),
+            "payment_status": "Pay on delivery",
         }, status=201)
+
+    except CouponValidationError as ce:
+        record_coupon_abuse_attempt(
+            request,
+            str(raw_coupon_input) if not isinstance(raw_coupon_input, (list, dict)) else "MULTI",
+            ce.abuse_reason,
+            user=request.user,
+        )
+        return JsonResponse({"error": ce.message}, status=ce.status)
 
     except Exception:
         logger.exception("Mobile authenticated order placement failed.")
@@ -997,13 +1125,19 @@ def guest_place_order(request):
     if error:
         return JsonResponse({"error": error}, status=400)
 
-    payment_method = data.get("payment_method", "COD")
+    payment_method = str(data.get("payment_method", "COD") or "COD").strip().upper()
 
-    if payment_method not in ("COD", "UPI"):
+    if payment_method != "COD":
         return JsonResponse(
-            {"error": "Choose COD or UPI as your payment method."},
+            {"error": "Only Cash on Delivery (COD) is currently supported."},
             status=400,
         )
+
+    raw_coupon_input = data.get("coupon_codes") if "coupon_codes" in data else data.get("coupon_code", "")
+    if has_non_empty_coupon_input(raw_coupon_input):
+        allowed, rl_error = check_coupon_rate_limit(request, user=request.user, scope="checkout")
+        if not allowed:
+            return JsonResponse({"error": rl_error}, status=429)
 
     try:
         with transaction.atomic():
@@ -1041,8 +1175,8 @@ def guest_place_order(request):
                     status=400,
                 )
 
-            total = Decimal("0.00")
             checked_items = []
+            priced_items = []
 
             for item_req in requested_items:
                 product = locked_products[item_req["product_id"]]
@@ -1075,18 +1209,33 @@ def guest_place_order(request):
                         status=400,
                     )
 
-                total += price * quantity
                 checked_items.append((product, variant, price, quantity))
+                priced_items.append((product, variant, price, quantity))
 
             user = request.user if request.user.is_authenticated else None
+
+            pricing = validate_and_calculate_coupon(
+                priced_items,
+                raw_coupon_input,
+                user=user,
+                lock_for_update=True,
+            )
+            applied_coupon = pricing["coupon"]
+            discount_amount = pricing["discount_amount"]
+            final_total = pricing["final_total"]
 
             order = Order.objects.create(
                 user=user,
                 **delivery,
-                total_amount=total,
-                payment_method=payment_method,
+                total_amount=final_total,
+                discount_amount=discount_amount,
+                coupon=applied_coupon,
+                payment_method="COD",
                 status="Pending",
             )
+
+            if applied_coupon:
+                record_coupon_redemption(order, applied_coupon, user, discount_amount)
 
             for product, variant, price, quantity in checked_items:
                 OrderItem.objects.create(
@@ -1120,16 +1269,24 @@ def guest_place_order(request):
             "success": True,
             "message": "Your order has been received.",
             "order_id": order.id,
+            "subtotal": str(pricing["raw_subtotal"]),
+            "discount_amount": str(order.discount_amount),
+            "coupon_code": applied_coupon.code if applied_coupon else "",
             "total_amount": str(order.total_amount),
             "status": order.status,
             "payment_method": order.payment_method,
-            "payment_status": (
-                "Payment not completed"
-                if payment_method == "UPI"
-                else "Pay on delivery"
-            ),
+            "payment_status": "Pay on delivery",
             "redirect_url": f"/dashboard/?order_placed={order.id}#active-tracking",
         }, status=201)
+
+    except CouponValidationError as ce:
+        record_coupon_abuse_attempt(
+            request,
+            str(raw_coupon_input) if not isinstance(raw_coupon_input, (list, dict)) else "MULTI",
+            ce.abuse_reason,
+            user=request.user,
+        )
+        return JsonResponse({"error": ce.message}, status=ce.status)
 
     except Exception:
         logger.exception("Guest order placement failed.")
@@ -1177,15 +1334,29 @@ def cancel_order(request, order_id):
             )
             return redirect("dashboard")
 
+        old_status = order.status
         order.status = "Cancelled"
         order.save(update_fields=["status"])
+        sync_coupon_redemption_for_order_status(order, "Cancelled", previous_status=old_status)
+        OrderStatusHistory.objects.create(
+            order=order,
+            previous_status=old_status,
+            new_status="Cancelled",
+            changed_by=request.user,
+            remarks="Order cancelled by customer.",
+        )
 
         for item in order.items.all():
-            Product.objects.filter(
-                id=item.product_id
-            ).update(
-                stock=F("stock") + item.quantity
-            )
+            if item.variant_id:
+                ProductVariant.objects.filter(id=item.variant_id).update(
+                    stock=F("stock") + item.quantity
+                )
+            else:
+                Product.objects.filter(
+                    id=item.product_id
+                ).update(
+                    stock=F("stock") + item.quantity
+                )
 
         if assignment:
             assignment.status = "Cancelled"

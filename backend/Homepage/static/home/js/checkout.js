@@ -32,7 +32,7 @@ document.addEventListener("DOMContentLoaded", () => {
             try {
                 const res = await requestJSON("/orders/api/apply-coupon/", {
                     method: "POST",
-                    body: JSON.stringify({ code: code, cart_total: currentRawTotal })
+                    body: JSON.stringify({ code: code })
                 });
                 appliedCoupon = res;
                 if (couponFeedback) {
@@ -176,19 +176,26 @@ document.addEventListener("DOMContentLoaded", () => {
 
             currentRawTotal = total;
             if (appliedCoupon) {
-                // If coupon was applied, re-verify with new total
+                // Re-verify coupon cleanly on server from authoritative DB cart
                 try {
                     const rec = await requestJSON("/orders/api/apply-coupon/", {
                         method: "POST",
-                        body: JSON.stringify({ code: appliedCoupon.code, cart_total: currentRawTotal })
+                        body: JSON.stringify({ code: appliedCoupon.code })
                     });
                     appliedCoupon = rec;
                     if (totalElement) totalElement.textContent = rec.new_total;
                     if (discountAmountVal) discountAmountVal.textContent = rec.discount_amount;
+                    if (couponFeedback) {
+                        couponFeedback.textContent = rec.message || `Coupon ${rec.code} applied!`;
+                        couponFeedback.style.color = "#16a34a";
+                    }
                 } catch(e) {
                     appliedCoupon = null;
                     if (discountRow) discountRow.style.display = "none";
-                    if (couponFeedback) couponFeedback.textContent = "";
+                    if (couponFeedback) {
+                        couponFeedback.textContent = e.message || "";
+                        couponFeedback.style.color = "#dc2626";
+                    }
                     totalElement.textContent = total.toFixed(2);
                 }
             } else {
