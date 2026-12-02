@@ -87,7 +87,7 @@ class Category(models.Model):
 
     @property
     def product_count(self):
-        return self.products.filter(is_active=True).count()
+        return self.products.filter(is_active=True, approval_status="approved").count()
 
     def get_image_url(self):
         slug = (self.slug or "").lower()
@@ -195,7 +195,7 @@ class Subcategory(models.Model):
 
     @property
     def product_count(self):
-        return self.products.filter(is_active=True).count()
+        return self.products.filter(is_active=True, approval_status="approved").count()
 
     def get_image_url(self):
         if self.image:
@@ -411,6 +411,36 @@ class Product(models.Model):
     )
     is_active = models.BooleanField(default=True)
 
+    APPROVAL_STATUS_CHOICES = [
+        ("approved", "Approved"),
+        ("pending", "Pending Approval"),
+        ("rejected", "Rejected"),
+    ]
+    vendor = models.ForeignKey(
+        "vendors.VendorProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="products",
+        help_text="Optional vendor account owning this product (null for TipsyCart Admin catalog)",
+    )
+    approval_status = models.CharField(
+        max_length=20,
+        choices=APPROVAL_STATUS_CHOICES,
+        default="approved",
+        db_index=True,
+        help_text="Pending or rejected vendor submissions are hidden from public store",
+    )
+    rejection_reason = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_vendor_products",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
     # Linked similar products / styles (Meesho / Amazon style design/style switcher)
     similar_products = models.ManyToManyField(
         "self",
@@ -471,9 +501,11 @@ class Product(models.Model):
                 self.discount_enabled = False
                 self.discount_value = Decimal("0.00")
 
-        # 5. Availability sync with stock
+        # 5. Availability sync with stock & approval safety invariant
         if self.stock == 0:
             self.is_available = False
+        if self.approval_status in ("pending", "rejected"):
+            self.is_active = False
 
         super().save(*args, **kwargs)
 
@@ -669,14 +701,14 @@ class Product(models.Model):
         Returns manually linked styles if defined; otherwise falls back to active products in same subcategory.
         """
         try:
-            manual = list(self.similar_products.filter(is_active=True).select_related("category_ref", "subcategory_ref")[:limit])
+            manual = list(self.similar_products.filter(is_active=True, approval_status="approved").select_related("category_ref", "subcategory_ref")[:limit])
             if manual:
                 return manual
         except Exception:
             pass
 
         try:
-            qs = Product.objects.filter(is_active=True).exclude(pk=self.pk).select_related("category_ref", "subcategory_ref")
+            qs = Product.objects.filter(is_active=True, approval_status="approved").exclude(pk=self.pk).select_related("category_ref", "subcategory_ref")
             if self.subcategory_ref_id:
                 matches = list(qs.filter(subcategory_ref_id=self.subcategory_ref_id)[:limit])
                 if matches:

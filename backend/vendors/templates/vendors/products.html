@@ -1,0 +1,55 @@
+{% extends "vendors/base.html" %}
+{% block title %}My Products — {{ vendor.shop.name }}{% endblock %}
+
+{% block content %}
+<div class="tc-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <h1 style="margin:0;font-size:21px;">My Products</h1>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="{% url 'vendors:products' %}" class="tc-btn tc-btn-sec">All</a>
+            <a href="?approval_status=approved" class="tc-btn tc-btn-sec">Approved</a>
+            <a href="?approval_status=pending" class="tc-btn tc-btn-sec">Pending</a>
+            <a href="?approval_status=rejected" class="tc-btn tc-btn-sec">Rejected</a>
+            <a href="{% url 'vendors:product_add' %}" class="tc-btn">+ Add Product</a>
+        </div>
+    </div>
+
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Product</th>
+                    <th>Category</th>
+                    <th>Price</th>
+                    <th>Stock</th>
+                    <th>Approval Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for p in page_obj %}
+                <tr>
+                    <td>
+                        <strong>{{ p.name }}</strong>
+                        {% if p.rejection_reason %}
+                            <div style="font-size:11.5px;color:#991b1b;margin-top:3px;">Reason: {{ p.rejection_reason }}</div>
+                        {% endif %}
+                    </td>
+                    <td>{{ p.category }}</td>
+                    <td>₹{{ p.price }}</td>
+                    <td>{{ p.stock }}</td>
+                    <td>
+                        <span class="tc-pill tc-pill-{{ p.approval_status }}">{{ p.get_approval_status_display }}</span>
+                    </td>
+                    <td>
+                        <a href="{% url 'vendors:product_edit' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">Edit / Stock</a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="6">You have not added any products yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

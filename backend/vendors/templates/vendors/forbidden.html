@@ -1,0 +1,13 @@
+{% extends "vendors/base.html" %}
+{% block title %}Access Restricted | Vendor Portal{% endblock %}
+
+{% block content %}
+<div class="tc-card" style="max-width:520px;margin:40px auto;text-align:center;">
+    <h1 style="margin:0 0 10px;color:#991b1b;">Vendor Access Restricted (403)</h1>
+    <p style="color:#475569;font-size:14px;">{{ message|default:"Active vendor credentials are required." }}</p>
+    <div style="margin-top:18px;display:flex;justify-content:center;gap:10px;">
+        <a href="{% url 'vendors:login' %}" class="tc-btn tc-btn-sec">Vendor Login</a>
+        <a href="/" class="tc-btn">Return to Store</a>
+    </div>
+</div>
+{% endblock %}

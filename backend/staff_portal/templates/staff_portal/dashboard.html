@@ -1,0 +1,51 @@
+{% extends "staff_portal/base.html" %}
+{% block title %}Staff Dashboard | TipsyCart{% endblock %}
+
+{% block content %}
+<div class="tc-card">
+    <h1 style="margin:0 0 6px;font-size:24px;">Welcome, {{ staff_profile.full_name }}</h1>
+    <p style="margin:0;color:#64748b;font-size:14px;">
+        Staff ID: <strong>{{ staff_profile.staff_id }}</strong> &bull;
+        Role: <strong>{{ staff_profile.get_role_display }}</strong>
+    </p>
+</div>
+
+<div class="tc-grid">
+    {% if staff_profile.can_view_products or staff_profile.can_manage_inventory %}
+    <div class="tc-card">
+        <h2 style="margin:0 0 8px;font-size:17px;">Catalog &amp; Inventory</h2>
+        <p style="margin:0 0 12px;color:#475569;font-size:13.5px;">
+            Total Products: <strong>{{ metrics.total_products|default:0 }}</strong><br>
+            Low Stock (&le;10): <strong>{{ metrics.low_stock_products|default:0 }}</strong>
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="{% url 'staff_portal:products' %}" class="tc-btn">Manage Products</a>
+            {% if staff_profile.can_add_products %}
+                <a href="{% url 'staff_portal:product_add' %}" class="tc-btn tc-btn-sec">+ Add Product</a>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if staff_profile.can_view_orders or staff_profile.can_process_orders %}
+    <div class="tc-card">
+        <h2 style="margin:0 0 8px;font-size:17px;">Order Operations</h2>
+        <p style="margin:0 0 12px;color:#475569;font-size:13.5px;">
+            Total Orders: <strong>{{ metrics.total_orders|default:0 }}</strong><br>
+            Active / Pending: <strong>{{ metrics.pending_orders|default:0 }}</strong>
+        </p>
+        <a href="{% url 'staff_portal:orders' %}" class="tc-btn">Open Orders</a>
+    </div>
+    {% endif %}
+
+    {% if staff_profile.can_view_customer_support %}
+    <div class="tc-card">
+        <h2 style="margin:0 0 8px;font-size:17px;">Customer Support</h2>
+        <p style="margin:0 0 12px;color:#475569;font-size:13.5px;">
+            Look up customer order statuses and delivery progress safely.
+        </p>
+        <a href="{% url 'staff_portal:support' %}" class="tc-btn">Support Lookup</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

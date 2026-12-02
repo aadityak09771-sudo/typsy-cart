@@ -28,8 +28,17 @@ class CustomerAdmin(admin.ModelAdmin):
     )
 
     def get_queryset(self, request):
-        # Exclude internal staff/superusers so only real customers are listed
-        return super().get_queryset(request).filter(is_staff=False, is_superuser=False)
+        # Exclude internal staff/superusers and operational portal accounts so only real customers are listed
+        return (
+            super()
+            .get_queryset(request)
+            .filter(
+                is_staff=False,
+                is_superuser=False,
+                staff_profile__isnull=True,
+                vendor_profile__isnull=True,
+            )
+        )
 
     @admin.display(description="Full Name", ordering="first_name")
     def customer_name(self, obj):

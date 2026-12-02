@@ -1197,6 +1197,8 @@ class ProductAdmin(admin.ModelAdmin):
         "units_sold_display",
         "sales_revenue_display",
         "status_badge",
+        "approval_badge",
+        "vendor_shop_display",
         "is_available",
         "is_deal_of_the_day",
         "is_featured",
@@ -1210,6 +1212,8 @@ class ProductAdmin(admin.ModelAdmin):
         StockLevelFilter,
         "product_type",
         "is_active",
+        "approval_status",
+        ("vendor", admin.RelatedOnlyFieldListFilter),
         "is_available",
         "is_deal_of_the_day",
         "is_featured",
@@ -1239,6 +1243,7 @@ class ProductAdmin(admin.ModelAdmin):
     list_per_page = 25
     date_hierarchy = "created_at"
     filter_horizontal = ("similar_products",)
+    actions = ("approve_vendor_products", "reject_vendor_products")
 
     change_list_template = "admin/products/product/change_list.html"
 
@@ -1319,9 +1324,21 @@ class ProductAdmin(admin.ModelAdmin):
                 "description": "Mark 'Deal of the day' to feature in Today's Deals. 'Featured' products appear on homepage showcases. Inactive products are hidden from the store. Review the live product card preview before saving.",
             },
         ),
+        (
+            "9. Vendor Ownership & Approval Review",
+            {
+                "fields": (
+                    ("vendor", "approval_status"),
+                    "rejection_reason",
+                    ("reviewed_by", "reviewed_at"),
+                ),
+                "classes": ("collapse",),
+                "description": "Admin-created catalog products stay Approved with Vendor empty. Vendor submissions default to Pending Approval until approved.",
+            },
+        ),
     )
 
-    readonly_fields = ("image_preview_large", "variant_generator_link", "live_product_preview", "created_at")
+    readonly_fields = ("image_preview_large", "variant_generator_link", "live_product_preview", "reviewed_by", "reviewed_at", "created_at")
 
     class Media:
         js = ("products/admin_dynamic.js",)
@@ -1330,6 +1347,67 @@ class ProductAdmin(admin.ModelAdmin):
     # -----------------------------------------------------------------------
     # DISPLAY METHODS
     # -----------------------------------------------------------------------
+
+    @admin.display(description="Approval", ordering="approval_status")
+    def approval_badge(self, obj):
+        colors = {
+            "approved": ("#dcfce7", "#166534"),
+            "pending": ("#fef9c3", "#854d0e"),
+            "rejected": ("#fee2e2", "#991b1b"),
+        }
+        bg, fg = colors.get(obj.approval_status, ("#f1f5f9", "#334155"))
+        return format_html(
+            '<span style="background:{};color:{};padding:3px 8px;border-radius:10px;font-size:11px;font-weight:700;">{}</span>',
+            bg, fg, obj.get_approval_status_display(),
+        )
+
+    @admin.display(description="Vendor / Shop")
+    def vendor_shop_display(self, obj):
+        if obj.vendor_id:
+            return format_html("<strong>{}</strong>", obj.vendor.shop.name)
+        return mark_safe('<span style="color:#64748b;">TipsyCart</span>')
+
+    @admin.action(description="Approve selected vendor products (publish to store)")
+    def approve_vendor_products(self, request, queryset):
+        now = timezone.now()
+        updated = queryset.update(
+            approval_status="approved",
+            is_active=True,
+            rejection_reason="",
+            reviewed_by=request.user,
+            reviewed_at=now,
+        )
+        from Homepage.signals import purge_homepage_cache
+        purge_homepage_cache()
+        self.message_user(request, f"{updated} product(s) approved and published.", level=messages.SUCCESS)
+
+    @admin.action(description="Reject selected vendor products (hide from store)")
+    def reject_vendor_products(self, request, queryset):
+        now = timezone.now()
+        updated = queryset.update(
+            approval_status="rejected",
+            is_active=False,
+            reviewed_by=request.user,
+            reviewed_at=now,
+        )
+        from Homepage.signals import purge_homepage_cache
+        purge_homepage_cache()
+        self.message_user(request, f"{updated} product(s) marked Rejected and hidden from store.", level=messages.WARNING)
+
+    def save_model(self, request, obj, form, change):
+        approval_changed = change and form is not None and "approval_status" in form.changed_data
+        if approval_changed:
+            obj.reviewed_by = request.user
+            obj.reviewed_at = timezone.now()
+            if obj.approval_status == "approved":
+                obj.is_active = True
+                obj.rejection_reason = ""
+            else:
+                obj.is_active = False
+        super().save_model(request, obj, form, change)
+        if approval_changed:
+            from Homepage.signals import purge_homepage_cache
+            purge_homepage_cache()
 
     @admin.display(description="Image")
     def image_preview(self, obj):

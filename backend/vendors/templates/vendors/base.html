@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Vendor Portal | TipsyCart{% endblock %}</title>
+    <style>
+        :root {
+            --brand: #a51655;
+            --brand-dark: #7d1141;
+            --bg: #f8fafc;
+            --card: #ffffff;
+            --text: #1e293b;
+            --muted: #64748b;
+            --border: #e2e8f0;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+        }
+        .tc-portal-nav {
+            background: #ffffff;
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 20;
+        }
+        .tc-portal-nav-inner {
+            max-width: 1180px;
+            margin: 0 auto;
+            padding: 12px 18px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .tc-brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            text-decoration: none;
+            color: var(--brand);
+            font-weight: 800;
+            font-size: 18px;
+        }
+        .tc-shop-pill {
+            background: #fdf2f8;
+            color: var(--brand);
+            border: 1px solid #fbcfe8;
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            font-weight: 700;
+        }
+        .tc-nav-links {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .tc-nav-link {
+            text-decoration: none;
+            color: var(--text);
+            font-size: 13.5px;
+            font-weight: 600;
+            padding: 7px 12px;
+            border-radius: 8px;
+        }
+        .tc-nav-link:hover { background: #fdf2f8; color: var(--brand); }
+        .tc-logout-btn {
+            background: #fee2e2;
+            color: #991b1b;
+            border: 1px solid #fecaca;
+            padding: 7px 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .tc-container {
+            max-width: 1180px;
+            margin: 24px auto 50px;
+            padding: 0 18px;
+        }
+        .tc-card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 20px;
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+            margin-bottom: 18px;
+        }
+        .tc-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 14px;
+        }
+        .tc-btn {
+            display: inline-block;
+            background: var(--brand);
+            color: #ffffff !important;
+            text-decoration: none;
+            border: none;
+            border-radius: 8px;
+            padding: 9px 16px;
+            font-size: 13.5px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .tc-btn:hover { background: var(--brand-dark); }
+        .tc-btn-sec {
+            background: #f1f5f9;
+            color: var(--text) !important;
+            border: 1px solid #cbd5e1;
+        }
+        .tc-btn-sec:hover { background: #e2e8f0; }
+        .tc-msg {
+            padding: 10px 14px;
+            border-radius: 10px;
+            margin-bottom: 14px;
+            font-size: 13.5px;
+            font-weight: 600;
+        }
+        .tc-msg.success { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+        .tc-msg.error { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+        .tc-msg.info { background: #e0f2fe; color: #075985; border: 1px solid #bae6fd; }
+        .tc-pill {
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .tc-pill-approved { background: #dcfce7; color: #166534; }
+        .tc-pill-pending { background: #fef9c3; color: #854d0e; }
+        .tc-pill-rejected { background: #fee2e2; color: #991b1b; }
+        .tc-table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+        th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+        th { background: #f8fafc; font-weight: 700; color: #475569; font-size: 12px; text-transform: uppercase; }
+        .tc-field { margin-bottom: 14px; }
+        .tc-field label { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 5px; color: #334155; }
+        .tc-field input, .tc-field select, .tc-field textarea {
+            width: 100%;
+            padding: 9px 11px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: inherit;
+        }
+        @media (max-width: 640px) {
+            .tc-container { padding: 0 12px; margin-top: 14px; }
+            .tc-card { padding: 14px; }
+        }
+    </style>
+</head>
+<body>
+    {% if request.vendor_profile %}
+    <header class="tc-portal-nav">
+        <div class="tc-portal-nav-inner">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <a href="{% url 'vendors:dashboard' %}" class="tc-brand">TipsyCart Seller</a>
+                <span class="tc-shop-pill">{{ request.vendor_profile.shop.name }}</span>
+            </div>
+            <nav class="tc-nav-links" aria-label="Vendor navigation">
+                <a href="{% url 'vendors:dashboard' %}" class="tc-nav-link">Dashboard</a>
+                <a href="{% url 'vendors:products' %}" class="tc-nav-link">My Products</a>
+                <a href="{% url 'vendors:product_add' %}" class="tc-nav-link">+ Add Product</a>
+                <a href="{% url 'vendors:orders' %}" class="tc-nav-link">My Orders</a>
+                <form method="post" action="{% url 'vendors:logout' %}" style="margin:0;">
+                    {% csrf_token %}
+                    <button type="submit" class="tc-logout-btn">Logout</button>
+                </form>
+            </nav>
+        </div>
+    </header>
+    {% endif %}
+
+    <main class="tc-container">
+        {% for message in messages %}
+            <div class="tc-msg {{ message.tags|default:'info' }}">{{ message }}</div>
+        {% endfor %}
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

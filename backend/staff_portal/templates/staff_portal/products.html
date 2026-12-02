@@ -1,0 +1,60 @@
+{% extends "staff_portal/base.html" %}
+{% block title %}Staff Products | TipsyCart{% endblock %}
+
+{% block content %}
+<div class="tc-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <h1 style="margin:0;font-size:21px;">Products &amp; Stock</h1>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <form method="get" style="display:flex;gap:6px;">
+                <input type="text" name="q" value="{{ query }}" placeholder="Search name, SKU, brand..." style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;">
+                <button type="submit" class="tc-btn tc-btn-sec">Search</button>
+            </form>
+            {% if staff_profile.can_add_products %}
+                <a href="{% url 'staff_portal:product_add' %}" class="tc-btn">+ Add Product</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Name</th>
+                    <th>Category</th>
+                    <th>Owner</th>
+                    <th>Price</th>
+                    <th>Stock</th>
+                    <th>Approval</th>
+                    {% if staff_profile.can_edit_products or staff_profile.can_manage_inventory %}
+                        <th>Action</th>
+                    {% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for p in page_obj %}
+                <tr>
+                    <td>#{{ p.id }}</td>
+                    <td><strong>{{ p.name }}</strong></td>
+                    <td>{{ p.category }}</td>
+                    <td>{% if p.vendor %}{{ p.vendor.shop.name }}{% else %}TipsyCart{% endif %}</td>
+                    <td>₹{{ p.price }}</td>
+                    <td>{{ p.stock }}</td>
+                    <td>{{ p.get_approval_status_display }}</td>
+                    {% if staff_profile.can_edit_products or staff_profile.can_manage_inventory %}
+                        <td>
+                            <a href="{% url 'staff_portal:product_edit' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">
+                                {% if staff_profile.can_edit_products %}Edit{% else %}Update Stock{% endif %}
+                            </a>
+                        </td>
+                    {% endif %}
+                </tr>
+                {% empty %}
+                <tr><td colspan="8">No products found.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

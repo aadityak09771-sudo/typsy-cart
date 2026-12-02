@@ -175,7 +175,8 @@ def products_json(request):
                 logger.warning("Could not sync categories: %s", se)
 
         products = Product.objects.filter(
-            is_active=True
+            is_active=True,
+            approval_status="approved",
         ).select_related("category_ref", "subcategory_ref").prefetch_related(
             "gallery_images",
             "colours",
@@ -412,6 +413,7 @@ def add_to_cart(request):
             product = Product.objects.select_for_update().get(
                 id=product_id,
                 is_active=True,
+                approval_status="approved",
             )
 
             variant = None
@@ -599,7 +601,7 @@ def apply_coupon(request):
         product_ids = sorted({item["product_id"] for item in requested_items})
         variant_ids = sorted({item["variant_id"] for item in requested_items if item["variant_id"]})
         products_map = {
-            p.id: p for p in Product.objects.filter(id__in=product_ids, is_active=True)
+            p.id: p for p in Product.objects.filter(id__in=product_ids, is_active=True, approval_status="approved")
         }
         variants_map = {
             v.id: v for v in ProductVariant.objects.filter(id__in=variant_ids, is_active=True)
@@ -740,6 +742,7 @@ def place_order(request):
                 .filter(
                     id__in=product_ids,
                     is_active=True,
+                    approval_status="approved",
                 )
                 .order_by("id")
             }
@@ -954,6 +957,7 @@ def mobile_place_order(request):
                 .filter(
                     id__in=product_ids,
                     is_active=True,
+                    approval_status="approved",
                 )
                 .order_by("id")
             }
@@ -1150,6 +1154,7 @@ def guest_place_order(request):
                 .filter(
                     id__in=product_ids,
                     is_active=True,
+                    approval_status="approved",
                 )
                 .order_by("id")
             }
@@ -1407,7 +1412,8 @@ def search_autocomplete(request):
 
         products = list(Product.objects.filter(
             q_filter,
-            is_active=True
+            is_active=True,
+            approval_status="approved",
         ).select_related(
             "category_ref", "subcategory_ref"
         ).prefetch_related(
@@ -1421,7 +1427,7 @@ def search_autocomplete(request):
         # Typo tolerance: if 0 products found, check close matches in catalog vocabulary
         if not products:
             catalog_words = set()
-            for row in Product.objects.filter(is_active=True).values_list("name", "category", "subcategory", "brand"):
+            for row in Product.objects.filter(is_active=True, approval_status="approved").values_list("name", "category", "subcategory", "brand"):
                 for field in row:
                     if field:
                         for token in str(field).lower().split():
@@ -1478,7 +1484,8 @@ def search_autocomplete(request):
                     )
                 products = list(Product.objects.filter(
                     corr_filter,
-                    is_active=True
+                    is_active=True,
+                    approval_status="approved",
                 ).select_related(
                     "category_ref", "subcategory_ref"
                 ).prefetch_related(
@@ -1505,7 +1512,8 @@ def search_autocomplete(request):
                 if matched_cat:
                     products = list(Product.objects.filter(
                         Q(category_ref=matched_cat) | Q(category__iexact=matched_cat.name),
-                        is_active=True
+                        is_active=True,
+                        approval_status="approved",
                     ).select_related("category_ref", "subcategory_ref").prefetch_related("colours")[:8])
 
         results = []

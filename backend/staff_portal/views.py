@@ -1,0 +1,224 @@
+from django.contrib import messages
+from django.contrib.auth import authenticate, login, logout
+from django.core.paginator import Paginator
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
+
+from orders.models import Order
+from products.models import Category, Product, Subcategory
+
+from .permissions import (
+    clear_staff_login_failures,
+    get_active_staff_profile,
+    is_staff_login_locked,
+    record_staff_login_failure,
+    staff_required,
+)
+from .services import (
+    ALLOWED_STAFF_ORDER_STATUSES,
+    StaffServiceError,
+    create_staff_product,
+    update_staff_order_status,
+    update_staff_product,
+)
+
+
+def staff_login_view(request):
+    if request.user.is_authenticated:
+        profile = get_active_staff_profile(request.user)
+        if profile is not None:
+            return redirect("staff_portal:dashboard")
+
+    redirect_to = request.POST.get("next") or request.GET.get("next") or ""
+
+    if request.method == "POST":
+        if is_staff_login_locked(request):
+            messages.error(request, "Too many failed login attempts. Please wait 15 minutes before trying again.")
+            return render(request, "staff_portal/login.html", {"next": redirect_to}, status=429)
+
+        username = str(request.POST.get("username") or "").strip()
+        password = request.POST.get("password") or ""
+        user = authenticate(request=request, username=username, password=password)
+
+        if user is None:
+            record_staff_login_failure(request)
+            messages.error(request, "Invalid staff credentials.")
+            return render(request, "staff_portal/login.html", {"next": redirect_to}, status=401)
+
+        profile = get_active_staff_profile(user)
+        if profile is None:
+            record_staff_login_failure(request)
+            messages.error(request, "This account does not have active Staff Portal access.")
+            return render(request, "staff_portal/login.html", {"next": redirect_to}, status=403)
+
+        clear_staff_login_failures(request)
+        login(request, user, backend="accounts.backends.AutoAdminBackend")
+
+        if redirect_to and redirect_to.startswith("/staff/") and url_has_allowed_host_and_scheme(
+            url=redirect_to,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return redirect(redirect_to)
+
+        return redirect("staff_portal:dashboard")
+
+    return render(request, "staff_portal/login.html", {"next": redirect_to})
+
+
+@require_POST
+def staff_logout_view(request):
+    logout(request)
+    messages.info(request, "You have signed out of the Staff Portal.")
+    return redirect("staff_portal:login")
+
+
+@staff_required()
+def staff_dashboard_view(request):
+    profile = request.staff_profile
+    metrics = {}
+
+    if profile.has_any_perm("can_view_products", "can_manage_inventory"):
+        metrics["total_products"] = Product.objects.count()
+        metrics["low_stock_products"] = Product.objects.filter(stock__lte=10).count()
+
+    if profile.has_any_perm("can_view_orders", "can_process_orders", "can_view_customer_support"):
+        metrics["pending_orders"] = Order.objects.filter(status__in=["Pending", "Confirmed", "Processing"]).count()
+        metrics["total_orders"] = Order.objects.count()
+
+    return render(request, "staff_portal/dashboard.html", {
+        "staff_profile": profile,
+        "metrics": metrics,
+    })
+
+
+@staff_required("can_view_products", "can_manage_inventory")
+def staff_products_view(request):
+    profile = request.staff_profile
+    q = request.GET.get("q", "").strip()
+    qs = Product.objects.select_related("category_ref", "vendor__shop").order_by("-created_at")
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(product_number__icontains=q) | Q(brand__icontains=q))
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    return render(request, "staff_portal/products.html", {
+        "staff_profile": profile,
+        "page_obj": page_obj,
+        "query": q,
+    })
+
+
+@staff_required("can_add_products")
+def staff_product_add_view(request):
+    profile = request.staff_profile
+    categories = Category.objects.filter(is_active=True).order_by("display_order", "name")
+    subcategories = Subcategory.objects.filter(is_active=True).select_related("category").order_by("name")
+
+    if request.method == "POST":
+        try:
+            product = create_staff_product(
+                profile,
+                request.POST.dict(),
+                uploaded_image=request.FILES.get("image"),
+            )
+            messages.success(request, f"Product '{product.name}' created successfully.")
+            return redirect("staff_portal:products")
+        except StaffServiceError as exc:
+            messages.error(request, exc.message)
+        except Exception:
+            messages.error(request, "Could not save product. Please check the fields and try again.")
+
+    return render(request, "staff_portal/product_form.html", {
+        "staff_profile": profile,
+        "categories": categories,
+        "subcategories": subcategories,
+        "mode": "add",
+    })
+
+
+@staff_required("can_edit_products", "can_manage_inventory")
+def staff_product_edit_view(request, product_id):
+    profile = request.staff_profile
+    product = get_object_or_404(Product, pk=product_id)
+    categories = Category.objects.filter(is_active=True).order_by("display_order", "name")
+    subcategories = Subcategory.objects.filter(is_active=True).select_related("category").order_by("name")
+
+    if request.method == "POST":
+        try:
+            updated = update_staff_product(
+                profile,
+                product,
+                request.POST.dict(),
+                uploaded_image=request.FILES.get("image"),
+            )
+            messages.success(request, f"Updated '{updated.name}' successfully.")
+            return redirect("staff_portal:products")
+        except StaffServiceError as exc:
+            messages.error(request, exc.message)
+        except Exception:
+            messages.error(request, "Could not update product.")
+
+    return render(request, "staff_portal/product_form.html", {
+        "staff_profile": profile,
+        "product": product,
+        "categories": categories,
+        "subcategories": subcategories,
+        "mode": "edit",
+        "inventory_only": not profile.has_perm_flag("can_edit_products"),
+    })
+
+
+@staff_required("can_view_orders", "can_process_orders")
+def staff_orders_view(request):
+    profile = request.staff_profile
+    status_filter = request.GET.get("status", "").strip()
+    qs = Order.objects.prefetch_related("items").order_by("-created_at")
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    return render(request, "staff_portal/orders.html", {
+        "staff_profile": profile,
+        "page_obj": page_obj,
+        "status_filter": status_filter,
+        "allowed_statuses": ALLOWED_STAFF_ORDER_STATUSES,
+    })
+
+
+@require_POST
+@staff_required("can_process_orders")
+def staff_order_status_view(request, order_id):
+    profile = request.staff_profile
+    order = get_object_or_404(Order, pk=order_id)
+    new_status = request.POST.get("status", "")
+    try:
+        update_staff_order_status(profile, order, new_status)
+        messages.success(request, f"Order #{order.id} updated to {new_status}.")
+    except StaffServiceError as exc:
+        messages.error(request, exc.message)
+    return redirect("staff_portal:orders")
+
+
+@staff_required("can_view_customer_support")
+def staff_support_view(request):
+    profile = request.staff_profile
+    q = request.GET.get("q", "").strip()
+    qs = Order.objects.prefetch_related("items").order_by("-created_at")
+    if q:
+        clean_id = q.lstrip("#").strip()
+        if clean_id.isdigit():
+            qs = qs.filter(pk=int(clean_id))
+        else:
+            qs = qs.filter(Q(full_name__icontains=q) | Q(city__icontains=q) | Q(pincode__icontains=q))
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    return render(request, "staff_portal/support.html", {
+        "staff_profile": profile,
+        "page_obj": page_obj,
+        "query": q,
+    })

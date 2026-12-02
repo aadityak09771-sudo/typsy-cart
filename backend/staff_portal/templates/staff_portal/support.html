@@ -1,0 +1,43 @@
+{% extends "staff_portal/base.html" %}
+{% block title %}Customer Support Lookup | Staff Portal{% endblock %}
+
+{% block content %}
+<div class="tc-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <h1 style="margin:0;font-size:21px;">Customer Support Orders</h1>
+        <form method="get" style="display:flex;gap:6px;">
+            <input type="text" name="q" value="{{ query }}" placeholder="Order #ID, name, city, PIN..." style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;">
+            <button type="submit" class="tc-btn tc-btn-sec">Search</button>
+        </form>
+    </div>
+
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Order #</th>
+                    <th>Customer</th>
+                    <th>Location</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th>Date</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for o in page_obj %}
+                <tr>
+                    <td><strong>#{{ o.id }}</strong></td>
+                    <td>{{ o.full_name }}</td>
+                    <td>{{ o.city }} ({{ o.pincode }})</td>
+                    <td>₹{{ o.total_amount }} ({{ o.payment_method }})</td>
+                    <td><strong>{{ o.status }}</strong></td>
+                    <td>{{ o.created_at|date:"d M Y, H:i" }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="6">No matching orders found.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

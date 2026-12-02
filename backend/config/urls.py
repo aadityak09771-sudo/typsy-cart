@@ -59,6 +59,12 @@ urlpatterns = [
     # Delivery partner portal (backward-compatible mount)
     path("delivery/", include("delivery.urls")),
 
+    # Staff & Vendor Portals + REST APIs
+    path("staff/", include("staff_portal.urls")),
+    path("api/staff/", include("staff_portal.api_urls")),
+    path("vendor/", include("vendors.urls")),
+    path("api/vendor/", include("vendors.api_urls")),
+
     # Media uploads serving (production and dev)
     re_path(r"^media/(?P<path>.*)$", serve, {"document_root": settings.MEDIA_ROOT}),
 ]

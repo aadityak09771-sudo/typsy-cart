@@ -1,0 +1,26 @@
+{% extends "vendors/base.html" %}
+{% block title %}Vendor Login | TipsyCart{% endblock %}
+
+{% block content %}
+<div style="max-width:420px;margin:48px auto;">
+    <div class="tc-card">
+        <p style="margin:0 0 6px;font-size:12px;font-weight:800;color:#a51655;letter-spacing:1px;text-transform:uppercase;">TipsyCart Partner Shops</p>
+        <h1 style="margin:0 0 8px;font-size:24px;">Vendor Portal Login</h1>
+        <p style="margin:0 0 18px;font-size:13.5px;color:#64748b;">Sign in with your Admin-provisioned vendor account to manage your shop.</p>
+
+        <form method="post" action="{% url 'vendors:login' %}">
+            {% csrf_token %}
+            {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+            <div class="tc-field">
+                <label for="id_username">Username or Email</label>
+                <input id="id_username" type="text" name="username" required autocomplete="username">
+            </div>
+            <div class="tc-field">
+                <label for="id_password">Password</label>
+                <input id="id_password" type="password" name="password" required autocomplete="current-password">
+            </div>
+            <button type="submit" class="tc-btn" style="width:100%;">Sign In to Vendor Portal</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

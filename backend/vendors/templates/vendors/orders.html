@@ -1,0 +1,44 @@
+{% extends "vendors/base.html" %}
+{% block title %}My Orders — {{ vendor.shop.name }}{% endblock %}
+
+{% block content %}
+<div class="tc-card">
+    <h1 style="margin:0 0 6px;font-size:21px;">Orders Containing Your Products</h1>
+    <p style="margin:0 0 14px;color:#64748b;font-size:13px;">
+        Only line items belonging to <strong>{{ vendor.shop.name }}</strong> are displayed. Customer contact/street addresses remain privacy-protected for TipsyCart delivery fulfillment.
+    </p>
+
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Order #</th>
+                    <th>Customer</th>
+                    <th>Location</th>
+                    <th>Status</th>
+                    <th>Your Shop Items</th>
+                    <th>Your Items Total</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for o in vendor_orders %}
+                <tr>
+                    <td><strong>#{{ o.order_id }}</strong></td>
+                    <td>{{ o.customer_first_name }}</td>
+                    <td>{{ o.city }} ({{ o.pincode }})</td>
+                    <td><strong>{{ o.status }}</strong></td>
+                    <td>
+                        {% for it in o.items %}
+                            <div>{{ it.product_name }} &times; {{ it.quantity }} (₹{{ it.subtotal }})</div>
+                        {% endfor %}
+                    </td>
+                    <td><strong>₹{{ o.vendor_subtotal }}</strong></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="6">No orders contain your products yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

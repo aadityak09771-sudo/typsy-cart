@@ -136,6 +136,8 @@ INSTALLED_APPS = [
     "accounts",
     "orders",
     "delivery",
+    "staff_portal",
+    "vendors",
 ]
 
 

@@ -352,10 +352,10 @@ def home(request):
             picked_ids = set()
 
             if active_today_offer is not None:
-                linked_products = [p for p in active_today_offer.featured_products.all() if p.is_active]
+                linked_products = [p for p in active_today_offer.featured_products.all() if p.is_active and p.approval_status == "approved"]
                 if linked_products:
                     linked_ids = [p.id for p in linked_products]
-                    linked_qs = Product.objects.filter(id__in=linked_ids, is_active=True).select_related(
+                    linked_qs = Product.objects.filter(id__in=linked_ids, is_active=True, approval_status="approved").select_related(
                         "category_ref", "subcategory_ref"
                     ).prefetch_related("gallery_images", "variants__size", "colours__images", "sizes")
                     for p in linked_qs:
@@ -365,7 +365,8 @@ def home(request):
 
                 if active_today_offer.category_id and len(prioritized_deals) < 10:
                     cat_deals_qs = Product.objects.filter(
-                        is_active=True
+                        is_active=True,
+                        approval_status="approved",
                     ).filter(
                         Q(category_ref=active_today_offer.category) | Q(category__iexact=active_today_offer.category.name)
                     ).filter(
@@ -381,7 +382,8 @@ def home(request):
 
             if len(prioritized_deals) < 10:
                 deals_qs = Product.objects.filter(
-                    is_active=True
+                    is_active=True,
+                    approval_status="approved",
                 ).filter(
                     Q(is_deal_of_the_day=True) | Q(discount_enabled=True) | Q(original_price__gt=F("price"))
                 ).exclude(
@@ -400,7 +402,8 @@ def home(request):
             if len(todays_deals) < 5:
                 existing_ids = {d["id"] for d in todays_deals}
                 pad_qs = Product.objects.filter(
-                    is_active=True
+                    is_active=True,
+                    approval_status="approved",
                 ).exclude(
                     id__in=existing_ids
                 ).select_related("category_ref", "subcategory_ref").prefetch_related(
@@ -413,7 +416,8 @@ def home(request):
         top_categories_tabs = []
         for cat in categories_list:
             cat_products_qs = Product.objects.filter(
-                is_active=True
+                is_active=True,
+                approval_status="approved",
             ).filter(
                 Q(category_ref=cat) | Q(category__iexact=cat.name)
             ).select_related("category_ref", "subcategory_ref").prefetch_related(
@@ -430,11 +434,11 @@ def home(request):
                 })
 
         # Featured products (kept for compatibility with any legacy hooks)
-        featured_qs = Product.objects.filter(is_active=True, is_featured=True).prefetch_related(
+        featured_qs = Product.objects.filter(is_active=True, approval_status="approved", is_featured=True).prefetch_related(
             "gallery_images", "variants", "colours", "sizes"
         )
         if not featured_qs.exists():
-            featured_qs = Product.objects.filter(is_active=True).prefetch_related(
+            featured_qs = Product.objects.filter(is_active=True, approval_status="approved").prefetch_related(
                 "gallery_images", "variants", "colours", "sizes"
             )
 
@@ -562,7 +566,7 @@ def categories(request):
         ensure_categories_exist()
         categories_list = list(
             Category.objects.filter(is_active=True)
-            .annotate(active_product_count=Count("products", filter=Q(products__is_active=True)))
+            .annotate(active_product_count=Count("products", filter=Q(products__is_active=True, products__approval_status="approved")))
             .prefetch_related("subcategories")
             .order_by("display_order", "name")
         )
@@ -659,7 +663,7 @@ def shop(request):
                 selected_category = selected_subcategory.category
 
         products_qs = (
-            Product.objects.filter(is_active=True)
+            Product.objects.filter(is_active=True, approval_status="approved")
             .select_related("category_ref", "subcategory_ref")
             .prefetch_related(
                 "gallery_images",
@@ -925,7 +929,7 @@ def search_view(request):
     subcategory_slug = request.GET.get("subcategory", "").strip().lower()
     sort = request.GET.get("sort", "relevance").strip()
 
-    products_qs = Product.objects.filter(is_active=True).select_related(
+    products_qs = Product.objects.filter(is_active=True, approval_status="approved").select_related(
         "category_ref", "subcategory_ref"
     ).prefetch_related(
         "variants", "colours", "colours__images", "sizes", "gallery_images"
@@ -1105,14 +1109,14 @@ def search_suggestions_api(request):
         )
 
     products = list(
-        Product.objects.filter(is_active=True).filter(prod_q).select_related("category_ref").prefetch_related("colours")[:5]
+        Product.objects.filter(is_active=True, approval_status="approved").filter(prod_q).select_related("category_ref").prefetch_related("colours")[:5]
     )
 
     # Typo tolerance in suggestions if 0 products found
     did_you_mean = ""
     if not products:
         catalog_words = set()
-        for p in Product.objects.filter(is_active=True).values_list("name", flat=True)[:100]:
+        for p in Product.objects.filter(is_active=True, approval_status="approved").values_list("name", flat=True)[:100]:
             for tok in p.lower().split():
                 if len(tok) >= 3:
                     catalog_words.add(tok)
@@ -1124,7 +1128,7 @@ def search_suggestions_api(request):
             corr_q = Q()
             for cw in corrected:
                 corr_q &= Q(name__icontains=cw) | Q(category__icontains=cw) | Q(colours__name__icontains=cw)
-            products = list(Product.objects.filter(is_active=True).filter(corr_q).select_related("category_ref").prefetch_related("colours")[:5])
+            products = list(Product.objects.filter(is_active=True, approval_status="approved").filter(corr_q).select_related("category_ref").prefetch_related("colours")[:5])
             if products:
                 did_you_mean = " ".join(corrected)
 
@@ -1410,6 +1414,7 @@ def product_detail(request, pk):
         ),
         pk=pk,
         is_active=True,
+        approval_status="approved",
     )
 
     all_gallery_images = product.get_all_images()
@@ -1718,7 +1723,7 @@ def sitemap_xml(request):
     active_product_rows = []
     try:
         active_product_rows = list(
-            Product.objects.filter(is_active=True)
+            Product.objects.filter(is_active=True, approval_status="approved")
             .values_list("category_ref_id", "category", "subcategory_ref_id", "subcategory", "name", "created_at", "id")
             .order_by("-created_at")
         )
