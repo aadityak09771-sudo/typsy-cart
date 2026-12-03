@@ -1,28 +1,56 @@
-
 const contactForm = document.getElementById("contact-form");
 const formStatus = document.getElementById("form-status");
+const submitBtn = document.getElementById("contact-submit-btn");
 
-contactForm.addEventListener("submit", function (event) {
-    event.preventDefault();
+if (contactForm) {
+    contactForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
 
-    if (!contactForm.reportValidity()) return;
+        if (!contactForm.reportValidity()) return;
 
-    const data = new FormData(contactForm);
+        const data = new FormData(contactForm);
+        const csrfInput = contactForm.querySelector('input[name="csrfmiddlewaretoken"]');
+        const csrfToken = csrfInput ? csrfInput.value : "";
 
-    const subject = `Tipsy Cart enquiry: ${data.get("subject")}`;
-    const body = [
-        `Name: ${data.get("name")}`,
-        `Email: ${data.get("email")}`,
-        `Topic: ${data.get("subject")}`,
-        "",
-        "Message:",
-        data.get("message")
-    ].join("\n");
+        formStatus.className = "";
+        formStatus.textContent = "Sending your message to TipsyCart support...";
+        if (submitBtn) {
+            submitBtn.disabled = true;
+        }
 
-    const mailto = `mailto:hello@tipsycart.in?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        try {
+            const response = await fetch(contactForm.getAttribute("action") || "/contact/", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": csrfToken,
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+                body: JSON.stringify({
+                    name: data.get("name"),
+                    email: data.get("email"),
+                    subject: data.get("subject"),
+                    message: data.get("message"),
+                    website: data.get("website") || "",
+                }),
+            });
 
-    formStatus.textContent =
-        "Opening your default email app addressed to hello@tipsycart.in. Please send the email from your mail client.";
-
-    window.location.href = mailto;
-});
+            const result = await response.json();
+            if (response.ok && result.success) {
+                formStatus.className = "is-success";
+                formStatus.textContent = result.message || "Your message has been sent to our support team.";
+                contactForm.reset();
+            } else {
+                formStatus.className = "is-error";
+                formStatus.textContent = result.error || "Unable to send your message right now. Please try again.";
+            }
+        } catch (err) {
+            formStatus.className = "is-error";
+            formStatus.textContent = "Network error while sending your message. Please try again.";
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+            }
+        }
+    });
+}

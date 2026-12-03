@@ -5,7 +5,7 @@
 {% block title %}Contact TipsyCart | Customer Support in Kanpur{% endblock %}
 
 {% block meta_description %}
-Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at hello@tipsycart.in for order, product, and delivery questions.
+Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at {{ support_email|default:'support@tipsycart.in' }} for order, product, and delivery questions.
 {% endblock %}
 
 {% block structured_data %}
@@ -33,7 +33,7 @@ Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at hello@ti
                 <span>✉️</span>
                 <div>
                     <h3>Customer Support Email</h3>
-                    <p><a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:700; text-decoration:none;">hello@tipsycart.in</a></p>
+                    <p><a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; font-weight:700; text-decoration:none;">{{ support_email|default:'support@tipsycart.in' }}</a></p>
                 </div>
             </div>
 
@@ -54,36 +54,43 @@ Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at hello@ti
             </div>
         </div>
 
-        <form id="contact-form" class="contact-form">
-            <h2>Draft a Support Email</h2>
+        <form id="contact-form" class="contact-form" method="post" action="/contact/">
+            {% csrf_token %}
+            <h2>Send a Message to Support</h2>
+
+            <div class="tc-hp-field" aria-hidden="true">
+                <label for="website">Leave this field blank</label>
+                <input id="website" name="website" type="text" tabindex="-1" autocomplete="off" value="">
+            </div>
 
             <label for="name">Your Name</label>
             <input id="name" name="name" type="text"
-                   required maxlength="100">
+                   required minlength="2" maxlength="100" value="{{ form_values.name|default:'' }}">
 
             <label for="email">Your Email Address</label>
             <input id="email" name="email" type="email"
-                   required maxlength="254">
+                   required maxlength="254" value="{{ form_values.email|default:'' }}">
 
             <label for="subject">Topic</label>
             <select id="subject" name="subject" required>
                 <option value="">Select a topic</option>
-                <option value="product">Product enquiry</option>
-                <option value="order">Order enquiry</option>
-                <option value="delivery">Delivery enquiry</option>
-                <option value="other">Other</option>
+                <option value="product"{% if form_values.subject == "product" %} selected{% endif %}>Product enquiry</option>
+                <option value="order"{% if form_values.subject == "order" %} selected{% endif %}>Order enquiry</option>
+                <option value="delivery"{% if form_values.subject == "delivery" %} selected{% endif %}>Delivery enquiry</option>
+                <option value="other"{% if form_values.subject == "other" %} selected{% endif %}>Other</option>
             </select>
 
             <label for="message">Your Message</label>
             <textarea id="message" name="message" rows="5"
-                      required maxlength="2000"></textarea>
+                      required minlength="10" maxlength="2000">{{ form_values.message|default:'' }}</textarea>
 
-            <button type="submit">Open Email Draft to hello@tipsycart.in</button>
+            <button type="submit" id="contact-submit-btn">Send Message</button>
 
-            <p id="form-status" role="status" aria-live="polite"></p>
+            <p id="form-status" role="status" aria-live="polite"
+               class="{% if contact_feedback %}{% if contact_feedback.success %}is-success{% else %}is-error{% endif %}{% endif %}">{% if contact_feedback %}{{ contact_feedback.message }}{% endif %}</p>
 
             <p class="small-note">
-                Clicking the button opens your device's email app pre-addressed to <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:600;">hello@tipsycart.in</a>; messages are not submitted directly by this form.
+                Your inquiry is delivered directly to our customer support team at <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; font-weight:600;">{{ support_email|default:'support@tipsycart.in' }}</a>.
             </p>
         </form>
     </section>

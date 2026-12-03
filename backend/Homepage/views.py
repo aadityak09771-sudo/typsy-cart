@@ -146,7 +146,9 @@ def serialize_homepage_product(p):
         "original_price_raw": str(orig_price),
         "has_discount": has_discount,
         "discount_percentage": discount_pct,
-        "unit": unit_str,
+        "unit": p.display_pack_label or unit_str,
+        "pack_size": p.display_pack_label or unit_str,
+        "pieces_count": p.pieces_count,
         "unit_value": str(p.unit_value) if p.unit_value is not None else "",
         "unit_name": p.unit or "",
         "is_variable": is_var,
@@ -707,13 +709,10 @@ def shop(request):
             )
 
         if search_query:
-            products_qs = products_qs.filter(
-                Q(name__icontains=search_query)
-                | Q(brand__icontains=search_query)
-                | Q(category__icontains=search_query)
-                | Q(subcategory__icontains=search_query)
-                | Q(description__icontains=search_query)
-            )
+            from products.search_service import execute_smart_search
+            smart_out = execute_smart_search(search_query)
+            matched_ids = [p.id for p in smart_out["products"]]
+            products_qs = products_qs.filter(id__in=matched_ids)
 
         if sort in ("price-low", "low"):
             products_qs = products_qs.order_by("price", "-id")
@@ -921,162 +920,34 @@ def shop(request):
 
 def search_view(request):
     """
-    Search results page displaying matching products with full filters.
+    Search results page displaying matching products with multilingual (English/Hindi/Hinglish),
+    synonym, and constrained typo-tolerant ranking without unrelated fallback pollution.
     """
-    from django.db.models import Q
+    from products.search_service import execute_smart_search
+
     query = request.GET.get("q", "").strip() or request.GET.get("search", "").strip()
     category_slug = request.GET.get("category", "").strip().lower()
     subcategory_slug = request.GET.get("subcategory", "").strip().lower()
     sort = request.GET.get("sort", "relevance").strip()
 
-    products_qs = Product.objects.filter(is_active=True, approval_status="approved").select_related(
-        "category_ref", "subcategory_ref"
-    ).prefetch_related(
-        "variants", "colours", "colours__images", "sizes", "gallery_images"
+    search_out = execute_smart_search(
+        query,
+        category_slug=category_slug,
+        subcategory_slug=subcategory_slug,
+        sort=sort,
     )
-
-    suggested_query = ""
-    category_fallback = False
-    fallback_category_name = ""
-
-    if query:
-        words = query.split()
-        q_filter = Q()
-        for w in words[:5]:
-            q_filter &= (
-                Q(name__icontains=w) |
-                Q(brand__icontains=w) |
-                Q(category__icontains=w) |
-                Q(subcategory__icontains=w) |
-                Q(category_ref__name__icontains=w) |
-                Q(subcategory_ref__name__icontains=w) |
-                Q(product_number__icontains=w) |
-                Q(description__icontains=w) |
-                Q(variants__sku__icontains=w) |
-                Q(variants__variant_name__icontains=w) |
-                Q(colours__name__icontains=w) |
-                Q(colours__color_master__name__icontains=w)
-            )
-        matched_qs = products_qs.filter(q_filter).distinct()
-
-        # Typo tolerance & category fallback if exact search finds 0 products
-        if not matched_qs.exists():
-            import difflib
-            catalog_words = set()
-            for row in Product.objects.filter(is_active=True).values_list("name", "brand", "category", "subcategory"):
-                for field in row:
-                    if field:
-                        for token in str(field).lower().split():
-                            clean_token = "".join(ch for ch in token if ch.isalnum())
-                            if len(clean_token) >= 3:
-                                catalog_words.add(clean_token)
-            for cat_name in Category.objects.filter(is_active=True).values_list("name", flat=True):
-                if cat_name:
-                    for token in str(cat_name).lower().split():
-                        clean_token = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean_token) >= 3:
-                            catalog_words.add(clean_token)
-            for sub_name in Subcategory.objects.filter(is_active=True).values_list("name", flat=True):
-                if sub_name:
-                    for token in str(sub_name).lower().split():
-                        clean_token = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean_token) >= 3:
-                            catalog_words.add(clean_token)
-            for cm_name in ColorMaster.objects.filter(is_active=True).values_list("name", flat=True):
-                if cm_name:
-                    for token in str(cm_name).lower().split():
-                        clean_token = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean_token) >= 3:
-                            catalog_words.add(clean_token)
-            for c_name in ProductColour.objects.filter(is_active=True).values_list("name", flat=True):
-                if c_name:
-                    for token in str(c_name).lower().split():
-                        clean_token = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean_token) >= 3:
-                            catalog_words.add(clean_token)
-
-            corrected_words = []
-            has_correction = False
-            for w in words[:5]:
-                w_clean = "".join(ch for ch in w.lower() if ch.isalnum())
-                if not w_clean:
-                    continue
-                matches = difflib.get_close_matches(w_clean, catalog_words, n=1, cutoff=0.55)
-                if matches and matches[0] != w_clean:
-                    corrected_words.append(matches[0])
-                    has_correction = True
-                else:
-                    corrected_words.append(w_clean)
-
-            if has_correction and corrected_words:
-                alt_filter = Q()
-                for cw in corrected_words:
-                    alt_filter &= (
-                        Q(name__icontains=cw) |
-                        Q(brand__icontains=cw) |
-                        Q(category__icontains=cw) |
-                        Q(subcategory__icontains=cw) |
-                        Q(colours__name__icontains=cw)
-                    )
-                alt_qs = products_qs.filter(alt_filter).distinct()
-                if alt_qs.exists():
-                    matched_qs = alt_qs
-                    suggested_query = " ".join(corrected_words)
-
-            # Category Fallback if still no products found
-            if not matched_qs.exists():
-                q_lower = query.lower()
-                matched_cat = None
-                for cat in Category.objects.filter(is_active=True):
-                    c_name_lower = cat.name.lower()
-                    if c_name_lower in q_lower or any(difflib.get_close_matches(w, c_name_lower.split(), cutoff=0.6) for w in q_lower.split()):
-                        matched_cat = cat
-                        fallback_category_name = cat.name
-                        break
-                if not matched_cat:
-                    for sub in Subcategory.objects.filter(is_active=True).select_related("category"):
-                        s_name_lower = sub.name.lower()
-                        if s_name_lower in q_lower or any(difflib.get_close_matches(w, s_name_lower.split(), cutoff=0.6) for w in q_lower.split()):
-                            matched_cat = sub.category
-                            fallback_category_name = sub.name
-                            break
-                if matched_cat:
-                    category_fallback = True
-                    matched_qs = products_qs.filter(
-                        Q(category_ref=matched_cat) | Q(category__iexact=matched_cat.name)
-                    ).distinct()
-
-        products_qs = matched_qs
-
-    if category_slug and category_slug != "all":
-        products_qs = products_qs.filter(
-            Q(category_ref__slug__iexact=category_slug) | Q(category__iexact=category_slug)
-        )
-
-    if subcategory_slug and subcategory_slug != "all":
-        products_qs = products_qs.filter(
-            Q(subcategory_ref__slug__iexact=subcategory_slug) | Q(subcategory__iexact=subcategory_slug)
-        )
-
-    if sort == "price-low":
-        products_qs = products_qs.order_by("price")
-    elif sort == "price-high":
-        products_qs = products_qs.order_by("-price")
-    elif sort == "newest":
-        products_qs = products_qs.order_by("-created_at")
-    elif sort == "discount":
-        products_qs = products_qs.order_by("-discount_value")
-    else:
-        products_qs = products_qs.order_by("-is_featured", "-created_at")
-
+    products_qs = search_out["queryset"]
     categories_list = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order")
 
     return render(request, "home/search.html", {
         "products": products_qs,
         "query": query,
-        "suggested_query": suggested_query,
-        "category_fallback": category_fallback,
-        "fallback_category_name": fallback_category_name,
+        "suggested_query": search_out["suggested_query"],
+        "matched_synonym": search_out["matched_synonym"],
+        "match_tier": search_out["match_tier"],
+        "helpful_suggestions": search_out["helpful_suggestions"],
+        "category_fallback": False,
+        "fallback_category_name": "",
         "results_count": products_qs.count(),
         "categories_list": categories_list,
         "selected_category": category_slug,
@@ -1087,68 +958,38 @@ def search_view(request):
 
 def search_suggestions_api(request):
     """
-    Live autocomplete search API returning instant product, shade, and category suggestions.
+    Live autocomplete search API using unified multilingual SearchService.
     """
-    from django.http import JsonResponse
-    from django.db.models import Q
-    import difflib
+    from products.search_service import execute_smart_search, normalize_query_text
 
     query = request.GET.get("q", "").strip()
-    if len(query) < 2:
-        return JsonResponse({"products": [], "colours": [], "categories": []})
+    norm_q = normalize_query_text(query)
+    if len(norm_q) < 2:
+        return JsonResponse({"products": [], "colours": [], "categories": [], "did_you_mean": ""})
 
-    words = query.split()[:3]
-    prod_q = Q()
-    for w in words:
-        prod_q &= (
-            Q(name__icontains=w) |
-            Q(brand__icontains=w) |
-            Q(category__icontains=w) |
-            Q(subcategory__icontains=w) |
-            Q(colours__name__icontains=w)
-        )
-
-    products = list(
-        Product.objects.filter(is_active=True, approval_status="approved").filter(prod_q).select_related("category_ref").prefetch_related("colours")[:5]
-    )
-
-    # Typo tolerance in suggestions if 0 products found
-    did_you_mean = ""
-    if not products:
-        catalog_words = set()
-        for p in Product.objects.filter(is_active=True, approval_status="approved").values_list("name", flat=True)[:100]:
-            for tok in p.lower().split():
-                if len(tok) >= 3:
-                    catalog_words.add(tok)
-        corrected = []
-        for w in words:
-            m = difflib.get_close_matches(w.lower(), catalog_words, n=1, cutoff=0.55)
-            corrected.append(m[0] if m else w)
-        if corrected != words:
-            corr_q = Q()
-            for cw in corrected:
-                corr_q &= Q(name__icontains=cw) | Q(category__icontains=cw) | Q(colours__name__icontains=cw)
-            products = list(Product.objects.filter(is_active=True, approval_status="approved").filter(corr_q).select_related("category_ref").prefetch_related("colours")[:5])
-            if products:
-                did_you_mean = " ".join(corrected)
-
-    prod_results = []
-    for p in products:
-        prod_results.append({
+    search_out = execute_smart_search(norm_q, limit=5)
+    prod_results = [
+        {
             "id": p.id,
             "name": p.name,
+            "brand": p.brand or "",
+            "pack_size": p.display_pack_label,
             "category": p.category,
             "price": str(p.min_price if p.is_variable else p.price),
             "image_url": p.get_image_url(),
             "url": f"/product/{p.id}/",
-        })
+        }
+        for p in search_out["products"]
+    ]
 
-    # Matching Colours/Shades
+    words = norm_q.split()[:3]
     col_q = Q()
     for w in words:
         col_q &= (Q(name__icontains=w) | Q(color_master__name__icontains=w))
     colours = list(
-        ProductColour.objects.filter(is_active=True, product__is_active=True).filter(col_q).select_related("product")[:5]
+        ProductColour.objects.filter(is_active=True, product__is_active=True, product__approval_status="approved")
+        .filter(col_q)
+        .select_related("product")[:5]
     )
     col_results = []
     seen_colours = set()
@@ -1167,15 +1008,14 @@ def search_suggestions_api(request):
             "url": f"/product/{c.product_id}/?colour={c.name}",
         })
 
-    # Matching Categories / Subcategories
     cat_results = []
-    for cat in Category.objects.filter(is_active=True, name__icontains=query)[:3]:
+    for cat in Category.objects.filter(is_active=True, name__icontains=norm_q)[:3]:
         cat_results.append({
             "name": cat.name,
             "type": "Category",
             "url": f"/shop/?category={cat.slug}",
         })
-    for sub in Subcategory.objects.filter(is_active=True, name__icontains=query).select_related("category")[:3]:
+    for sub in Subcategory.objects.filter(is_active=True, name__icontains=norm_q).select_related("category")[:3]:
         cat_results.append({
             "name": sub.name,
             "type": f"In {sub.category.name}",
@@ -1186,7 +1026,10 @@ def search_suggestions_api(request):
         "products": prod_results,
         "colours": col_results,
         "categories": cat_results,
-        "did_you_mean": did_you_mean,
+        "did_you_mean": search_out["did_you_mean"],
+        "matched_synonym": search_out["matched_synonym"],
+        "match_tier": search_out["match_tier"],
+        "helpful_suggestions": search_out["helpful_suggestions"],
     })
 
 
@@ -1229,8 +1072,30 @@ def about(request):
     })
 
 
+ALLOWED_CONTACT_TOPICS = {
+    "product": "Product enquiry",
+    "order": "Order enquiry",
+    "delivery": "Delivery enquiry",
+    "other": "Other",
+}
+
+
+def _get_homepage_client_ip(request):
+    x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
+    if x_forwarded:
+        return x_forwarded.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR") or "127.0.0.1"
+
+
 def contact(request):
+    from django.conf import settings
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+    from django.http import JsonResponse
+    from accounts.services.email_service import send_contact_support_email
+
     base_url = get_canonical_base_url()
+    support_email = getattr(settings, "SUPPORT_EMAIL", SUPPORT_EMAIL) or SUPPORT_EMAIL
     contact_schema = {
         "@context": "https://schema.org",
         "@graph": [
@@ -1245,19 +1110,138 @@ def contact(request):
                 "@type": "ContactPage",
                 "name": f"Contact {BRAND_NAME} | Customer Support in {PRIMARY_CITY}",
                 "url": f"{base_url}/contact/",
-                "description": f"Contact {BRAND_NAME} customer support in {PRIMARY_CITY}, {PRIMARY_STATE} via email at {SUPPORT_EMAIL}.",
+                "description": f"Contact {BRAND_NAME} customer support in {PRIMARY_CITY}, {PRIMARY_STATE} via email at {support_email}.",
                 "mainEntity": {
                     "@type": "Organization",
                     "@id": f"{base_url}/#organization",
                     "name": BRAND_NAME,
-                    "email": SUPPORT_EMAIL,
+                    "email": support_email,
                 },
             },
         ],
     }
+
+    form_values = {"name": "", "email": "", "subject": "", "message": ""}
+    contact_feedback = None
+    contact_status_code = 200
+
+    if request.method == "POST":
+        is_json = bool(request.content_type and "application/json" in request.content_type.lower())
+        wants_json = is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+        if is_json:
+            try:
+                payload = json.loads((request.body or b"").decode("utf-8") or "{}")
+            except Exception:
+                return JsonResponse({"success": False, "error": "Invalid request payload."}, status=400)
+        else:
+            payload = request.POST
+
+        def _respond(ok: bool, msg: str, status_code: int = 200):
+            if wants_json:
+                key = "message" if ok else "error"
+                return JsonResponse({"success": ok, key: msg}, status=status_code)
+            nonlocal contact_feedback, contact_status_code
+            contact_feedback = {"success": ok, "message": msg}
+            contact_status_code = status_code
+            return None
+
+        # Honeypot spam check (hidden field should always stay blank for humans)
+        honeypot = str(payload.get("website") or "").strip()
+        if honeypot:
+            logger.warning("Contact form honeypot triggered from IP %s", _get_homepage_client_ip(request))
+            res = _respond(False, "Unable to process your request. Please refresh the page and try again.", 400)
+            if res is not None:
+                return res
+            return render(request, "home/contact.html", {
+                "contact_schema_json": to_json_ld(contact_schema),
+                "form_values": form_values,
+                "contact_feedback": contact_feedback,
+            }, status=contact_status_code)
+
+        # Rate limiting: max 5 contact submissions per 15 minutes per client IP
+        client_ip = _get_homepage_client_ip(request)
+        rate_key = f"contact_submit_rate_{client_ip}"
+        attempts = cache.get(rate_key, 0)
+        if attempts >= 5:
+            res = _respond(
+                False,
+                f"Too many messages sent recently. Please wait 15 minutes or email {support_email} directly.",
+                429,
+            )
+            if res is not None:
+                return res
+            return render(request, "home/contact.html", {
+                "contact_schema_json": to_json_ld(contact_schema),
+                "form_values": form_values,
+                "contact_feedback": contact_feedback,
+            }, status=contact_status_code)
+
+        name = " ".join(str(payload.get("name") or "").split())
+        email = str(payload.get("email") or "").strip().lower()
+        topic = str(payload.get("subject") or "").strip()
+        message_text = str(payload.get("message") or "").strip()
+        form_values = {"name": name, "email": email, "subject": topic, "message": message_text}
+
+        error_msg = None
+        if len(name) < 2 or len(name) > 100:
+            error_msg = "Please enter your name (2 to 100 characters)."
+        elif not email or len(email) > 254:
+            error_msg = "Please enter a valid email address."
+        else:
+            try:
+                validate_email(email)
+            except ValidationError:
+                error_msg = "Please enter a valid email address."
+
+        if not error_msg and topic not in ALLOWED_CONTACT_TOPICS:
+            error_msg = "Please select a valid inquiry topic."
+        if not error_msg and (len(message_text) < 10 or len(message_text) > 2000):
+            error_msg = "Please enter a message between 10 and 2000 characters."
+
+        if error_msg:
+            res = _respond(False, error_msg, 400)
+            if res is not None:
+                return res
+            return render(request, "home/contact.html", {
+                "contact_schema_json": to_json_ld(contact_schema),
+                "form_values": form_values,
+                "contact_feedback": contact_feedback,
+            }, status=contact_status_code)
+
+        cache.set(rate_key, attempts + 1, 900)
+
+        sent, info = send_contact_support_email(
+            name=name,
+            customer_email=email,
+            topic=topic,
+            topic_label=ALLOWED_CONTACT_TOPICS[topic],
+            message=message_text,
+        )
+        if not sent:
+            res = _respond(False, info, 503)
+            if res is not None:
+                return res
+            return render(request, "home/contact.html", {
+                "contact_schema_json": to_json_ld(contact_schema),
+                "form_values": form_values,
+                "contact_feedback": contact_feedback,
+            }, status=contact_status_code)
+
+        form_values = {"name": "", "email": "", "subject": "", "message": ""}
+        success_msg = (
+            f"Thank you! Your message has been sent to our support team ({support_email}). "
+            "We will get back to you soon."
+        )
+        res = _respond(True, success_msg, 200)
+        if res is not None:
+            return res
+
     return render(request, "home/contact.html", {
         "contact_schema_json": to_json_ld(contact_schema),
-    })
+        "form_values": form_values,
+        "contact_feedback": contact_feedback,
+    }, status=contact_status_code)
 
 
 @login_required
@@ -1272,19 +1256,33 @@ def help_center(request):
 
 
 def track_order(request):
+    from delivery.tracking_service import build_order_tracking_payload, is_user_authorized_for_order_tracking
+
     order_query = request.GET.get("order_id", "").strip()
     found_order = None
     search_performed = False
     error_message = None
+    can_view_live_tracking = False
+    live_tracking = None
 
     if order_query:
         search_performed = True
         clean_id = order_query.lstrip("#").strip()
         try:
             from orders.models import Order
-            found_order = Order.objects.filter(id=int(clean_id)).first()
+            found_order = (
+                Order.objects.filter(id=int(clean_id))
+                .select_related("delivery_assignment", "delivery_assignment__partner", "delivery_assignment__partner__user")
+                .first()
+            )
             if not found_order:
                 error_message = f"No order found with ID #{clean_id}. Please check the number and try again."
+            else:
+                assignment = getattr(found_order, "delivery_assignment", None)
+                authorized, _ = is_user_authorized_for_order_tracking(request.user, found_order, assignment)
+                if authorized:
+                    can_view_live_tracking = True
+                    live_tracking, _ = build_order_tracking_payload(found_order, request.user)
         except ValueError:
             error_message = "Please enter a valid numeric Order ID (e.g. 1 or #1042)."
 
@@ -1302,6 +1300,8 @@ def track_order(request):
         "search_performed": search_performed,
         "error_message": error_message,
         "user_orders": user_orders,
+        "can_view_live_tracking": can_view_live_tracking,
+        "live_tracking": live_tracking,
     })
 
 
@@ -1397,6 +1397,20 @@ def shipping_delivery(request):
 
 def cart_view(request):
     return redirect("checkout")
+
+
+@login_required(login_url="/login/")
+def wishlist_view(request):
+    from accounts.models import WishlistItem
+
+    if hasattr(request.user, "delivery_profile") or hasattr(request.user, "staff_profile") or hasattr(request.user, "vendor_profile"):
+        return redirect("/")
+    items = (
+        WishlistItem.objects.filter(user=request.user)
+        .select_related("product", "product__category_ref", "variant")
+        .order_by("-created_at")
+    )
+    return render(request, "home/wishlist.html", {"wishlist_items": items})
 
 
 def product_detail(request, pk):

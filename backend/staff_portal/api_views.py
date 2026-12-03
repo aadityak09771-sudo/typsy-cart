@@ -32,13 +32,13 @@ class StaffLoginAPIView(APIView):
     permission_classes = []
 
     def post(self, request):
-        if is_staff_login_locked(request):
+        username = str(request.data.get("username") or "").strip()
+        if is_staff_login_locked(request, username):
             return Response(
                 {"success": False, "error": "Too many failed login attempts. Try again later."},
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
-        username = str(request.data.get("username") or "").strip()
         password = request.data.get("password") or ""
         if not username or not password:
             return Response(
@@ -48,7 +48,7 @@ class StaffLoginAPIView(APIView):
 
         user = authenticate(request=request, username=username, password=password)
         if user is None:
-            record_staff_login_failure(request)
+            record_staff_login_failure(request, username)
             return Response(
                 {"success": False, "error": "Invalid staff credentials."},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -56,13 +56,13 @@ class StaffLoginAPIView(APIView):
 
         profile = get_active_staff_profile(user)
         if profile is None:
-            record_staff_login_failure(request)
+            record_staff_login_failure(request, username)
             return Response(
                 {"success": False, "error": "Staff portal access denied or account deactivated."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        clear_staff_login_failures(request)
+        clear_staff_login_failures(request, username)
         token, _ = Token.objects.get_or_create(user=user)
 
         return Response({
@@ -139,6 +139,7 @@ class StaffProductsAPIView(APIView):
                 request.staff_profile,
                 request.data,
                 uploaded_image=request.FILES.get("image"),
+                gallery_files=request.FILES.getlist("gallery_images"),
             )
             return Response({
                 "success": True,
@@ -168,6 +169,7 @@ class StaffProductDetailAPIView(APIView):
                 product,
                 request.data,
                 uploaded_image=request.FILES.get("image"),
+                gallery_files=request.FILES.getlist("gallery_images"),
             )
             return Response({"success": True, "product": serialize_staff_product(updated)})
         except StaffServiceError as exc:

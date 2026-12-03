@@ -34,6 +34,7 @@ from .models import (
     ProductColourImage,
     ProductSize,
     ProductVariant,
+    SearchSynonym,
 )
 from .services.zip_importer import ZipProductImporter, sanitize_zip_path
 from .services.excel_exporter import (
@@ -209,6 +210,7 @@ class CategoryAdmin(admin.ModelAdmin):
         "homepage_card_size",
         "homepage_display_style",
         "is_featured",
+        "is_food_category",
         "product_count_badge",
         "subcategory_count_badge",
         "is_active",
@@ -220,11 +222,13 @@ class CategoryAdmin(admin.ModelAdmin):
         "show_on_homepage",
         "homepage_display_order",
         "is_featured",
+        "is_food_category",
         "is_active",
     )
     list_filter = (
         "show_on_homepage",
         "is_featured",
+        "is_food_category",
         "homepage_card_size",
         "homepage_display_style",
         "is_active",
@@ -1223,6 +1227,7 @@ class ProductAdmin(admin.ModelAdmin):
 
     search_fields = (
         "product_number",
+        "barcode",
         "name",
         "brand",
         "description",
@@ -1253,11 +1258,11 @@ class ProductAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "name",
-                    "product_number",
+                    ("product_number", "barcode"),
                     "brand",
                     "description",
                 ),
-                "description": "Enter the product name, SKU / product number, brand, and detailed description.",
+                "description": "Enter the product name, SKU / product number, barcode, brand, and detailed description.",
             },
         ),
         (
@@ -1277,6 +1282,7 @@ class ProductAdmin(admin.ModelAdmin):
                     "product_type",
                     "variant_display_style",
                     ("unit_type", "unit", "unit_value"),
+                    ("pack_size", "pieces_count"),
                     "variant_generator_link",
                 ),
                 "description": "Choose Simple Product for standard items with a single price & stock. Choose Variable Product to unlock options (Weights, Volumes, Packs, Colours, Sizes) with independent pricing & inventory below.",
@@ -1325,20 +1331,36 @@ class ProductAdmin(admin.ModelAdmin):
             },
         ),
         (
-            "9. Vendor Ownership & Approval Review",
+            "9. Submission Ownership & Approval Review",
             {
                 "fields": (
-                    ("vendor", "approval_status"),
+                    ("vendor", "submitted_by", "approval_status"),
                     "rejection_reason",
                     ("reviewed_by", "reviewed_at"),
                 ),
                 "classes": ("collapse",),
-                "description": "Admin-created catalog products stay Approved with Vendor empty. Vendor submissions default to Pending Approval until approved.",
+                "description": "Admin-created catalog products stay Approved. Staff and Vendor submissions stay Pending Approval until reviewed by an Admin.",
+            },
+        ),
+        (
+            "10. Food Information & Label Compliance (Food Items Only)",
+            {
+                "fields": (
+                    ("is_food_item", "dietary_preference"),
+                    "ingredients",
+                    "allergen_info",
+                    "storage_instructions",
+                    ("manufacture_date", "best_before_info"),
+                    "manufacturer_packer_details",
+                    "fssai_license_number",
+                ),
+                "classes": ("collapse",),
+                "description": "Populate only for applicable food/grocery items using verified packaging label data. Leave blank if unavailable — never fabricate FSSAI or date information.",
             },
         ),
     )
 
-    readonly_fields = ("image_preview_large", "variant_generator_link", "live_product_preview", "reviewed_by", "reviewed_at", "created_at")
+    readonly_fields = ("image_preview_large", "variant_generator_link", "live_product_preview", "submitted_by", "reviewed_by", "reviewed_at", "created_at")
 
     class Media:
         js = ("products/admin_dynamic.js",)
@@ -2649,3 +2671,12 @@ class ProductAdmin(admin.ModelAdmin):
             "category_choices": [(c.name, c.name) for c in Category.objects.all()],
         }
         return render(request, "admin/product_zip_import.html", context)
+
+
+@admin.register(SearchSynonym)
+class SearchSynonymAdmin(admin.ModelAdmin):
+    list_display = ("canonical_term", "aliases", "is_active", "updated_at")
+    list_filter = ("is_active", "updated_at")
+    search_fields = ("canonical_term", "aliases")
+    list_editable = ("is_active",)
+    readonly_fields = ("created_at", "updated_at")

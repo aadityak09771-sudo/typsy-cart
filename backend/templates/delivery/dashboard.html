@@ -192,6 +192,9 @@
         color: #a52d55;
         border: 1px solid #a52d55;
     }
+    .hidden {
+        display: none !important;
+    }
 
     .empty-state {
         background: white;
@@ -288,6 +291,37 @@
             <a href="{% url 'delivery:logout' %}" class="dashboard-btn" style="background: rgba(0,0,0,0.25); color: white; margin: 0;">
                 Log Out
             </a>
+        </div>
+    </section>
+
+    <!-- Explicit Opt-In Live GPS Location Sharing Panel -->
+    <section id="tc-driver-gps-panel"
+             data-update-url="{% url 'delivery:api_location_update' %}"
+             data-stop-url="{% url 'delivery:api_location_stop' %}"
+             data-can-share="{% if has_active_deliveries and partner.availability_status != 'offline' %}true{% else %}false{% endif %}"
+             style="background:#fff;border:1px solid #f1dce6;border-radius:16px;padding:18px 20px;margin-bottom:22px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;">
+        <div>
+            <strong style="color:#a51655;font-size:15px;">📍 Live GPS Sharing (Opt-In Only)</strong>
+            <p id="tc-gps-status-text" style="margin:4px 0 0;font-size:13px;color:#475569;">
+                {% if partner.availability_status == 'offline' %}
+                    You are currently Offline. Switch status to Available in Profile to share live GPS.
+                {% elif not has_active_deliveries %}
+                    No active assigned deliveries. Continuous tracking is disabled when idle.
+                {% else %}
+                    Click "Share Live GPS" to give explicit browser location permission for active deliveries.
+                {% endif %}
+            </p>
+            <p id="tc-gps-coords-text" style="margin:3px 0 0;font-size:12px;color:#64748b;"></p>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;">
+            {% if has_active_deliveries and partner.availability_status != 'offline' %}
+                <button type="button" id="tc-gps-toggle-btn" class="btn-action btn-pickup">
+                    📡 Share Live GPS
+                </button>
+                <button type="button" id="tc-gps-stop-btn" class="btn-action btn-reject hidden">
+                    ⏹️ Stop Sharing
+                </button>
+            {% endif %}
         </div>
     </section>
 
@@ -508,4 +542,5 @@
     </section>
 
 </div>
+<script src="{% static 'delivery/js/live_gps.js' %}"></script>
 {% endblock %}

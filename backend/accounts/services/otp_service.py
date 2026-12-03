@@ -13,6 +13,7 @@ from django.contrib.auth.password_validation import validate_password
 
 from accounts.models import EmailOTP
 from accounts.services.email_service import send_otp_email
+from accounts.services.portal_auth import revoke_user_sessions_and_tokens
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -55,7 +56,7 @@ def request_otp(email_input: str, purpose: str, request=None) -> tuple[bool, str
     except ValidationError:
         return False, "Please enter a valid email address.", {}
 
-    valid_purposes = ["customer_login", "delivery_login", "forgot_password"]
+    valid_purposes = ["customer_login", "delivery_login", "forgot_password", "admin_mfa"]
     if purpose not in valid_purposes:
         return False, "Invalid verification purpose specified.", {}
 
@@ -100,6 +101,11 @@ def request_otp(email_input: str, purpose: str, request=None) -> tuple[bool, str
 
         if not target_user.is_active:
             return False, "This account has been deactivated. Please contact customer support.", {}
+
+    elif purpose == "admin_mfa":
+        target_user = User.objects.filter(email__iexact=email, is_active=True, is_staff=True).first()
+        if not target_user:
+            return False, "Admin email verification requires an active administrator email address.", {}
 
     # 3. Resend Cooldown Check (60 seconds)
     cooldown_seconds = int(getattr(settings, "OTP_RESEND_COOLDOWN_SECONDS", 60))
@@ -254,9 +260,6 @@ def verify_and_apply_password_reset(token: str, new_password: str, confirm_passw
     if new_password != confirm_password:
         return False, "Passwords do not match. Please re-enter carefully."
 
-    if len(new_password) < 8:
-        return False, "Password must be at least 8 characters long."
-
     try:
         validate_password(new_password, user=user)
     except ValidationError as e:
@@ -271,18 +274,11 @@ def verify_and_apply_password_reset(token: str, new_password: str, confirm_passw
         from django.core.cache import cache
         cache.set(f"consumed_setup_token_{otp_id}", True, 86400)
 
-    # Invalidate all existing active sessions for this user across all devices (Safeguard 6)
+    # Invalidate all existing active sessions and DRF tokens across all devices
     try:
-        from django.contrib.sessions.models import Session
-        for session in Session.objects.filter(expire_date__gte=timezone.now()):
-            try:
-                sdata = session.get_decoded()
-                if str(sdata.get("_auth_user_id")) == str(user.id):
-                    session.delete()
-            except Exception:
-                pass
+        revoke_user_sessions_and_tokens(user)
     except Exception as e:
-        logger.warning(f"Session invalidation notice: {e}")
+        logger.warning(f"Session and token invalidation notice: {e}")
 
     logger.info(f"Password reset successfully completed for user {user.username} ({user.email})")
 

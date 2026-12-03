@@ -131,8 +131,49 @@ class Order(models.Model):
         choices=PAYMENT_CHOICES,
         default="COD",
     )
+    delivery_address_ref = models.ForeignKey(
+        "accounts.CustomerAddress",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+        help_text="Optional saved customer address used for this order",
+    )
+    delivery_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Validated delivery latitude when explicitly provided by customer",
+    )
+    delivery_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Validated delivery longitude when explicitly provided by customer",
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def has_valid_coordinates(self) -> bool:
+        return self.delivery_latitude is not None and self.delivery_longitude is not None
+
+    def get_map_directions_url(self) -> str:
+        """
+        Return a clean external OpenStreetMap directions URL (no continuous tracking)
+        using validated coordinates when present, otherwise a formatted Kanpur/address query.
+        """
+        from urllib.parse import quote_plus
+
+        if self.has_valid_coordinates:
+            return (
+                f"https://www.openstreetmap.org/directions?from=&to="
+                f"{self.delivery_latitude}%2C{self.delivery_longitude}"
+            )
+        addr = ", ".join(p for p in [self.address, self.city, self.state, self.pincode] if p)
+        return f"https://www.openstreetmap.org/search?query={quote_plus(addr)}"
 
     def __str__(self):
         customer = self.full_name or (

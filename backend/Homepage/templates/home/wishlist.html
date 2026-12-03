@@ -1,0 +1,62 @@
+{% extends "home/base.html" %}
+{% load static %}
+
+{% block title %}My Wishlist | TipsyCart{% endblock %}
+{% block meta_robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+
+{% block content %}
+<div style="max-width:1120px;margin:28px auto;padding:0 16px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
+        <div>
+            <h1 style="margin:0;font-size:24px;color:#30242c;">My Saved Wishlist</h1>
+            <p style="margin:4px 0 0;color:#64748b;font-size:13px;">Your saved TipsyCart favourites synced across sessions.</p>
+        </div>
+        <a href="/shop/" class="account-btn account-outline" style="font-weight:700;">Browse All Products →</a>
+    </div>
+
+    {% if wishlist_items %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px;" id="tc-wishlist-grid">
+        {% for item in wishlist_items %}
+        {% with p=item.product %}
+        <article class="tc-product-card" data-wishlist-row="{{ item.id }}" data-card-product-id="{{ p.id }}" style="background:#fff;border:1px solid #f1dde6;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px;position:relative;">
+            <button type="button" class="tc-wishlist-btn tc-wishlist-remove-btn is-wishlisted" data-wishlist-item-id="{{ item.id }}" data-wishlist-product-id="{{ p.id }}" title="Remove from wishlist" aria-label="Remove {{ p.name }} from wishlist">♥</button>
+            <a href="/product/{{ p.id }}/" style="display:flex;align-items:center;justify-content:center;height:150px;background:#fff9fb;border-radius:12px;overflow:hidden;">
+                <img src="{{ p.get_image_url }}" alt="{{ p.name }}" style="max-height:135px;max-width:100%;object-fit:contain;">
+            </a>
+            {% if p.brand %}
+                <div class="tc-card-brand-label">{{ p.brand }}</div>
+            {% endif %}
+            <a href="/product/{{ p.id }}/" style="font-weight:700;font-size:14px;color:#1e293b;text-decoration:none;line-height:1.3;">{{ p.name }}</a>
+            {% if p.display_pack_label or p.pieces_count %}
+                <div class="tc-card-pack-meta">
+                    {% if p.display_pack_label %}{{ p.display_pack_label }}{% endif %}
+                    {% if p.display_pack_label and p.pieces_count %} • {% endif %}
+                    {% if p.pieces_count %}{{ p.pieces_count }} pcs{% endif %}
+                </div>
+            {% endif %}
+            <div style="display:flex;align-items:baseline;gap:8px;margin-top:auto;">
+                <strong style="font-size:16px;color:#a51655;">₹{{ p.price }}</strong>
+                {% if p.original_price and p.original_price > p.price %}
+                    <span style="text-decoration:line-through;color:#94a3b8;font-size:12px;">₹{{ p.original_price }}</span>
+                    <span style="background:#fce7f3;color:#9d174d;padding:2px 6px;border-radius:999px;font-size:11px;font-weight:700;">{{ p.discount_percentage }}% OFF</span>
+                {% endif %}
+            </div>
+            {% if p.is_active and p.approval_status == "approved" and p.is_available and p.stock > 0 %}
+                <button type="button" class="tc-card-add-btn" onclick="window.addToCartGlobal && window.addToCartGlobal('{{ p.id }}', '{{ p.name|escapejs }}', '{{ p.price }}', '{{ p.get_image_url|escapejs }}')">Add to Cart 🛒</button>
+            {% else %}
+                <button type="button" class="tc-card-add-btn disabled" disabled>Currently Unavailable</button>
+            {% endif %}
+        </article>
+        {% endwith %}
+        {% endfor %}
+    </div>
+    {% else %}
+    <div style="background:#fff;border:1px solid #f1dde6;border-radius:16px;padding:36px 20px;text-align:center;">
+        <div style="font-size:36px;margin-bottom:8px;">♡</div>
+        <h2 style="margin:0 0 6px;font-size:19px;color:#1e293b;">Your wishlist is empty</h2>
+        <p style="margin:0 0 18px;color:#64748b;font-size:14px;">Tap the heart icon on any product card to save items for later.</p>
+        <a href="/shop/" class="account-btn account-primary" style="display:inline-block;">Explore Products</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

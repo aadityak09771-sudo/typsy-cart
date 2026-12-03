@@ -205,6 +205,13 @@
                     {% if product.has_discount and product.discount_percentage > 0 %}
                         <span class="tc-card-discount-badge tc-discount-badge">{{ product.discount_percentage }}% OFF</span>
                     {% endif %}
+                    <button
+                        type="button"
+                        class="tc-wishlist-btn {% if product.id in wishlist_product_ids %}is-wishlisted{% endif %}"
+                        data-wishlist-product-id="{{ product.id }}"
+                        aria-label="Save {{ product.name }} to wishlist"
+                        title="Save to Wishlist"
+                    >{% if product.id in wishlist_product_ids %}♥{% else %}♡{% endif %}</button>
                     <a href="{{ product.detail_url }}" class="tc-slider-track" title="View {{ product.name }}">
                         <img
                             class="product-image tc-slider-img"
@@ -242,8 +249,14 @@
                     <p class="product-brand">{{ product.brand }}</p>
                 {% endif %}
 
-                {% if product.unit and not product.is_variable %}
-                    <div class="tc-card-unit-badge">{{ product.unit }}</div>
+                {% if product.pack_size or product.unit or product.pieces_count %}
+                    {% if not product.is_variable %}
+                        <div class="tc-card-unit-badge">
+                            {{ product.pack_size|default:product.unit }}{% if product.pack_size or product.unit %}{% if product.pieces_count %} • {% endif %}{% endif %}{% if product.pieces_count %}{{ product.pieces_count }} pcs{% endif %}
+                        </div>
+                    {% elif product.pieces_count %}
+                        <div class="tc-card-unit-badge">{{ product.pieces_count }} pcs</div>
+                    {% endif %}
                 {% endif %}
 
                 {% if product.is_variable and product.variants %}

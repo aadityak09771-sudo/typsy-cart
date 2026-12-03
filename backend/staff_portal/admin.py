@@ -2,9 +2,14 @@ from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.urls import reverse
 from django.utils.html import format_html
-from rest_framework.authtoken.models import Token
 
+from accounts.services.email_service import send_portal_invitation_email
+from accounts.services.portal_auth import (
+    create_portal_invitation_token,
+    revoke_user_sessions_and_tokens,
+)
 from .models import StaffProfile, PERMISSION_FIELDS
 
 User = get_user_model()
@@ -19,7 +24,12 @@ class StaffProfileAdminForm(forms.ModelForm):
     password = forms.CharField(
         widget=forms.PasswordInput(render_value=False),
         required=False,
-        help_text="Required on creation (min 8 chars). Leave blank on edit to keep existing password, or enter a new password to reset credentials.",
+        help_text="Enter a password (min 8 chars), or leave blank on creation and check 'Send invitation email' below.",
+    )
+    send_invitation_email = forms.BooleanField(
+        required=False,
+        initial=False,
+        help_text="Send a single-use password setup link to the staff member's email via Resend.",
     )
     apply_role_preset = forms.BooleanField(
         required=False,
@@ -53,7 +63,6 @@ class StaffProfileAdminForm(forms.ModelForm):
                 self.fields["email"].initial = self.instance.user.email
         else:
             self.fields["username"].required = True
-            self.fields["password"].required = True
             self.fields["apply_role_preset"].initial = True
 
     def clean_username(self):
@@ -80,11 +89,21 @@ class StaffProfileAdminForm(forms.ModelForm):
 
     def clean_password(self):
         password = self.cleaned_data.get("password", "").strip()
-        if not self.instance.pk and len(password) < 8:
+        if password and len(password) < 8:
             raise forms.ValidationError("Password must be at least 8 characters long.")
-        if self.instance.pk and password and len(password) < 8:
-            raise forms.ValidationError("New password must be at least 8 characters long.")
         return password
+
+    def clean(self):
+        cleaned = super().clean()
+        if not self.instance.pk:
+            pwd = (cleaned.get("password") or "").strip()
+            send_inv = bool(cleaned.get("send_invitation_email"))
+            if not pwd and not send_inv:
+                self.add_error(
+                    "password",
+                    "Provide an initial password (min 8 chars) or check 'Send invitation email'.",
+                )
+        return cleaned
 
     def save(self, commit=True):
         profile = super().save(commit=False)
@@ -104,8 +123,10 @@ class StaffProfileAdminForm(forms.ModelForm):
                 user = User.objects.create_user(
                     username=username,
                     email=email,
-                    password=password,
+                    password=password or None,
                 )
+                if not password:
+                    user.set_unusable_password()
             else:
                 user = profile.user
                 if username:
@@ -126,7 +147,8 @@ class StaffProfileAdminForm(forms.ModelForm):
             user.save()
 
             if not profile.is_active:
-                Token.objects.filter(user=user).delete()
+                profile.invite_token_jti = ""
+                revoke_user_sessions_and_tokens(user)
 
             profile.user = user
             if commit:
@@ -146,25 +168,27 @@ class StaffProfileAdmin(admin.ModelAdmin):
         "role",
         "permissions_summary",
         "is_active",
+        "last_login_display",
+        "invited_at",
         "created_at",
     )
-    list_filter = ("role", "is_active", "can_view_products", "can_view_orders", "can_manage_inventory")
+    list_filter = ("role", "is_active", "can_view_products", "can_view_orders", "can_manage_inventory", "created_at")
     search_fields = ("full_name", "email", "user__username", "phone")
     list_editable = ("is_active",)
-    readonly_fields = ("created_by", "created_at", "updated_at")
-    actions = ("activate_staff_accounts", "deactivate_staff_accounts")
+    readonly_fields = ("last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at")
+    actions = ("activate_staff_accounts", "deactivate_staff_accounts", "send_staff_invitations")
     list_per_page = 25
 
     fieldsets = (
         ("Credentials & Identity", {
-            "fields": ("username", "password", "full_name", "email", "phone", "is_active"),
+            "fields": ("username", "password", "send_invitation_email", "full_name", "email", "phone", "is_active"),
             "description": "Staff users log in at /staff/login/ and never receive Django Admin or superuser access.",
         }),
         ("Role & Granular Permissions", {
             "fields": ("role", "apply_role_preset", *PERMISSION_FIELDS),
         }),
         ("Admin Notes & Audit", {
-            "fields": ("notes", "created_by", "created_at", "updated_at"),
+            "fields": ("notes", "last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at"),
         }),
     )
 
@@ -187,11 +211,32 @@ class StaffProfileAdmin(admin.ModelAdmin):
             if update_fields:
                 obj.user.save(update_fields=update_fields)
             if not should_be_active:
-                Token.objects.filter(user=obj.user).delete()
+                if obj.invite_token_jti:
+                    obj.invite_token_jti = ""
+                    obj.save(update_fields=["invite_token_jti", "updated_at"])
+                revoke_user_sessions_and_tokens(obj.user)
+            elif form is not None and form.cleaned_data.get("send_invitation_email"):
+                token = create_portal_invitation_token("staff", obj)
+                setup_url = request.build_absolute_uri(reverse("staff_portal:setup_password", kwargs={"token": token}))
+                ok, info = send_portal_invitation_email(
+                    to_email=obj.email or obj.user.email,
+                    recipient_name=obj.full_name,
+                    portal_type="staff",
+                    setup_url=setup_url,
+                    role_or_shop=obj.get_role_display(),
+                )
+                if ok:
+                    self.message_user(request, f"Invitation email prepared/sent for {obj.full_name}.", level=messages.SUCCESS)
+                else:
+                    self.message_user(request, f"Account saved, but invitation email failed: {info}", level=messages.WARNING)
 
     @admin.display(description="Username")
     def username_display(self, obj):
         return obj.user.username
+
+    @admin.display(description="Last Login")
+    def last_login_display(self, obj):
+        return obj.user.last_login if obj.user_id and obj.user.last_login else "Never"
 
     @admin.display(description="Assigned Permissions")
     def permissions_summary(self, obj):
@@ -215,12 +260,32 @@ class StaffProfileAdmin(admin.ModelAdmin):
             profile.user.save(update_fields=["is_active", "is_staff", "is_superuser"])
         self.message_user(request, "Selected staff accounts activated.", level=messages.SUCCESS)
 
-    @admin.action(description="Deactivate selected staff accounts (revokes access)")
+    @admin.action(description="Deactivate selected staff accounts (revokes sessions & tokens)")
     def deactivate_staff_accounts(self, request, queryset):
         for profile in queryset.select_related("user"):
             profile.is_active = False
-            profile.save(update_fields=["is_active", "updated_at"])
+            profile.invite_token_jti = ""
+            profile.save(update_fields=["is_active", "invite_token_jti", "updated_at"])
             profile.user.is_active = False
             profile.user.save(update_fields=["is_active"])
-            Token.objects.filter(user=profile.user).delete()
-        self.message_user(request, "Selected staff accounts deactivated and tokens revoked.", level=messages.WARNING)
+            revoke_user_sessions_and_tokens(profile.user)
+        self.message_user(request, "Selected staff accounts deactivated; all sessions and tokens revoked.", level=messages.WARNING)
+
+    @admin.action(description="Send / resend setup invitation email")
+    def send_staff_invitations(self, request, queryset):
+        sent = 0
+        for profile in queryset.select_related("user"):
+            if not profile.is_active:
+                continue
+            token = create_portal_invitation_token("staff", profile)
+            setup_url = request.build_absolute_uri(reverse("staff_portal:setup_password", kwargs={"token": token}))
+            ok, _ = send_portal_invitation_email(
+                to_email=profile.email or profile.user.email,
+                recipient_name=profile.full_name,
+                portal_type="staff",
+                setup_url=setup_url,
+                role_or_shop=profile.get_role_display(),
+            )
+            if ok:
+                sent += 1
+        self.message_user(request, f"Processed setup invitation(s) for {sent} active staff account(s).", level=messages.SUCCESS)

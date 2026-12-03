@@ -5,6 +5,7 @@ app_name = "staff_portal"
 
 urlpatterns = [
     path("login/", views.staff_login_view, name="login"),
+    path("setup-password/<path:token>/", views.staff_setup_password_view, name="setup_password"),
     path("logout/", views.staff_logout_view, name="logout"),
     path("dashboard/", views.staff_dashboard_view, name="dashboard"),
     path("products/", views.staff_products_view, name="products"),

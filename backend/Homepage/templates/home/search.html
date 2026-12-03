@@ -278,6 +278,13 @@
                 {% if p.discount_percentage > 0 %}
                     <span class="tc-card-discount-badge tc-discount-badge">{{ p.discount_percentage }}% OFF</span>
                 {% endif %}
+                <button
+                    type="button"
+                    class="tc-wishlist-btn {% if p.id in wishlist_product_ids %}is-wishlisted{% endif %}"
+                    data-wishlist-product-id="{{ p.id }}"
+                    aria-label="Save {{ p.name }} to wishlist"
+                    title="Save to Wishlist"
+                >{% if p.id in wishlist_product_ids %}♥{% else %}♡{% endif %}</button>
                 <a href="/product/{{ p.id }}/" class="tc-slider-track" style="cursor:pointer; text-decoration:none; color:inherit;" title="View {{ p.name }}">
                     <img src="{{ p.get_image_url }}" alt="{{ p.name }}{% if p.brand %} by {{ p.brand }}{% endif %} — {{ p.category|default:'TipsyCart Kanpur' }}" width="165" height="165" class="tc-card-img tc-slider-img" loading="lazy">
                 </a>
@@ -304,11 +311,13 @@
                 </h3>
 
                 {% if not p.is_variable or not p.has_variants %}
-                    {% if p.unit_value and p.unit %}
+                    {% if p.display_pack_label or p.pieces_count %}
                         <div class="tc-card-unit-badge">
-                            {{ p.unit_value|floatformat }} {{ p.unit }}
+                            {{ p.display_pack_label }}{% if p.display_pack_label and p.pieces_count %} • {% endif %}{% if p.pieces_count %}{{ p.pieces_count }} pcs{% endif %}
                         </div>
                     {% endif %}
+                {% elif p.pieces_count %}
+                    <div class="tc-card-unit-badge">{{ p.pieces_count }} pcs</div>
                 {% endif %}
 
                 {% if p.is_variable and p.has_variants %}
@@ -391,9 +400,16 @@
     <div class="tc-search-empty-box">
         <div class="tc-search-empty-icon">🔍</div>
         <h2 style="font-size: 22px; font-weight: 800; color: #1e293b; margin: 0 0 10px;">No products found</h2>
-        <p style="color: #64748b; font-size: 15px; margin: 0 0 24px;">
-            We couldn't find any products matching "<strong>{{ query }}</strong>". Try checking the spelling or browse our popular categories.
+        <p style="color: #64748b; font-size: 15px; margin: 0 0 18px;">
+            We couldn't find any products matching "<strong>{{ query }}</strong>". Try checking the spelling or browse popular searches below.
         </p>
+        {% if helpful_suggestions %}
+        <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin:0 0 20px;">
+            {% for sug in helpful_suggestions %}
+                <a href="/search/?q={{ sug|urlencode }}" style="background:#fff0f5;border:1px solid #fbcfe8;color:#9d174d;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700;text-decoration:none;">{{ sug }}</a>
+            {% endfor %}
+        </div>
+        {% endif %}
         <a href="/shop/" class="tc-card-action-btn tc-btn-primary" style="display: inline-block; width: auto; padding: 12px 28px;">
             Browse All Products →
         </a>

@@ -1,0 +1,192 @@
+<div class="tc-field">
+    <label for="id_name">Product Name</label>
+    <input id="id_name" type="text" name="name" value="{{ product.name|default:'' }}" required>
+</div>
+
+<div class="tc-grid">
+    <div class="tc-field">
+        <label for="id_brand">Brand</label>
+        <input id="id_brand" type="text" name="brand" value="{{ product.brand|default:'' }}" placeholder="e.g. Aashirvaad, TipsyCart">
+    </div>
+    <div class="tc-field">
+        <label for="id_product_number">SKU / Product Code (Optional)</label>
+        <input id="id_product_number" type="text" name="product_number" value="{{ product.product_number|default:'' }}">
+    </div>
+    <div class="tc-field">
+        <label for="id_barcode">Barcode / EAN (Optional)</label>
+        <input id="id_barcode" type="text" name="barcode" value="{{ product.barcode|default:'' }}">
+    </div>
+</div>
+
+<div class="tc-grid">
+    <div class="tc-field">
+        <label for="id_category">Category</label>
+        <select id="id_category" name="category_id" required>
+            <option value="">Select Category</option>
+            {% for cat in categories %}
+                <option value="{{ cat.id }}" data-food="{% if cat.is_food_category %}1{% else %}0{% endif %}" {% if product and product.category_ref_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="tc-field">
+        <label for="id_subcategory">Subcategory (Optional)</label>
+        <select id="id_subcategory" name="subcategory_id">
+            <option value="">None</option>
+            {% for sub in subcategories %}
+                <option value="{{ sub.id }}" data-cat-id="{{ sub.category_id }}" {% if product and product.subcategory_ref_id == sub.id %}selected{% endif %}>{{ sub.category.name }} &rarr; {{ sub.name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+</div>
+
+<div class="tc-grid">
+    <div class="tc-field">
+        <label for="id_price">Selling Price (₹)</label>
+        <input id="id_price" type="number" step="0.01" min="1" name="price" value="{{ product.price|default:'' }}" required>
+    </div>
+    <div class="tc-field">
+        <label for="id_original_price">MRP / Original Price (₹)</label>
+        <input id="id_original_price" type="number" step="0.01" min="1" name="original_price" value="{{ product.original_price|default:'' }}">
+    </div>
+</div>
+
+<div class="tc-grid">
+    <div class="tc-field">
+        <label for="id_unit_type">Unit Type</label>
+        <select id="id_unit_type" name="unit_type">
+            {% for val, label in unit_type_choices %}
+                <option value="{{ val }}" {% if product and product.unit_type == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="tc-field">
+        <label for="id_unit_value">Numeric Quantity (e.g. 500, 1)</label>
+        <input id="id_unit_value" type="number" step="0.01" min="0" name="unit_value" value="{{ product.unit_value|default:'' }}">
+    </div>
+    <div class="tc-field">
+        <label for="id_unit">Unit (g, kg, ml, L, pack, piece)</label>
+        <input id="id_unit" type="text" name="unit" value="{{ product.unit|default:'' }}">
+    </div>
+</div>
+
+<div class="tc-grid">
+    <div class="tc-field">
+        <label for="id_pack_size">Pack Size Display (e.g. 500 g, 6 x 200 ml)</label>
+        <input id="id_pack_size" type="text" name="pack_size" value="{{ product.pack_size|default:'' }}">
+    </div>
+    <div class="tc-field">
+        <label for="id_pieces_count">Pieces / Units Count (Optional)</label>
+        <input id="id_pieces_count" type="number" min="1" name="pieces_count" value="{{ product.pieces_count|default:'' }}">
+    </div>
+</div>
+
+<div class="tc-field">
+    <label for="id_description">Full Description</label>
+    <textarea id="id_description" name="description" rows="3">{{ product.description|default:'' }}</textarea>
+</div>
+
+<div class="tc-grid">
+    <div class="tc-field">
+        <label for="id_image">Upload Primary Image (Cloudinary)</label>
+        <input id="id_image" type="file" name="image" accept="image/*">
+    </div>
+    <div class="tc-field">
+        <label for="id_image_url">Or Direct Image URL</label>
+        <input id="id_image_url" type="url" name="image_url" value="{{ product.image_url|default:'' }}">
+    </div>
+</div>
+
+<div class="tc-field">
+    <label for="id_gallery_images">Additional Gallery Photos (Optional, multiple)</label>
+    <input id="id_gallery_images" type="file" name="gallery_images" accept="image/*" multiple>
+</div>
+
+<div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin:12px 0;background:#f8fafc;">
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-weight:700;">
+        <input id="id_is_food_item" type="checkbox" name="is_food_item" style="width:auto;" {% if product and product.is_food_applicable %}checked{% endif %}>
+        <span>This product includes food / grocery label &amp; FSSAI details (optional — enable only when applicable)</span>
+    </label>
+
+    <div id="tc-food-fields-panel" style="margin-top:12px;{% if not product or not product.is_food_applicable %}display:none;{% endif %}">
+        <p style="font-size:12px;color:#475569;margin:0 0 10px;">
+            Enter only verified label data from packaging. Leave blank if not printed on the pack — never fabricate FSSAI or date information.
+        </p>
+        <div class="tc-grid">
+            <div class="tc-field">
+                <label for="id_dietary_preference">Veg / Non-Veg Mark</label>
+                <select id="id_dietary_preference" name="dietary_preference">
+                    {% for val, label in dietary_choices %}
+                        <option value="{{ val }}" {% if product and product.dietary_preference == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="tc-field">
+                <label for="id_fssai_license_number">FSSAI Licence Number (If printed on pack)</label>
+                <input id="id_fssai_license_number" type="text" name="fssai_license_number" value="{{ product.fssai_license_number|default:'' }}">
+            </div>
+        </div>
+        <div class="tc-grid">
+            <div class="tc-field">
+                <label for="id_manufacture_date">Manufacture / Packing Date (If applicable)</label>
+                <input id="id_manufacture_date" type="date" name="manufacture_date" value="{% if product and product.manufacture_date %}{{ product.manufacture_date|date:'Y-m-d' }}{% endif %}">
+            </div>
+            <div class="tc-field">
+                <label for="id_best_before_info">Best Before / Expiry Info</label>
+                <input id="id_best_before_info" type="text" name="best_before_info" value="{{ product.best_before_info|default:'' }}" placeholder="e.g. Best before 6 months from packaging">
+            </div>
+        </div>
+        <div class="tc-field">
+            <label for="id_ingredients">Ingredients</label>
+            <textarea id="id_ingredients" name="ingredients" rows="2">{{ product.ingredients|default:'' }}</textarea>
+        </div>
+        <div class="tc-field">
+            <label for="id_allergen_info">Allergen Information</label>
+            <textarea id="id_allergen_info" name="allergen_info" rows="2">{{ product.allergen_info|default:'' }}</textarea>
+        </div>
+        <div class="tc-field">
+            <label for="id_storage_instructions">Storage Instructions</label>
+            <textarea id="id_storage_instructions" name="storage_instructions" rows="2">{{ product.storage_instructions|default:'' }}</textarea>
+        </div>
+        <div class="tc-field">
+            <label for="id_manufacturer_packer_details">Manufacturer / Packer Details</label>
+            <textarea id="id_manufacturer_packer_details" name="manufacturer_packer_details" rows="2">{{ product.manufacturer_packer_details|default:'' }}</textarea>
+        </div>
+    </div>
+</div>
+
+<script>
+(function(){
+    var catSel = document.getElementById("id_category");
+    var subSel = document.getElementById("id_subcategory");
+    var foodToggle = document.getElementById("id_is_food_item");
+    var foodPanel = document.getElementById("tc-food-fields-panel");
+    function syncFoodPanel(){
+        if (!foodPanel || !foodToggle) return;
+        foodPanel.style.display = foodToggle.checked ? "block" : "none";
+    }
+    if (foodToggle) {
+        foodToggle.addEventListener("change", syncFoodPanel);
+    }
+    if (catSel) {
+        catSel.addEventListener("change", function(){
+            var opt = catSel.options[catSel.selectedIndex];
+            if (opt && opt.getAttribute("data-food") === "1" && foodToggle && !foodToggle.checked) {
+                foodToggle.checked = true;
+                syncFoodPanel();
+            }
+            if (subSel) {
+                var catId = catSel.value;
+                Array.prototype.forEach.call(subSel.options, function(so){
+                    var sCat = so.getAttribute("data-cat-id");
+                    if (!sCat || !catId || sCat === catId) {
+                        so.hidden = false;
+                    } else {
+                        so.hidden = true;
+                        if (so.selected) so.selected = false;
+                    }
+                });
+            }
+        });
+    }
+})();
+</script>

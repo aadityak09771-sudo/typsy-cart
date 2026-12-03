@@ -222,6 +222,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         const formData = new FormData(form);
+        const rawLat = (formData.get("delivery_latitude") || "").toString().trim();
+        const rawLng = (formData.get("delivery_longitude") || "").toString().trim();
+        const savedAddrId = (formData.get("saved_address_id") || "").toString().trim();
         const payload = {
             full_name: formData.get("full_name").trim(),
             phone: formData.get("phone").trim(),
@@ -232,6 +235,13 @@ document.addEventListener("DOMContentLoaded", () => {
             payment_method: "COD",
             coupon_code: appliedCoupon ? appliedCoupon.code : ""
         };
+        if (rawLat && rawLng) {
+            payload.delivery_latitude = rawLat;
+            payload.delivery_longitude = rawLng;
+        }
+        if (savedAddrId) {
+            payload.delivery_address_id = Number(savedAddrId);
+        }
 
         submitButton.disabled = true;
         submitButton.textContent = "Placing Order...";
@@ -304,6 +314,28 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (window.updateGlobalCart) window.updateGlobalCart([]);
             } catch (e) {}
 
+            if (document.getElementById("save_address_for_later")?.checked) {
+                fetch("/api/customer/addresses/", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRFToken": getCookie("csrftoken"),
+                    },
+                    body: JSON.stringify({
+                        label: "Home",
+                        full_name: payload.full_name,
+                        phone: payload.phone,
+                        address_line: payload.address,
+                        city: payload.city,
+                        state: payload.state,
+                        pincode: payload.pincode,
+                        latitude: payload.delivery_latitude || null,
+                        longitude: payload.delivery_longitude || null,
+                    }),
+                }).catch(() => {});
+            }
+
             form.reset();
             await loadCart();
         } catch (error) {
@@ -312,6 +344,91 @@ document.addEventListener("DOMContentLoaded", () => {
             submitButton.textContent = "Place Order";
             submitButton.disabled = cartItems.length === 0;
         }
+    });
+
+    // Checkout saved addresses loader & explicit-permission GPS pin button
+    const checkoutGpsBtn = document.getElementById("checkout-gps-pin-btn");
+    const checkoutGpsStatus = document.getElementById("checkout-gps-status");
+    const savedBox = document.getElementById("checkout-saved-addresses");
+    const savedList = document.getElementById("checkout-saved-addresses-list");
+
+    function fillCheckoutAddress(a) {
+        if (!a) return;
+        const setVal = (id, v) => {
+            const el = document.getElementById(id);
+            if (el && v !== undefined && v !== null) el.value = String(v);
+        };
+        setVal("saved_address_id", a.id || a.address_id || "");
+        if (a.full_name) setVal("full_name", a.full_name);
+        if (a.phone) setVal("phone", a.phone);
+        if (a.address_line) setVal("address", a.address_line);
+        if (a.city) setVal("city", a.city);
+        if (a.state) setVal("state", a.state);
+        if (a.pincode) setVal("pincode", a.pincode);
+        setVal("delivery_latitude", a.latitude || "");
+        setVal("delivery_longitude", a.longitude || "");
+        if (checkoutGpsStatus && a.latitude && a.longitude) {
+            checkoutGpsStatus.textContent = `Pinned coordinates attached: ${a.latitude}, ${a.longitude}`;
+        }
+    }
+
+    if (checkoutGpsBtn) {
+        checkoutGpsBtn.addEventListener("click", () => {
+            if (!navigator.geolocation) {
+                if (checkoutGpsStatus) checkoutGpsStatus.textContent = "Geolocation is not supported in this browser.";
+                return;
+            }
+            if (checkoutGpsStatus) checkoutGpsStatus.textContent = "Requesting browser location permission...";
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const lat = pos.coords.latitude.toFixed(6);
+                    const lng = pos.coords.longitude.toFixed(6);
+                    const latEl = document.getElementById("delivery_latitude");
+                    const lngEl = document.getElementById("delivery_longitude");
+                    if (latEl) latEl.value = lat;
+                    if (lngEl) lngEl.value = lng;
+                    if (checkoutGpsStatus) checkoutGpsStatus.textContent = `GPS pin captured (${lat}, ${lng}).`;
+                },
+                () => {
+                    if (checkoutGpsStatus) checkoutGpsStatus.textContent = "Location permission declined. Continuing with manual address.";
+                },
+                { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+            );
+        });
+    }
+
+    if (savedBox && savedList && window.TIPSYCART_IS_AUTHENTICATED) {
+        fetch("/api/customer/addresses/", { credentials: "same-origin" })
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+                const addrs = data && Array.isArray(data.addresses) ? data.addresses : [];
+                if (!addrs.length) return;
+                savedBox.style.display = "block";
+                savedList.replaceChildren();
+                addrs.forEach(a => {
+                    const chip = document.createElement("button");
+                    chip.type = "button";
+                    chip.className = "tc-checkout-addr-chip";
+                    chip.dataset.addrId = String(a.id);
+                    chip.style.cssText = "background:#fff;border:1px solid #f1dde6;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;text-align:left;";
+                    const strong = document.createElement("strong");
+                    strong.textContent = a.label || "Saved";
+                    chip.appendChild(strong);
+                    chip.appendChild(document.createTextNode(`: ${a.address_line}, ${a.pincode}`));
+                    savedList.appendChild(chip);
+                });
+                savedList.addEventListener("click", (e) => {
+                    const btn = e.target.closest(".tc-checkout-addr-chip");
+                    if (!btn) return;
+                    const chosen = addrs.find(item => String(item.id) === String(btn.dataset.addrId));
+                    fillCheckoutAddress(chosen);
+                });
+            })
+            .catch(() => {});
+    }
+
+    window.addEventListener("tipsy:locationUpdated", (e) => {
+        if (e && e.detail) fillCheckoutAddress(e.detail);
     });
 
     loadCart();

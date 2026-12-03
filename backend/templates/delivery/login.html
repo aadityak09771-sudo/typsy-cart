@@ -492,7 +492,7 @@
                 <div class="form-group">
                     <label for="new-password">New Password</label>
                     <div class="password-wrapper">
-                        <input type="password" id="new-password" name="new_password" class="form-input" minlength="8" placeholder="At least 8 characters" required autocomplete="new-password">
+                        <input type="password" id="new-password" name="new_password" class="form-input" minlength="12" placeholder="Min 12 chars (A-Z, a-z, 0-9, symbol)" required autocomplete="new-password">
                         <button type="button" class="toggle-password toggle-password-btn" onclick="togglePasswordVisibility('new-password', this)">Show</button>
                     </div>
                 </div>
@@ -500,7 +500,7 @@
                 <div class="form-group">
                     <label for="confirm-password">Confirm New Password</label>
                     <div class="password-wrapper">
-                        <input type="password" id="confirm-password" name="confirm_password" class="form-input" minlength="8" placeholder="Re-type new password" required autocomplete="new-password">
+                        <input type="password" id="confirm-password" name="confirm_password" class="form-input" minlength="12" placeholder="Re-type new password" required autocomplete="new-password">
                         <button type="button" class="toggle-password" onclick="togglePasswordVisibility('confirm-password', this)">Show</button>
                     </div>
                     <p class="helper-text">Make sure both passwords match.</p>
@@ -545,6 +545,14 @@
                         <button type="button" class="toggle-password toggle-password-btn" onclick="togglePasswordVisibility('legacy-password', this)">Show</button>
                     </div>
                 </div>
+
+                {% if captcha_challenge %}
+                <div class="form-group" style="background:#fff7ed;border:1px solid #fdba74;border-radius:10px;padding:10px;">
+                    <label for="driver-captcha-answer">{{ captcha_challenge.question }}</label>
+                    <input type="hidden" name="captcha_token" value="{{ captcha_challenge.token }}">
+                    <input id="driver-captcha-answer" type="text" name="captcha_answer" class="form-input" required inputmode="numeric" placeholder="Enter numeric answer">
+                </div>
+                {% endif %}
 
                 <button type="submit" class="submit-btn">
                     Log In with Password

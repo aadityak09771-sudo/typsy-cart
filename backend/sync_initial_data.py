@@ -28,30 +28,46 @@ def run_sync():
         if created:
             print(f"Created Category: {name}")
 
-    # Link existing products to Category & Subcategory
+    # Link only missing Category / Subcategory / invalid original_price (strictly delta-only)
     synced_products = 0
-    for p in Product.objects.all():
-        cat = Category.objects.filter(name__iexact=p.category).first()
-        if not cat and p.category:
-            cat = Category.objects.create(name=p.category, is_active=True)
-        if cat:
-            p.category_ref = cat
+    for p in Product.objects.select_related("category_ref", "subcategory_ref").order_by("id"):
+        dirty_fields = []
+        active_cat = p.category_ref
 
-        if p.subcategory and cat:
-            subcat, _ = Subcategory.objects.get_or_create(
-                category=cat,
-                name=p.subcategory.strip(),
-                defaults={"is_active": True}
-            )
-            p.subcategory_ref = subcat
+        if active_cat is None:
+            cat_name = str(p.category or "").strip()
+            if cat_name:
+                active_cat = Category.objects.filter(name__iexact=cat_name).order_by("id").first()
+                if active_cat is None:
+                    active_cat, _ = Category.objects.get_or_create(
+                        name=cat_name,
+                        defaults={"is_active": True},
+                    )
+                p.category_ref = active_cat
+                dirty_fields.append("category_ref")
 
-        if not p.original_price or p.original_price <= 0:
+        if p.subcategory_ref_id is None and active_cat is not None:
+            sub_name = str(p.subcategory or "").strip()
+            if sub_name:
+                subcat = Subcategory.objects.filter(category=active_cat, name__iexact=sub_name).order_by("id").first()
+                if subcat is None:
+                    subcat, _ = Subcategory.objects.get_or_create(
+                        category=active_cat,
+                        name=sub_name,
+                        defaults={"is_active": True},
+                    )
+                p.subcategory_ref = subcat
+                dirty_fields.append("subcategory_ref")
+
+        if p.original_price is None or p.original_price <= 0:
             p.original_price = p.price
+            dirty_fields.append("original_price")
 
-        p.save(update_fields=["category_ref", "subcategory_ref", "original_price"])
-        synced_products += 1
+        if dirty_fields:
+            p.save(update_fields=dirty_fields)
+            synced_products += 1
 
-    print(f"Synced {synced_products} existing products to Category and Subcategory!")
+    print(f"Delta-synced {synced_products} products (existing valid references & positive MRPs preserved)!")
     print(f"Total Categories in DB: {Category.objects.count()}")
     print(f"Total Subcategories in DB: {Subcategory.objects.count()}")
 

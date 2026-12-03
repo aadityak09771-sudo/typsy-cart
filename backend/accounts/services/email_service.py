@@ -1,6 +1,8 @@
 import os
+import sys
 import logging
 from django.conf import settings
+from django.utils.html import escape as html_escape
 import resend
 
 logger = logging.getLogger(__name__)
@@ -104,46 +106,257 @@ If you did not request this code, you can safely ignore this email.
 """
 
 
+DEFAULT_VERIFIED_FROM_EMAIL = "TipsyCart <noreply@tipsycart.in>"
+DEFAULT_SUPPORT_EMAIL = "support@tipsycart.in"
+
+
+def _is_test_email_suppressed() -> bool:
+    """Suppress live external Resend calls during automated tests unless explicitly un-suppressed for mocked tests."""
+    env_flag = os.getenv("TIPSYCART_SUPPRESS_TEST_EMAILS", "").strip().lower()
+    if env_flag == "false":
+        return False
+    if env_flag == "true":
+        return True
+    if hasattr(settings, "SUPPRESS_TEST_EMAILS"):
+        return bool(settings.SUPPRESS_TEST_EMAILS)
+    return "test" in sys.argv
+
+
+def _get_from_email() -> str:
+    raw = str(getattr(settings, "DEFAULT_FROM_EMAIL", "") or os.getenv("DEFAULT_FROM_EMAIL", "")).strip()
+    if not raw or "onboarding@resend.dev" in raw.lower():
+        return DEFAULT_VERIFIED_FROM_EMAIL
+    return raw
+
+
+def _get_support_email() -> str:
+    return (
+        str(getattr(settings, "SUPPORT_EMAIL", "") or os.getenv("SUPPORT_EMAIL", "") or DEFAULT_SUPPORT_EMAIL).strip()
+        or DEFAULT_SUPPORT_EMAIL
+    )
+
+
+def _get_contact_recipient_email() -> str:
+    return (
+        str(
+            getattr(settings, "CONTACT_RECIPIENT_EMAIL", "")
+            or os.getenv("CONTACT_RECIPIENT_EMAIL", "")
+            or _get_support_email()
+        ).strip()
+        or DEFAULT_SUPPORT_EMAIL
+    )
+
+
+def _clean_single_line(value: str) -> str:
+    """Strip CR/LF characters to prevent header or subject line injection."""
+    return " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())
+
+
+def _dispatch_resend_email(params: dict, context_label: str, safe_failure_message: str) -> tuple[bool, str]:
+    """
+    Dispatch a Resend transactional email safely.
+    Never exposes API keys, personal addresses, or raw provider exception text to callers/browsers.
+    """
+    if _is_test_email_suppressed():
+        logger.info("Test mode: suppressed live Resend email dispatch (%s)", context_label)
+        return True, "test-suppressed"
+
+    api_key = getattr(settings, "RESEND_API_KEY", "") or os.getenv("RESEND_API_KEY", "")
+    if not api_key:
+        logger.error("Resend email skipped (%s): RESEND_API_KEY is not configured.", context_label)
+        return False, safe_failure_message
+
+    resend.api_key = api_key
+    try:
+        response = resend.Emails.send(params)
+        message_id = response.get("id") if isinstance(response, dict) else getattr(response, "id", None)
+        logger.info("Sent %s email via Resend (id=%s)", context_label, message_id)
+        return True, str(message_id or "sent")
+    except Exception as exc:
+        logger.error("Resend email dispatch failed (%s): %s", context_label, type(exc).__name__)
+        logger.debug("Resend dispatch diagnostic (%s): %s", context_label, exc)
+        return False, safe_failure_message
+
+
 def send_otp_email(to_email: str, otp: str, purpose: str) -> tuple[bool, str]:
     """
     Sends a branded 6-digit OTP email via official Resend API.
-    Returns (True, message_id) on success, or (False, error_description) on failure.
-    Never exposes API keys or sensitive secrets.
+    Returns (True, message_id) on success, or (False, safe_error_description) on failure.
+    Never exposes API keys, personal addresses, or raw provider exceptions.
     """
-    api_key = getattr(settings, "RESEND_API_KEY", "") or os.getenv("RESEND_API_KEY", "")
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "") or os.getenv("DEFAULT_FROM_EMAIL", "onboarding@resend.dev")
+    clean_email = _clean_single_line(to_email).lower()
+    if not clean_email:
+        return False, "A valid email address is required."
 
-    if not api_key:
-        error_msg = "Resend API key is not configured in backend environment."
-        logger.error(error_msg)
-        return False, error_msg
-
-    resend.api_key = api_key
-
+    from_email = _get_from_email()
+    support_email = _get_support_email()
     subject = PURPOSE_TITLES.get(purpose, "Your TipsyCart Verification Code")
     html_content = build_otp_email_html(otp, purpose, expiry_minutes=5)
     text_content = build_otp_email_text(otp, purpose, expiry_minutes=5)
 
     params: resend.Emails.SendParams = {
         "from": from_email,
-        "to": [to_email.strip().lower()],
+        "to": [clean_email],
+        "reply_to": [support_email],
         "subject": subject,
         "html": html_content,
         "text": text_content,
     }
+    return _dispatch_resend_email(
+        params=params,
+        context_label=f"otp:{purpose}",
+        safe_failure_message=(
+            f"Unable to deliver the verification code right now. Please try again in a moment or email {support_email}."
+        ),
+    )
 
-    try:
-        response = resend.Emails.send(params)
-        message_id = response.get("id") if isinstance(response, dict) else getattr(response, "id", None)
-        logger.info(f"Successfully sent OTP email via Resend to {to_email} (purpose: {purpose}, id: {message_id})")
-        return True, str(message_id or "sent")
-    except Exception as exc:
-        err_str = str(exc)
-        logger.error(f"Resend email dispatch error for {to_email}: {err_str}")
-        # User-friendly explanation for Resend's free tier domain restriction
-        if "testing emails" in err_str.lower() or "verify a domain" in err_str.lower():
-            return False, (
-                "Resend Test Mode: Emails can currently only be sent to your registered Resend account email (aadityak09771@gmail.com). "
-                "To send OTPs to any customer or other email addresses, please verify your custom domain at resend.com/domains."
-            )
-        return False, f"Failed to deliver verification email: {err_str}"
+
+def send_portal_invitation_email(
+    to_email: str,
+    recipient_name: str,
+    portal_type: str,
+    setup_url: str,
+    role_or_shop: str = "",
+) -> tuple[bool, str]:
+    """
+    Send a secure Staff/Vendor account invitation & password-setup link via Resend.
+    Suppresses live external network dispatch during automated Django test runs.
+    """
+    clean_email = _clean_single_line(to_email).lower()
+    if not clean_email:
+        return False, "No email address provided for invitation."
+
+    from_email = _get_from_email()
+    support_email = _get_support_email()
+
+    label = "Vendor Portal" if portal_type == "vendor" else "Staff Portal"
+    safe_name = html_escape(recipient_name or "Partner")
+    safe_context = html_escape(role_or_shop or "TipsyCart Operations")
+    safe_url = html_escape(setup_url)
+    subject = f"Set Up Your TipsyCart {label} Account"
+
+    html_content = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{subject}</title></head>
+<body style="margin:0;padding:24px;background:#fff7fa;font-family:Segoe UI,Roboto,Arial,sans-serif;color:#1e293b;">
+  <div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #f7e3ec;border-radius:16px;padding:28px;">
+    <h1 style="margin:0 0 8px;color:#a51655;font-size:22px;">TipsyCart {label}</h1>
+    <p style="margin:0 0 16px;font-size:14px;color:#475569;">Hello {safe_name},</p>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;">
+      An administrator has invited you to the TipsyCart <strong>{label}</strong> ({safe_context}).
+      Click the button below to choose your own secure password (valid for 48 hours):
+    </p>
+    <p style="text-align:center;margin:24px 0;">
+      <a href="{safe_url}" style="background:#a51655;color:#fff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:700;display:inline-block;">
+        Set Your Password
+      </a>
+    </p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;">Direct link: {safe_url}</p>
+    <p style="font-size:12px;color:#94a3b8;margin-top:20px;">
+      This link can only be used once. Never share it with anyone. For assistance, reply to {html_escape(support_email)}.
+    </p>
+  </div>
+</body>
+</html>"""
+
+    text_content = (
+        f"Hello {_clean_single_line(recipient_name or 'Partner')},\n\n"
+        f"You have been invited to the TipsyCart {label} ({_clean_single_line(role_or_shop or 'TipsyCart')}).\n"
+        f"Use this single-use link within 48 hours to set your password:\n{setup_url}\n\n"
+        f"Need help? Contact {support_email}.\n"
+        "TipsyCart Team"
+    )
+
+    return _dispatch_resend_email(
+        params={
+            "from": from_email,
+            "to": [clean_email],
+            "reply_to": [support_email],
+            "subject": subject,
+            "html": html_content,
+            "text": text_content,
+        },
+        context_label=f"portal_invite:{portal_type}",
+        safe_failure_message="Unable to send invitation email right now. Please check email configuration and retry.",
+    )
+
+
+def send_contact_support_email(
+    name: str,
+    customer_email: str,
+    topic: str,
+    message: str,
+    topic_label: str = "",
+) -> tuple[bool, str]:
+    """
+    Send a customer Contact Us inquiry to TipsyCart support via Resend.
+    Sets customer_email as reply_to so support can reply directly to the customer.
+    """
+    clean_name = _clean_single_line(name)
+    clean_customer_email = _clean_single_line(customer_email).lower()
+    clean_topic = _clean_single_line(topic_label or topic or "General Inquiry")
+    clean_message = str(message or "").strip()
+
+    from_email = _get_from_email()
+    recipient_email = _get_contact_recipient_email()
+
+    subject = f"[TipsyCart Contact] {clean_topic} — {clean_name}"[:160]
+
+    safe_name = html_escape(clean_name)
+    safe_email = html_escape(clean_customer_email)
+    safe_topic = html_escape(clean_topic)
+    safe_message_html = html_escape(clean_message).replace("\n", "<br>")
+
+    html_content = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{html_escape(subject)}</title></head>
+<body style="margin:0;padding:24px;background:#fff7fa;font-family:Segoe UI,Roboto,Arial,sans-serif;color:#1e293b;">
+  <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #f7e3ec;border-radius:16px;padding:28px;">
+    <h1 style="margin:0 0 6px;color:#a51655;font-size:20px;">New TipsyCart Customer Inquiry</h1>
+    <p style="margin:0 0 20px;font-size:13px;color:#64748b;">Submitted via https://tipsycart.in/contact/</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="border-collapse:collapse;font-size:14px;margin-bottom:18px;">
+      <tr>
+        <td style="width:130px;font-weight:700;color:#475569;border-bottom:1px solid #f1f5f9;">Name</td>
+        <td style="border-bottom:1px solid #f1f5f9;">{safe_name}</td>
+      </tr>
+      <tr>
+        <td style="font-weight:700;color:#475569;border-bottom:1px solid #f1f5f9;">Customer Email</td>
+        <td style="border-bottom:1px solid #f1f5f9;"><a href="mailto:{safe_email}" style="color:#a51655;">{safe_email}</a></td>
+      </tr>
+      <tr>
+        <td style="font-weight:700;color:#475569;border-bottom:1px solid #f1f5f9;">Topic</td>
+        <td style="border-bottom:1px solid #f1f5f9;">{safe_topic}</td>
+      </tr>
+    </table>
+    <div style="background:#fdf2f8;border:1px solid #fbcfe8;border-radius:12px;padding:16px;">
+      <p style="margin:0 0 8px;font-size:12px;font-weight:700;color:#9d174d;text-transform:uppercase;letter-spacing:0.5px;">Message</p>
+      <div style="font-size:14px;line-height:1.6;color:#30242c;">{safe_message_html}</div>
+    </div>
+  </div>
+</body>
+</html>"""
+
+    text_content = (
+        "New TipsyCart Customer Inquiry\n"
+        "==============================\n"
+        f"Name: {clean_name}\n"
+        f"Customer Email: {clean_customer_email}\n"
+        f"Topic: {clean_topic}\n\n"
+        "Message:\n"
+        f"{clean_message}\n"
+    )
+
+    return _dispatch_resend_email(
+        params={
+            "from": from_email,
+            "to": [recipient_email],
+            "reply_to": [clean_customer_email],
+            "subject": subject,
+            "html": html_content,
+            "text": text_content,
+        },
+        context_label="contact_support",
+        safe_failure_message=(
+            f"We could not send your message right now. Please try again shortly or email {_get_support_email()}."
+        ),
+    )

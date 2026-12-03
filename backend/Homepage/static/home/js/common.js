@@ -572,19 +572,37 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
 
+        // Rotating multilingual/local search placeholder hints (never modifies input value)
+        const placeholderExamples = [
+            "Search for 'Fresh Onion / प्याज'...",
+            "Search for 'Potato / आलू / Aloo'...",
+            "Search for 'Tomato / टमाटर'...",
+            "Search for 'Milk / दूध / Dudh'...",
+            "Search for 'Rice / चावल / Chawal'..."
+        ];
+        let phIdx = 0;
+        if (!navSearchInput.value) {
+            setInterval(() => {
+                if (document.activeElement !== navSearchInput && !navSearchInput.value) {
+                    phIdx = (phIdx + 1) % placeholderExamples.length;
+                    navSearchInput.setAttribute("placeholder", placeholderExamples[phIdx]);
+                }
+            }, 3400);
+        }
+
         navSearchInput.addEventListener("input", (e) => {
             const query = e.target.value.trim();
             updateClearButton();
             clearTimeout(debounceTimer);
 
-            if (query.length < 1) {
+            if (query.length < 2) {
                 closeSearchDropdown();
                 return;
             }
 
             debounceTimer = setTimeout(() => {
                 fetchSearchResults(query);
-            }, 240);
+            }, 280);
         });
 
         navSearchInput.addEventListener("focus", () => {
@@ -1107,4 +1125,274 @@ document.addEventListener("DOMContentLoaded", () => {
     window.syncAllCardSteppers = syncAllCardSteppers;
     window.syncCardStepper = syncCardStepper;
     window.navigateSlider = navigateSlider;
+
+    // ---------------------------------------------------------------------
+    // CUSTOMER WISHLIST (HEARTS ON CARDS, DETAIL PAGE, WISHLIST PAGE & NAVBAR)
+    // ---------------------------------------------------------------------
+    function getCookieValue(name) {
+        const cookieStr = document.cookie || "";
+        const parts = cookieStr.split(";");
+        for (let i = 0; i < parts.length; i++) {
+            const pair = parts[i].trim();
+            if (pair.startsWith(name + "=")) {
+                return decodeURIComponent(pair.slice(name.length + 1));
+            }
+        }
+        return "";
+    }
+
+    function getWishlistSet() {
+        const raw = Array.isArray(window.TIPSYCART_WISHLIST_IDS) ? window.TIPSYCART_WISHLIST_IDS : [];
+        return new Set(raw.map(v => String(v)));
+    }
+
+    function updateWishlistBadge(count) {
+        const badge = document.getElementById("nav-wishlist-badge");
+        if (badge && typeof count === "number") {
+            badge.textContent = String(count);
+        }
+    }
+
+    function syncWishlistButtons(container = document) {
+        const wlSet = getWishlistSet();
+        container.querySelectorAll(".tc-wishlist-btn[data-wishlist-product-id]").forEach(btn => {
+            const pid = String(btn.dataset.wishlistProductId || "");
+            const active = wlSet.has(pid);
+            btn.classList.toggle("is-wishlisted", active);
+            const heartSpan = btn.querySelector(".tc-wl-heart");
+            const textSpan = btn.querySelector(".tc-wl-text");
+            if (heartSpan) {
+                heartSpan.textContent = active ? "♥" : "♡";
+            } else {
+                btn.textContent = active ? "♥" : "♡";
+            }
+            if (textSpan) {
+                textSpan.textContent = active ? "Saved" : "Wishlist";
+            }
+        });
+    }
+
+    document.addEventListener("click", async (e) => {
+        const wlBtn = e.target.closest(".tc-wishlist-btn");
+        if (!wlBtn) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (!window.TIPSYCART_IS_AUTHENTICATED) {
+            const nextPath = encodeURIComponent(window.location.pathname + window.location.search);
+            window.location.href = `/login/?next=${nextPath}`;
+            return;
+        }
+
+        const pid = wlBtn.dataset.wishlistProductId;
+        const itemId = wlBtn.dataset.wishlistItemId;
+        const csrfToken = getCookieValue("csrftoken");
+
+        try {
+            let res;
+            if (wlBtn.classList.contains("tc-wishlist-remove-btn") && itemId) {
+                res = await fetch(`/api/customer/wishlist/${itemId}/`, {
+                    method: "DELETE",
+                    headers: { "X-CSRFToken": csrfToken },
+                });
+            } else {
+                res = await fetch("/api/customer/wishlist/toggle/", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRFToken": csrfToken,
+                    },
+                    body: JSON.stringify({ product_id: Number(pid) }),
+                });
+            }
+
+            if (res.status === 401 || res.status === 403) {
+                const nextPath = encodeURIComponent(window.location.pathname + window.location.search);
+                window.location.href = `/login/?next=${nextPath}`;
+                return;
+            }
+            if (!res.ok) return;
+
+            const data = await res.json();
+            const wlSet = getWishlistSet();
+            if (wlBtn.classList.contains("tc-wishlist-remove-btn")) {
+                wlSet.delete(String(pid));
+                const cardRow = wlBtn.closest("[data-wishlist-row]");
+                if (cardRow) cardRow.remove();
+            } else if (data.in_wishlist) {
+                wlSet.add(String(pid));
+            } else {
+                wlSet.delete(String(pid));
+            }
+            window.TIPSYCART_WISHLIST_IDS = Array.from(wlSet).map(v => Number(v));
+            syncWishlistButtons();
+            if (typeof data.count === "number") {
+                updateWishlistBadge(data.count);
+            }
+        } catch (err) {
+            console.warn("TipsyCart wishlist request error:", err);
+        }
+    });
+
+    syncWishlistButtons();
+    window.syncWishlistButtons = syncWishlistButtons;
+
+    // ---------------------------------------------------------------------
+    // LOCATION SELECTOR MODAL (CONSENT-GATED GPS + MANUAL + SAVED ADDRESSES)
+    // ---------------------------------------------------------------------
+    const locBtn = document.getElementById("nav-location-btn");
+    const locModal = document.getElementById("tc-location-modal");
+    const locCloseBtn = document.getElementById("tc-loc-close-btn");
+    const locGpsBtn = document.getElementById("tc-loc-gps-btn");
+    const locStatus = document.getElementById("tc-loc-status");
+    const locManualForm = document.getElementById("tc-loc-manual-form");
+    const locLatInput = document.getElementById("tc-loc-lat");
+    const locLngInput = document.getElementById("tc-loc-lng");
+    const locOsmLink = document.getElementById("tc-loc-osm-link");
+    const locLabelSpan = document.getElementById("nav-location-label");
+    const savedAddressesList = document.getElementById("tc-saved-addresses-list");
+
+    function updateOsmLinkPreview() {
+        if (!locOsmLink || !locLatInput || !locLngInput) return;
+        const lat = locLatInput.value.trim();
+        const lng = locLngInput.value.trim();
+        if (lat && lng) {
+            locOsmLink.href = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(lat)}&mlon=${encodeURIComponent(lng)}#map=16/${encodeURIComponent(lat)}/${encodeURIComponent(lng)}`;
+        }
+    }
+
+    async function loadSavedAddressesIntoModal() {
+        if (!savedAddressesList || !window.TIPSYCART_IS_AUTHENTICATED) return;
+        try {
+            const res = await fetch("/api/customer/addresses/", { credentials: "same-origin" });
+            if (!res.ok) return;
+            const data = await res.json();
+            const addrs = Array.isArray(data.addresses) ? data.addresses : [];
+            if (!addrs.length) {
+                savedAddressesList.innerHTML = "<div style='font-size:12px;color:#64748b;'>No saved addresses yet.</div>";
+                return;
+            }
+            savedAddressesList.innerHTML = addrs.map(a => `
+                <div class="tc-saved-addr-card">
+                    <div>
+                        <strong>${escapeHtml(a.label)}: ${escapeHtml(a.full_name)}</strong><br>
+                        <span>${escapeHtml(a.address_line)}, ${escapeHtml(a.city)} - ${escapeHtml(a.pincode)}</span>
+                    </div>
+                    <button type="button" class="tc-loc-apply-btn tc-use-saved-addr" data-address-id="${a.id}" style="padding:6px 10px;font-size:11.5px;">Use</button>
+                </div>
+            `).join("");
+        } catch (err) {
+            console.warn("Could not load saved addresses:", err);
+        }
+    }
+
+    if (locBtn && locModal) {
+        locBtn.addEventListener("click", () => {
+            locModal.style.display = "flex";
+            updateOsmLinkPreview();
+            loadSavedAddressesIntoModal();
+        });
+        if (locCloseBtn) {
+            locCloseBtn.addEventListener("click", () => {
+                locModal.style.display = "none";
+            });
+        }
+        locModal.addEventListener("click", (e) => {
+            if (e.target === locModal) locModal.style.display = "none";
+        });
+        if (locLatInput) locLatInput.addEventListener("input", updateOsmLinkPreview);
+        if (locLngInput) locLngInput.addEventListener("input", updateOsmLinkPreview);
+
+        if (locGpsBtn) {
+            locGpsBtn.addEventListener("click", () => {
+                if (!navigator.geolocation) {
+                    if (locStatus) locStatus.textContent = "Browser geolocation is unavailable on this device.";
+                    return;
+                }
+                if (locStatus) locStatus.textContent = "Requesting browser location permission...";
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        const lat = pos.coords.latitude.toFixed(6);
+                        const lng = pos.coords.longitude.toFixed(6);
+                        if (locLatInput) locLatInput.value = lat;
+                        if (locLngInput) locLngInput.value = lng;
+                        updateOsmLinkPreview();
+                        if (locStatus) locStatus.textContent = `Pinned GPS coordinates: ${lat}, ${lng}. Click Save to apply.`;
+                    },
+                    () => {
+                        if (locStatus) locStatus.textContent = "Location permission was denied or unavailable. You can enter your address manually.";
+                    },
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+                );
+            });
+        }
+
+        if (savedAddressesList) {
+            savedAddressesList.addEventListener("click", async (e) => {
+                const useBtn = e.target.closest(".tc-use-saved-addr");
+                if (!useBtn) return;
+                const addrId = Number(useBtn.dataset.addressId);
+                try {
+                    const res = await fetch("/api/location/select/", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "X-CSRFToken": getCookieValue("csrftoken"),
+                        },
+                        body: JSON.stringify({ address_id: addrId }),
+                    });
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    if (locLabelSpan && data.location) {
+                        locLabelSpan.textContent = data.location.display || "Kanpur, UP";
+                    }
+                    locModal.style.display = "none";
+                    window.dispatchEvent(new CustomEvent("tipsy:locationUpdated", { detail: data.location }));
+                } catch (err) {
+                    console.warn("Location select error:", err);
+                }
+            });
+        }
+
+        if (locManualForm) {
+            locManualForm.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const cityVal = (document.getElementById("tc-loc-city")?.value || "Kanpur").trim();
+                const pincodeVal = (document.getElementById("tc-loc-pincode")?.value || "").trim();
+                const addrVal = (document.getElementById("tc-loc-address")?.value || "").trim();
+                const latVal = (locLatInput?.value || "").trim();
+                const lngVal = (locLngInput?.value || "").trim();
+                try {
+                    const res = await fetch("/api/location/select/", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "X-CSRFToken": getCookieValue("csrftoken"),
+                        },
+                        body: JSON.stringify({
+                            city: cityVal,
+                            state: "Uttar Pradesh",
+                            pincode: pincodeVal,
+                            address_line: addrVal,
+                            latitude: latVal || null,
+                            longitude: lngVal || null,
+                        }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        if (locStatus) locStatus.textContent = data.error || "Could not update location.";
+                        return;
+                    }
+                    if (locLabelSpan && data.location) {
+                        locLabelSpan.textContent = data.location.display || cityVal;
+                    }
+                    locModal.style.display = "none";
+                    window.dispatchEvent(new CustomEvent("tipsy:locationUpdated", { detail: data.location }));
+                } catch (err) {
+                    if (locStatus) locStatus.textContent = "Could not update delivery location.";
+                }
+            });
+        }
+    }
 });

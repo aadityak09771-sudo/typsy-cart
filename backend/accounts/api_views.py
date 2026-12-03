@@ -1,5 +1,7 @@
 
 from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from rest_framework import status
 from rest_framework.views import APIView
@@ -10,6 +12,11 @@ from rest_framework.authtoken.models import Token
 
 from orders.models import Order
 from .models import PushDevice
+from .services.auth_security import (
+    check_login_security_state,
+    clear_login_security_state,
+    record_login_failure,
+)
 
 User = get_user_model()
 
@@ -32,11 +39,13 @@ class RegisterAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if len(password) < 8:
+        try:
+            validate_password(password)
+        except ValidationError as exc:
             return Response(
                 {
                     "success": False,
-                    "message": "Password must contain at least 8 characters."
+                    "message": " ".join(exc.messages),
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -103,6 +112,16 @@ class LoginAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        sec = check_login_security_state("customer_api", request, username)
+        if sec["locked"]:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Too many failed login attempts. Please wait 15 minutes before trying again.",
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         user = authenticate(
             request=request,
             username=username,
@@ -110,6 +129,7 @@ class LoginAPIView(APIView):
         )
 
         if user is None:
+            record_login_failure("customer_api", request, username)
             return Response(
                 {
                     "success": False,
@@ -117,6 +137,8 @@ class LoginAPIView(APIView):
                 },
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+
+        clear_login_security_state("customer_api", request, username)
 
         token, _ = Token.objects.get_or_create(user=user)
 

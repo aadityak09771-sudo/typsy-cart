@@ -97,6 +97,18 @@ def validate_delivery_details(data):
     if not re.fullmatch(r"[0-9]{6}", values["pincode"]):
         return None, "Enter a valid 6-digit PIN code."
 
+    raw_lat = data.get("delivery_latitude") if "delivery_latitude" in data else data.get("latitude")
+    raw_lng = data.get("delivery_longitude") if "delivery_longitude" in data else data.get("longitude")
+    if raw_lat not in (None, "") or raw_lng not in (None, ""):
+        from django.core.exceptions import ValidationError
+        from accounts.models import validate_lat_lng_pair
+        try:
+            lat, lng = validate_lat_lng_pair(raw_lat, raw_lng)
+        except ValidationError as exc:
+            return None, exc.messages[0]
+        values["delivery_latitude"] = lat
+        values["delivery_longitude"] = lng
+
     return values, None
 
 
@@ -233,6 +245,8 @@ def products_json(request):
                 "unit_type": product.unit_type,
                 "unit": product.unit or "",
                 "unit_value": str(product.unit_value) if product.unit_value is not None else "",
+                "pack_size": product.display_pack_label,
+                "pieces_count": product.pieces_count,
                 "unit_selector_label": product.unit_selector_label,
                 "price": str(product.min_price if is_var else product.price),
                 "original_price": str(product.original_price or product.price),
@@ -701,6 +715,17 @@ def place_order(request):
     if error:
         return JsonResponse({"error": error}, status=400)
 
+    raw_addr_id = data.get("delivery_address_id") or data.get("saved_address_id")
+    if raw_addr_id not in (None, ""):
+        from accounts.models import CustomerAddress
+        addr_obj = CustomerAddress.objects.filter(pk=raw_addr_id, user=request.user).first()
+        if addr_obj is None:
+            return JsonResponse({"error": "Selected saved address was not found."}, status=404)
+        delivery["delivery_address_ref"] = addr_obj
+        if "delivery_latitude" not in delivery and addr_obj.latitude is not None and addr_obj.longitude is not None:
+            delivery["delivery_latitude"] = addr_obj.latitude
+            delivery["delivery_longitude"] = addr_obj.longitude
+
     raw_coupon_input = data.get("coupon_codes") if "coupon_codes" in data else data.get("coupon_code", "")
     if has_non_empty_coupon_input(raw_coupon_input):
         allowed, rl_error = check_coupon_rate_limit(request, user=request.user, scope="checkout")
@@ -925,6 +950,17 @@ def mobile_place_order(request):
     if error:
         return JsonResponse({"error": error}, status=400)
 
+    raw_addr_id = data.get("delivery_address_id") or data.get("saved_address_id")
+    if raw_addr_id not in (None, ""):
+        from accounts.models import CustomerAddress
+        addr_obj = CustomerAddress.objects.filter(pk=raw_addr_id, user=request.user).first()
+        if addr_obj is None:
+            return JsonResponse({"error": "Selected saved address was not found."}, status=404)
+        delivery["delivery_address_ref"] = addr_obj
+        if "delivery_latitude" not in delivery and addr_obj.latitude is not None and addr_obj.longitude is not None:
+            delivery["delivery_latitude"] = addr_obj.latitude
+            delivery["delivery_longitude"] = addr_obj.longitude
+
     requested_items, error = validate_mobile_order_items(
         data.get("items")
     )
@@ -1121,6 +1157,17 @@ def guest_place_order(request):
 
     if error:
         return JsonResponse({"error": error}, status=400)
+
+    raw_addr_id = data.get("delivery_address_id") or data.get("saved_address_id")
+    if raw_addr_id not in (None, ""):
+        from accounts.models import CustomerAddress
+        addr_obj = CustomerAddress.objects.filter(pk=raw_addr_id, user=request.user).first()
+        if addr_obj is None:
+            return JsonResponse({"error": "Selected saved address was not found."}, status=404)
+        delivery["delivery_address_ref"] = addr_obj
+        if "delivery_latitude" not in delivery and addr_obj.latitude is not None and addr_obj.longitude is not None:
+            delivery["delivery_latitude"] = addr_obj.latitude
+            delivery["delivery_longitude"] = addr_obj.longitude
 
     requested_items, error = validate_mobile_order_items(
         data.get("items")
@@ -1368,6 +1415,8 @@ def cancel_order(request, order_id):
             assignment.save(
                 update_fields=["status", "updated_at"]
             )
+            from delivery.tracking_service import stop_location_sharing_if_idle
+            stop_location_sharing_if_idle(assignment.partner, clear_terminal_assignment=assignment)
 
     messages.success(
         request,
@@ -1385,136 +1434,17 @@ def search_autocomplete(request):
     Returns top matching products with thumbnail, pricing, and availability.
     """
     query = request.GET.get("q", "").strip()
-    if not query or len(query) < 1:
+    if not query or len(query) < 2:
         return JsonResponse({"results": [], "query": query, "total": 0})
 
     try:
-        import difflib
         from urllib.parse import quote
-        from django.db.models import Q
-        words = query.split()
-        q_filter = Q()
-        for w in words[:4]:
-            q_filter &= (
-                Q(name__icontains=w) |
-                Q(brand__icontains=w) |
-                Q(category__icontains=w) |
-                Q(subcategory__icontains=w) |
-                Q(category_ref__name__icontains=w) |
-                Q(subcategory_ref__name__icontains=w) |
-                Q(product_number__icontains=w) |
-                Q(description__icontains=w) |
-                Q(variants__sku__icontains=w) |
-                Q(variants__variant_name__icontains=w) |
-                Q(colours__name__icontains=w) |
-                Q(colours__color_master__name__icontains=w)
-            )
+        from products.search_service import execute_smart_search
 
-        products = list(Product.objects.filter(
-            q_filter,
-            is_active=True,
-            approval_status="approved",
-        ).select_related(
-            "category_ref", "subcategory_ref"
-        ).prefetch_related(
-            "gallery_images",
-            "variants",
-            "colours",
-            "colours__images",
-        ).distinct()[:10])
-
-        did_you_mean = ""
-        # Typo tolerance: if 0 products found, check close matches in catalog vocabulary
-        if not products:
-            catalog_words = set()
-            for row in Product.objects.filter(is_active=True, approval_status="approved").values_list("name", "category", "subcategory", "brand"):
-                for field in row:
-                    if field:
-                        for token in str(field).lower().split():
-                            clean = "".join(ch for ch in token if ch.isalnum())
-                            if len(clean) >= 3:
-                                catalog_words.add(clean)
-            for cat_name in Category.objects.filter(is_active=True).values_list("name", flat=True):
-                if cat_name:
-                    for token in str(cat_name).lower().split():
-                        clean = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean) >= 3:
-                            catalog_words.add(clean)
-            for sub_name in Subcategory.objects.filter(is_active=True).values_list("name", flat=True):
-                if sub_name:
-                    for token in str(sub_name).lower().split():
-                        clean = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean) >= 3:
-                            catalog_words.add(clean)
-            for col_name in ProductColour.objects.filter(is_active=True).values_list("name", flat=True):
-                if col_name:
-                    for token in str(col_name).lower().split():
-                        clean = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean) >= 3:
-                            catalog_words.add(clean)
-            for cm_name in ColorMaster.objects.filter(is_active=True).values_list("name", flat=True):
-                if cm_name:
-                    for token in str(cm_name).lower().split():
-                        clean = "".join(ch for ch in token if ch.isalnum())
-                        if len(clean) >= 3:
-                            catalog_words.add(clean)
-
-            corrected = []
-            has_correction = False
-            for w in words[:4]:
-                w_clean = "".join(ch for ch in w.lower() if ch.isalnum())
-                if not w_clean:
-                    continue
-                matches = difflib.get_close_matches(w_clean, catalog_words, n=1, cutoff=0.55)
-                if matches and matches[0] != w_clean:
-                    corrected.append(matches[0])
-                    has_correction = True
-                else:
-                    corrected.append(w_clean)
-
-            if has_correction and corrected:
-                corr_filter = Q()
-                for cw in corrected:
-                    corr_filter &= (
-                        Q(name__icontains=cw) |
-                        Q(brand__icontains=cw) |
-                        Q(category__icontains=cw) |
-                        Q(subcategory__icontains=cw) |
-                        Q(colours__name__icontains=cw)
-                    )
-                products = list(Product.objects.filter(
-                    corr_filter,
-                    is_active=True,
-                    approval_status="approved",
-                ).select_related(
-                    "category_ref", "subcategory_ref"
-                ).prefetch_related(
-                    "gallery_images", "variants", "colours", "colours__images"
-                ).distinct()[:10])
-                if products:
-                    did_you_mean = " ".join(corrected)
-
-            # Category Fallback if still no products found
-            if not products:
-                q_lower = query.lower()
-                matched_cat = None
-                for cat in Category.objects.filter(is_active=True):
-                    c_name_lower = cat.name.lower()
-                    if c_name_lower in q_lower or any(difflib.get_close_matches(w, c_name_lower.split(), cutoff=0.6) for w in q_lower.split()):
-                        matched_cat = cat
-                        break
-                if not matched_cat:
-                    for sub in Subcategory.objects.filter(is_active=True).select_related("category"):
-                        s_name_lower = sub.name.lower()
-                        if s_name_lower in q_lower or any(difflib.get_close_matches(w, s_name_lower.split(), cutoff=0.6) for w in q_lower.split()):
-                            matched_cat = sub.category
-                            break
-                if matched_cat:
-                    products = list(Product.objects.filter(
-                        Q(category_ref=matched_cat) | Q(category__iexact=matched_cat.name),
-                        is_active=True,
-                        approval_status="approved",
-                    ).select_related("category_ref", "subcategory_ref").prefetch_related("colours")[:8])
+        category_slug = request.GET.get("category", "").strip().lower()
+        search_out = execute_smart_search(query, category_slug=category_slug, limit=10)
+        products = search_out["products"]
+        did_you_mean = search_out["did_you_mean"] or search_out["matched_synonym"]
 
         results = []
         for p in products:
@@ -1542,6 +1472,7 @@ def search_autocomplete(request):
                 "brand": p.brand or "",
                 "category": p.category or (p.category_ref.name if p.category_ref else ""),
                 "subcategory": p.subcategory or (p.subcategory_ref.name if p.subcategory_ref else ""),
+                "pack_size": p.display_pack_label,
                 "price": str(p_price),
                 "original_price": str(p.original_price or p.price),
                 "price_range_display": p.price_range_display,
@@ -1563,6 +1494,8 @@ def search_autocomplete(request):
             "results": results,
             "query": query,
             "did_you_mean": did_you_mean,
+            "match_tier": search_out["match_tier"],
+            "helpful_suggestions": search_out["helpful_suggestions"],
             "total": len(results),
         })
     except Exception as e:

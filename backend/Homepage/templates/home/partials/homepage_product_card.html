@@ -12,15 +12,31 @@
         {% if p.has_discount and p.discount_percentage > 0 %}
             <span class="tc-card-discount-badge">{{ p.discount_percentage }}% OFF</span>
         {% endif %}
+        <button
+            type="button"
+            class="tc-wishlist-btn {% if p.id in wishlist_product_ids %}is-wishlisted{% endif %}"
+            data-wishlist-product-id="{{ p.id }}"
+            aria-label="Save {{ p.name }} to wishlist"
+            title="Save to Wishlist"
+        >{% if p.id in wishlist_product_ids %}♥{% else %}♡{% endif %}</button>
         <div class="tc-card-img-box">
             <a href="{{ p.detail_url }}" title="{{ p.name }}">
                 <img src="{{ p.image_url }}" alt="{{ p.name }} — {{ p.category|default:'TipsyCart Kanpur' }}" width="190" height="190" class="tc-card-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/cat-daily-essentials.jpg' %}';">
             </a>
         </div>
         <div class="tc-card-content">
+            {% if p.brand %}
+                <div class="tc-card-brand-label">{{ p.brand }}</div>
+            {% endif %}
             <a href="{{ p.detail_url }}" class="tc-card-title" title="{{ p.name }}">{{ p.name }}</a>
             {% if not p.is_variable or not p.variants %}
-                {% if p.unit %}<div class="tc-card-unit">{{ p.unit }}</div>{% endif %}
+                {% if p.pack_size or p.unit or p.pieces_count %}
+                    <div class="tc-card-unit">
+                        {{ p.pack_size|default:p.unit }}{% if p.pack_size or p.unit %}{% if p.pieces_count %} • {% endif %}{% endif %}{% if p.pieces_count %}{{ p.pieces_count }} pcs{% endif %}
+                    </div>
+                {% endif %}
+            {% elif p.pieces_count %}
+                <div class="tc-card-unit">{{ p.pieces_count }} pcs</div>
             {% endif %}
             {% if p.is_variable and p.variants %}
                 <div class="tc-card-variants">

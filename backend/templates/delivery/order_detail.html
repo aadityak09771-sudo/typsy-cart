@@ -101,6 +101,9 @@
         border-radius: 50%;
         background: #a52d55;
     }
+    .hidden {
+        display: none !important;
+    }
 </style>
 {% endblock %}
 
@@ -135,8 +138,28 @@
     </div>
     {% endif %}
 
-    <!-- Main Detail Card -->
+        <!-- Main Detail Card -->
     <div class="order-detail-card">
+
+        {% if assignment.status in "Assigned,Accepted,Picked Up,Out for Delivery" and partner.availability_status != "offline" %}
+        <div id="tc-driver-gps-panel"
+             data-update-url="{% url 'delivery:api_location_update' %}"
+             data-stop-url="{% url 'delivery:api_location_stop' %}"
+             data-can-share="true"
+             style="background:#fff9fc;border:1px solid #f1dce6;border-radius:12px;padding:14px 16px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+                <strong style="color:#a51655;font-size:14px;">📍 Live GPS Sharing (Opt-In)</strong>
+                <p id="tc-gps-status-text" style="margin:4px 0 0;font-size:12.5px;color:#475569;">
+                    Click "Share Live GPS" to transmit live ETA for Order #{{ order.id }}.
+                </p>
+                <p id="tc-gps-coords-text" style="margin:2px 0 0;font-size:11.5px;color:#64748b;"></p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+                <button type="button" id="tc-gps-toggle-btn" class="dashboard-btn" style="background:#0d6efd;margin:0;">📡 Share Live GPS</button>
+                <button type="button" id="tc-gps-stop-btn" class="dashboard-btn hidden" style="background:#dc3545;margin:0;">⏹️ Stop Sharing</button>
+            </div>
+        </div>
+        {% endif %}
 
         <!-- COD Collection Callout -->
         <div class="cod-callout">
@@ -174,6 +197,14 @@
                 </p>
                 <p><strong>PIN Code:</strong> <span style="background: #e8f0fe; color: #1a73e8; padding: 2px 8px; border-radius: 8px; font-weight: bold;">{{ order.pincode }}</span></p>
                 <p><strong>Complete Address:</strong><br>{{ order.address }}, {{ order.city }}, {{ order.state }}</p>
+                {% if order.has_valid_coordinates %}
+                    <p style="font-size:12px;color:#475569;"><strong>Pinned Coordinates:</strong> {{ order.delivery_latitude }}, {{ order.delivery_longitude }}</p>
+                {% endif %}
+                <p style="margin-top:10px;">
+                    <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#0f766e;color:#fff;padding:7px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;">
+                        🗺️ Open Delivery Directions
+                    </a>
+                </p>
             </div>
 
             <!-- Assignment Info -->
@@ -352,4 +383,5 @@
     </div>
 
 </div>
+<script src="{% static 'delivery/js/live_gps.js' %}"></script>
 {% endblock %}

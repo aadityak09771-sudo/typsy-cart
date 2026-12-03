@@ -150,6 +150,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "accounts.middleware.AdminMFAMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -181,6 +182,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "Homepage.context_processors.seo_context",
                 "products.context_processors.admin_ecommerce_context",
+                "accounts.context_processors.customer_storefront_context",
             ],
         },
     },
@@ -210,9 +212,33 @@ else:
 
 
 
+import importlib.util as _importlib_util
+
+if _importlib_util.find_spec("argon2") is not None:
+    PASSWORD_HASHERS = [
+        "django.contrib.auth.hashers.Argon2PasswordHasher",
+        "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+        "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+        "django.contrib.auth.hashers.ScryptPasswordHasher",
+        "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",
+    ]
+else:
+    PASSWORD_HASHERS = [
+        "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+        "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+        "django.contrib.auth.hashers.ScryptPasswordHasher",
+    ]
+
 AUTH_PASSWORD_VALIDATORS = [
     {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+    },
+    {
         "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 12},
+    },
+    {
+        "NAME": "accounts.validators.StrongPasswordComplexityValidator",
     },
     {
         "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
@@ -221,6 +247,8 @@ AUTH_PASSWORD_VALIDATORS = [
         "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
     },
 ]
+
+ADMIN_MFA_REQUIRED_BY_DEFAULT = os.getenv("ADMIN_MFA_REQUIRED_BY_DEFAULT", "False").lower() == "true"
 
 
 # AUTHENTICATION URLS
@@ -295,9 +323,16 @@ MAILERS = {
     },
 }
 
-# RESEND API & OTP SECURITY CONFIGURATION
+# RESEND API & EMAIL CONFIGURATION
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "onboarding@resend.dev")
+_raw_from_email = os.getenv("DEFAULT_FROM_EMAIL", "").strip()
+if not _raw_from_email or _raw_from_email.lower().endswith("onboarding@resend.dev") or "onboarding@resend.dev" in _raw_from_email.lower():
+    DEFAULT_FROM_EMAIL = "TipsyCart <noreply@tipsycart.in>"
+else:
+    DEFAULT_FROM_EMAIL = _raw_from_email
+
+SUPPORT_EMAIL = os.getenv("SUPPORT_EMAIL", "support@tipsycart.in").strip() or "support@tipsycart.in"
+CONTACT_RECIPIENT_EMAIL = os.getenv("CONTACT_RECIPIENT_EMAIL", SUPPORT_EMAIL).strip() or SUPPORT_EMAIL
 OTP_EXPIRY_SECONDS = int(os.getenv("OTP_EXPIRY_SECONDS", "300"))
 OTP_RESEND_COOLDOWN_SECONDS = int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60"))
 OTP_MAX_ATTEMPTS = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))

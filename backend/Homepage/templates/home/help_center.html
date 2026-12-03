@@ -4,7 +4,7 @@
 {% block title %}Help Center & Customer Support | TipsyCart Kanpur{% endblock %}
 
 {% block meta_description %}
-TipsyCart Help Center for Kanpur shoppers: order tracking, returns and refunds, FAQs, and email support at hello@tipsycart.in.
+TipsyCart Help Center for Kanpur shoppers: order tracking, returns and refunds, FAQs, and email support at {{ support_email|default:'support@tipsycart.in' }}.
 {% endblock %}
 
 {% block extra_css %}
@@ -198,7 +198,7 @@ TipsyCart Help Center for Kanpur shoppers: order tracking, returns and refunds, 
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
             </div>
             <h3>Direct Contact</h3>
-            <p>Reach our customer support team via email at hello@tipsycart.in.</p>
+            <p>Reach our customer support team via email at {{ support_email|default:'support@tipsycart.in' }}.</p>
             <span class="tc-card-link-arrow">Contact Support →</span>
         </a>
     </div>
@@ -210,7 +210,7 @@ TipsyCart Help Center for Kanpur shoppers: order tracking, returns and refunds, 
                 <span class="tc-contact-item-icon">✉️</span>
                 <div>
                     <h3>Email Support</h3>
-                    <p><a href="mailto:hello@tipsycart.in">hello@tipsycart.in</a></p>
+                    <p><a href="mailto:{{ support_email|default:'support@tipsycart.in' }}">{{ support_email|default:'support@tipsycart.in' }}</a></p>
                 </div>
             </div>
             <div class="tc-contact-item">

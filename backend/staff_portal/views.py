@@ -6,6 +6,15 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from accounts.services.auth_security import (
+    check_login_security_state,
+    issue_login_captcha,
+    verify_login_captcha,
+)
+from accounts.services.portal_auth import (
+    complete_portal_password_setup,
+    verify_portal_invitation_token,
+)
 from orders.models import Order
 from products.models import Category, Product, Subcategory
 
@@ -32,28 +41,67 @@ def staff_login_view(request):
             return redirect("staff_portal:dashboard")
 
     redirect_to = request.POST.get("next") or request.GET.get("next") or ""
+    submitted_user = str(request.POST.get("username") or "").strip()
+    sec = check_login_security_state("staff", request, submitted_user)
+    captcha_challenge = issue_login_captcha("staff", request) if sec["requires_captcha"] else None
 
     if request.method == "POST":
-        if is_staff_login_locked(request):
+        if sec["locked"]:
             messages.error(request, "Too many failed login attempts. Please wait 15 minutes before trying again.")
-            return render(request, "staff_portal/login.html", {"next": redirect_to}, status=429)
+            return render(
+                request,
+                "staff_portal/login.html",
+                {"next": redirect_to, "captcha_challenge": issue_login_captcha("staff", request)},
+                status=429,
+            )
 
-        username = str(request.POST.get("username") or "").strip()
+        if sec["requires_captcha"]:
+            ok_cap, cap_err = verify_login_captcha(
+                "staff",
+                request,
+                request.POST.get("captcha_token", ""),
+                request.POST.get("captcha_answer", ""),
+            )
+            if not ok_cap:
+                fails = record_staff_login_failure(request, submitted_user)
+                messages.error(request, cap_err)
+                return render(
+                    request,
+                    "staff_portal/login.html",
+                    {"next": redirect_to, "captcha_challenge": issue_login_captcha("staff", request)},
+                    status=429 if fails >= 5 else 400,
+                )
+
+        username = submitted_user
         password = request.POST.get("password") or ""
         user = authenticate(request=request, username=username, password=password)
 
         if user is None:
-            record_staff_login_failure(request)
+            fails = record_staff_login_failure(request, username)
+            if fails >= 3:
+                captcha_challenge = issue_login_captcha("staff", request)
             messages.error(request, "Invalid staff credentials.")
-            return render(request, "staff_portal/login.html", {"next": redirect_to}, status=401)
+            return render(
+                request,
+                "staff_portal/login.html",
+                {"next": redirect_to, "captcha_challenge": captcha_challenge},
+                status=429 if fails >= 5 else 401,
+            )
 
         profile = get_active_staff_profile(user)
         if profile is None:
-            record_staff_login_failure(request)
+            fails = record_staff_login_failure(request, username)
+            if fails >= 3:
+                captcha_challenge = issue_login_captcha("staff", request)
             messages.error(request, "This account does not have active Staff Portal access.")
-            return render(request, "staff_portal/login.html", {"next": redirect_to}, status=403)
+            return render(
+                request,
+                "staff_portal/login.html",
+                {"next": redirect_to, "captcha_challenge": captcha_challenge},
+                status=403,
+            )
 
-        clear_staff_login_failures(request)
+        clear_staff_login_failures(request, username)
         login(request, user, backend="accounts.backends.AutoAdminBackend")
 
         if redirect_to and redirect_to.startswith("/staff/") and url_has_allowed_host_and_scheme(
@@ -65,7 +113,11 @@ def staff_login_view(request):
 
         return redirect("staff_portal:dashboard")
 
-    return render(request, "staff_portal/login.html", {"next": redirect_to})
+    return render(
+        request,
+        "staff_portal/login.html",
+        {"next": redirect_to, "captcha_challenge": captcha_challenge},
+    )
 
 
 @require_POST
@@ -73,6 +125,32 @@ def staff_logout_view(request):
     logout(request)
     messages.info(request, "You have signed out of the Staff Portal.")
     return redirect("staff_portal:login")
+
+
+def staff_setup_password_view(request, token):
+    profile, token_error = verify_portal_invitation_token("staff", token)
+    if request.method == "POST":
+        if token_error:
+            messages.error(request, token_error)
+            return render(request, "staff_portal/setup_password.html", {"token_error": token_error}, status=400)
+        done_profile, err = complete_portal_password_setup(
+            "staff",
+            token,
+            request.POST.get("password", ""),
+            request.POST.get("confirm_password", ""),
+        )
+        if err or done_profile is None:
+            messages.error(request, err or "Could not set password.")
+            return render(request, "staff_portal/setup_password.html", {"profile": profile}, status=400)
+        messages.success(request, "Your Staff Portal password is set. You can now sign in.")
+        return redirect("staff_portal:login")
+
+    return render(
+        request,
+        "staff_portal/setup_password.html",
+        {"profile": profile, "token_error": token_error},
+        status=400 if token_error else 200,
+    )
 
 
 @staff_required()
@@ -123,8 +201,9 @@ def staff_product_add_view(request):
                 profile,
                 request.POST.dict(),
                 uploaded_image=request.FILES.get("image"),
+                gallery_files=request.FILES.getlist("gallery_images"),
             )
-            messages.success(request, f"Product '{product.name}' created successfully.")
+            messages.success(request, f"Product '{product.name}' submitted for Admin approval.")
             return redirect("staff_portal:products")
         except StaffServiceError as exc:
             messages.error(request, exc.message)
@@ -135,6 +214,8 @@ def staff_product_add_view(request):
         "staff_profile": profile,
         "categories": categories,
         "subcategories": subcategories,
+        "dietary_choices": Product.DIETARY_CHOICES,
+        "unit_type_choices": Product.UNIT_TYPE_CHOICES,
         "mode": "add",
     })
 
@@ -153,6 +234,7 @@ def staff_product_edit_view(request, product_id):
                 product,
                 request.POST.dict(),
                 uploaded_image=request.FILES.get("image"),
+                gallery_files=request.FILES.getlist("gallery_images"),
             )
             messages.success(request, f"Updated '{updated.name}' successfully.")
             return redirect("staff_portal:products")
@@ -166,6 +248,8 @@ def staff_product_edit_view(request, product_id):
         "product": product,
         "categories": categories,
         "subcategories": subcategories,
+        "dietary_choices": Product.DIETARY_CHOICES,
+        "unit_type_choices": Product.UNIT_TYPE_CHOICES,
         "mode": "edit",
         "inventory_only": not profile.has_perm_flag("can_edit_products"),
     })

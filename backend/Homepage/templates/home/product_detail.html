@@ -1282,10 +1282,52 @@
                 <a href="/checkout/" class="tc-back-link" style="padding: 12px 18px; background: #fff0f5; border-radius: 10px; border: 1px solid #fbcfe8; color: #a51655; font-weight: 700;">
                     Go to Checkout →
                 </a>
+                <button
+                    type="button"
+                    class="tc-wishlist-detail-btn tc-wishlist-btn {% if product.id in wishlist_product_ids %}is-wishlisted{% endif %}"
+                    data-wishlist-product-id="{{ product.id }}"
+                    aria-label="Save {{ product.name }} to wishlist"
+                >
+                    <span class="tc-wl-heart">{% if product.id in wishlist_product_ids %}♥{% else %}♡{% endif %}</span>
+                    <span class="tc-wl-text">{% if product.id in wishlist_product_ids %}Saved{% else %}Wishlist{% endif %}</span>
+                </button>
             </div>
             <div id="tc-selection-notice" class="tc-selection-notice">
                 Please select both colour and size to proceed.
             </div>
+
+            {% if product.brand or product.product_number or product.barcode or product.display_pack_label or product.pieces_count %}
+            <section class="tc-detail-specs-card" aria-label="Product Specifications">
+                <h3>Product Specifications</h3>
+                <dl class="tc-specs-grid">
+                    {% if product.brand %}<dt>Brand</dt><dd>{{ product.brand }}</dd>{% endif %}
+                    {% if product.product_number %}<dt>SKU / Code</dt><dd>{{ product.product_number }}</dd>{% endif %}
+                    {% if product.barcode %}<dt>Barcode / EAN</dt><dd>{{ product.barcode }}</dd>{% endif %}
+                    {% if product.display_pack_label %}<dt>Pack Size / Net Quantity</dt><dd>{{ product.display_pack_label }}</dd>{% endif %}
+                    {% if product.pieces_count %}<dt>Units / Pieces</dt><dd>{{ product.pieces_count }} pcs</dd>{% endif %}
+                </dl>
+            </section>
+            {% endif %}
+
+            {% if product.has_food_compliance_data %}
+            <section class="tc-food-compliance-card" aria-label="Food and Label Information">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                    <h3 style="margin:0;">Food &amp; Label Information</h3>
+                    {% if product.dietary_preference %}
+                        <span class="tc-diet-badge tc-diet-{{ product.dietary_preference }}">{{ product.get_dietary_preference_display }}</span>
+                    {% endif %}
+                </div>
+                <dl class="tc-specs-grid">
+                    {% if product.ingredients %}<dt>Ingredients</dt><dd>{{ product.ingredients }}</dd>{% endif %}
+                    {% if product.allergen_info %}<dt>Allergen Information</dt><dd>{{ product.allergen_info }}</dd>{% endif %}
+                    {% if product.storage_instructions %}<dt>Storage Instructions</dt><dd>{{ product.storage_instructions }}</dd>{% endif %}
+                    {% if product.manufacture_date %}<dt>Manufacture / Packing Date</dt><dd>{{ product.manufacture_date|date:"d M Y" }}</dd>{% endif %}
+                    {% if product.best_before_info %}<dt>Best Before / Expiry</dt><dd>{{ product.best_before_info }}</dd>{% endif %}
+                    {% if product.manufacturer_packer_details %}<dt>Manufacturer / Packer</dt><dd>{{ product.manufacturer_packer_details }}</dd>{% endif %}
+                    {% if product.fssai_license_number %}<dt>FSSAI Licence No.</dt><dd>{{ product.fssai_license_number }}</dd>{% endif %}
+                </dl>
+            </section>
+            {% endif %}
         </div>
     </article>
 

@@ -14,6 +14,13 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.db.models import Q
 
 from orders.models import Order
+from .services.auth_security import (
+    check_login_security_state,
+    clear_login_security_state,
+    issue_login_captcha,
+    record_login_failure,
+    verify_login_captcha,
+)
 from .services.otp_service import (
     request_otp,
     verify_otp_submission,
@@ -295,11 +302,41 @@ def login_view(request):
             return redirect("admin:index")
         return redirect("dashboard")
 
+    submitted_user = str(request.POST.get("username") or "").strip()
+    sec = check_login_security_state("customer", request, submitted_user)
+    captcha_challenge = issue_login_captcha("customer", request) if sec["requires_captcha"] else None
+
     # If form submission with password
     if request.method == "POST" and (
         request.POST.get("login_type") == "password"
         or ("username" in request.POST and "password" in request.POST)
     ):
+        if sec["locked"]:
+            messages.error(request, "Too many failed login attempts. Please wait 15 minutes before trying again.")
+            return render(
+                request,
+                "accounts/login.html",
+                {"form": AuthenticationForm(request), "next": redirect_to, "captcha_challenge": issue_login_captcha("customer", request)},
+                status=429,
+            )
+
+        if sec["requires_captcha"]:
+            ok_cap, cap_err = verify_login_captcha(
+                "customer",
+                request,
+                request.POST.get("captcha_token", ""),
+                request.POST.get("captcha_answer", ""),
+            )
+            if not ok_cap:
+                fail_state = record_login_failure("customer", request, submitted_user)
+                messages.error(request, cap_err)
+                return render(
+                    request,
+                    "accounts/login.html",
+                    {"form": AuthenticationForm(request, data=request.POST), "next": redirect_to, "captcha_challenge": issue_login_captcha("customer", request)},
+                    status=429 if fail_state["locked"] else 400,
+                )
+
         form = AuthenticationForm(
             request,
             data=request.POST
@@ -307,6 +344,7 @@ def login_view(request):
 
         if form.is_valid():
             user = form.get_user()
+            clear_login_security_state("customer", request, submitted_user)
             login(request, user, backend="accounts.backends.AutoAdminBackend")
 
             messages.success(
@@ -326,6 +364,9 @@ def login_view(request):
 
             return redirect("dashboard")
 
+        fail_state = record_login_failure("customer", request, submitted_user)
+        if fail_state["requires_captcha"]:
+            captcha_challenge = issue_login_captcha("customer", request)
         messages.error(
             request,
             "Invalid username or password. Please try again."
@@ -340,6 +381,7 @@ def login_view(request):
         {
             "form": form,
             "next": redirect_to,
+            "captcha_challenge": captcha_challenge,
         }
     )
 
@@ -364,6 +406,8 @@ def logout_view(request):
 
 
 def admin_logout_view(request):
+    if hasattr(request, "session"):
+        request.session.pop("admin_mfa_verified_uid", None)
     logout(request)
     messages.info(request, "You have been logged out of your session.")
     return redirect("admin:login")

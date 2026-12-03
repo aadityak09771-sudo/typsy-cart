@@ -40,6 +40,7 @@ class EmailOTP(models.Model):
         ("customer_login", "Customer Login"),
         ("delivery_login", "Delivery Partner Login"),
         ("forgot_password", "Forgot Password"),
+        ("admin_mfa", "Admin MFA Verification"),
     ]
 
     email = models.EmailField(db_index=True)
@@ -63,7 +64,7 @@ class EmailOTP(models.Model):
         return f"{self.email} [{self.purpose}] ({status})"
 
     def set_otp(self, raw_otp: str):
-        self.otp_hash = make_password(str(raw_otp).strip())
+        self.otp_hash = make_password(str(raw_otp).strip(), hasher="pbkdf2_sha256")
 
     def verify_otp(self, raw_otp: str):
         if self.is_used:
@@ -99,5 +100,140 @@ class Customer(User):
         proxy = True
         verbose_name = "Customer"
         verbose_name_plural = "Customers"
+
+
+class AdminMFASettings(models.Model):
+    """
+    Backward-compatible Multi-Factor Authentication state for Django Admin / Superuser accounts.
+    Existing superusers are never deleted, renamed, or locked out during rollout.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="admin_mfa",
+    )
+    is_enabled = models.BooleanField(default=False)
+    totp_secret = models.CharField(max_length=64, blank=True, default="")
+    backup_codes_hashes = models.JSONField(default=list, blank=True)
+    enrolled_at = models.DateTimeField(null=True, blank=True)
+    last_verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Admin MFA Setting"
+        verbose_name_plural = "Admin MFA Settings"
+
+    def __str__(self):
+        state = "Enabled" if self.is_enabled else "Disabled"
+        return f"Admin MFA ({self.user.username}): {state}"
+
+
+class WishlistItem(models.Model):
+    """Saved customer wishlist items strictly isolated per authenticated user."""
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="wishlist_items",
+    )
+    product = models.ForeignKey(
+        "products.Product",
+        on_delete=models.CASCADE,
+        related_name="wishlisted_by",
+    )
+    variant = models.ForeignKey(
+        "products.ProductVariant",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="wishlisted_by",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        unique_together = [["user", "product"]]
+        indexes = [
+            models.Index(fields=["user", "-created_at"]),
+        ]
+        verbose_name = "Wishlist Item"
+        verbose_name_plural = "Wishlist Items"
+
+    def __str__(self):
+        return f"{self.user.username} -> {self.product.name}"
+
+
+def validate_lat_lng_pair(raw_lat, raw_lng):
+    """
+    Validate an optional latitude/longitude pair.
+    Returns `(lat_decimal, lng_decimal)` or `(None, None)`. Raises ValidationError on invalid ranges or partial pairs.
+    """
+    from decimal import Decimal, InvalidOperation
+    from django.core.exceptions import ValidationError
+
+    has_lat = raw_lat not in (None, "")
+    has_lng = raw_lng not in (None, "")
+    if not has_lat and not has_lng:
+        return None, None
+    if has_lat != has_lng:
+        raise ValidationError("Both latitude and longitude must be provided together.")
+    try:
+        lat = Decimal(str(raw_lat)).quantize(Decimal("0.000001"))
+        lng = Decimal(str(raw_lng)).quantize(Decimal("0.000001"))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValidationError("Invalid map coordinates format.")
+    if lat < Decimal("-90") or lat > Decimal("90") or lng < Decimal("-180") or lng > Decimal("180"):
+        raise ValidationError("Coordinates are out of valid latitude/longitude bounds.")
+    return lat, lng
+
+
+class CustomerAddress(models.Model):
+    """Saved delivery address & optional validated pin coordinates strictly owned by a customer."""
+
+    LABEL_CHOICES = [
+        ("Home", "Home"),
+        ("Work", "Work"),
+        ("Other", "Other"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="saved_addresses",
+    )
+    label = models.CharField(max_length=40, choices=LABEL_CHOICES, default="Home")
+    full_name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=15)
+    address_line = models.TextField()
+    landmark = models.CharField(max_length=150, blank=True, default="")
+    city = models.CharField(max_length=100, default="Kanpur")
+    state = models.CharField(max_length=100, default="Uttar Pradesh")
+    pincode = models.CharField(max_length=10)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    is_default = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-is_default", "-updated_at"]
+        indexes = [
+            models.Index(fields=["user", "is_default"]),
+        ]
+        verbose_name = "Customer Address"
+        verbose_name_plural = "Customer Addresses"
+
+    def __str__(self):
+        return f"{self.label}: {self.full_name}, {self.city} - {self.pincode}"
+
+    def clean(self):
+        lat, lng = validate_lat_lng_pair(self.latitude, self.longitude)
+        self.latitude = lat
+        self.longitude = lng
+
+    @property
+    def short_display(self) -> str:
+        return f"{self.city}, {self.pincode}"
 
 

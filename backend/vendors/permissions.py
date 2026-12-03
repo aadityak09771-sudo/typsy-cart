@@ -9,42 +9,26 @@ from rest_framework.permissions import BasePermission, IsAuthenticated
 
 from .models import VendorProfile
 
+from accounts.services.auth_security import (
+    check_login_security_state,
+    clear_login_security_state,
+    record_login_failure,
+)
+
 VENDOR_LOGIN_MAX_FAILS = 5
 VENDOR_LOGIN_WINDOW_SEC = 900
 
 
-def get_client_ip(request) -> str:
-    xff = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    return (request.META.get("REMOTE_ADDR") or "unknown").strip()
+def is_vendor_login_locked(request, identifier: str = "") -> bool:
+    return bool(check_login_security_state("vendor", request, identifier)["locked"])
 
 
-def _ip_hash(request) -> str:
-    return hashlib.sha256(get_client_ip(request).encode("utf-8")).hexdigest()[:12]
+def record_vendor_login_failure(request, identifier: str = "") -> int:
+    return int(record_login_failure("vendor", request, identifier)["failure_count"])
 
 
-def is_vendor_login_locked(request) -> bool:
-    return bool(cache.get(f"tc_vendor_lock_{_ip_hash(request)}"))
-
-
-def record_vendor_login_failure(request) -> int:
-    key = f"tc_vendor_fail_{_ip_hash(request)}"
-    cache.add(key, 0, VENDOR_LOGIN_WINDOW_SEC)
-    try:
-        fails = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, VENDOR_LOGIN_WINDOW_SEC)
-        fails = 1
-    if fails >= VENDOR_LOGIN_MAX_FAILS:
-        cache.set(f"tc_vendor_lock_{_ip_hash(request)}", True, VENDOR_LOGIN_WINDOW_SEC)
-    return fails
-
-
-def clear_vendor_login_failures(request) -> None:
-    tag = _ip_hash(request)
-    cache.delete(f"tc_vendor_fail_{tag}")
-    cache.delete(f"tc_vendor_lock_{tag}")
+def clear_vendor_login_failures(request, identifier: str = "") -> None:
+    clear_login_security_state("vendor", request, identifier)
 
 
 def get_active_vendor_profile(user) -> VendorProfile | None:

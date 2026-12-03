@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from .models import DeliveryPartner
@@ -135,6 +136,11 @@ class DeliveryPartnerRegistrationForm(forms.Form):
 
         if password and confirm_password and password != confirm_password:
             self.add_error("confirm_password", "Passwords do not match. Please re-enter carefully.")
+        elif password:
+            try:
+                validate_password(password)
+            except ValidationError as exc:
+                self.add_error("password", " ".join(exc.messages))
 
         return cleaned_data
 

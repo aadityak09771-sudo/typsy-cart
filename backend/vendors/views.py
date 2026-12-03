@@ -5,6 +5,15 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from accounts.services.auth_security import (
+    check_login_security_state,
+    issue_login_captcha,
+    verify_login_captcha,
+)
+from accounts.services.portal_auth import (
+    complete_portal_password_setup,
+    verify_portal_invitation_token,
+)
 from products.models import Category, Product, Subcategory
 
 from .permissions import (
@@ -29,28 +38,67 @@ def vendor_login_view(request):
             return redirect("vendors:dashboard")
 
     redirect_to = request.POST.get("next") or request.GET.get("next") or ""
+    submitted_user = str(request.POST.get("username") or "").strip()
+    sec = check_login_security_state("vendor", request, submitted_user)
+    captcha_challenge = issue_login_captcha("vendor", request) if sec["requires_captcha"] else None
 
     if request.method == "POST":
-        if is_vendor_login_locked(request):
+        if sec["locked"]:
             messages.error(request, "Too many failed login attempts. Please wait 15 minutes before trying again.")
-            return render(request, "vendors/login.html", {"next": redirect_to}, status=429)
+            return render(
+                request,
+                "vendors/login.html",
+                {"next": redirect_to, "captcha_challenge": issue_login_captcha("vendor", request)},
+                status=429,
+            )
 
-        username = str(request.POST.get("username") or "").strip()
+        if sec["requires_captcha"]:
+            ok_cap, cap_err = verify_login_captcha(
+                "vendor",
+                request,
+                request.POST.get("captcha_token", ""),
+                request.POST.get("captcha_answer", ""),
+            )
+            if not ok_cap:
+                fails = record_vendor_login_failure(request, submitted_user)
+                messages.error(request, cap_err)
+                return render(
+                    request,
+                    "vendors/login.html",
+                    {"next": redirect_to, "captcha_challenge": issue_login_captcha("vendor", request)},
+                    status=429 if fails >= 5 else 400,
+                )
+
+        username = submitted_user
         password = request.POST.get("password") or ""
         user = authenticate(request=request, username=username, password=password)
 
         if user is None:
-            record_vendor_login_failure(request)
+            fails = record_vendor_login_failure(request, username)
+            if fails >= 3:
+                captcha_challenge = issue_login_captcha("vendor", request)
             messages.error(request, "Invalid vendor credentials.")
-            return render(request, "vendors/login.html", {"next": redirect_to}, status=401)
+            return render(
+                request,
+                "vendors/login.html",
+                {"next": redirect_to, "captcha_challenge": captcha_challenge},
+                status=429 if fails >= 5 else 401,
+            )
 
         vendor = get_active_vendor_profile(user)
         if vendor is None:
-            record_vendor_login_failure(request)
+            fails = record_vendor_login_failure(request, username)
+            if fails >= 3:
+                captcha_challenge = issue_login_captcha("vendor", request)
             messages.error(request, "Active Vendor account is required. Contact Admin if suspended or deactivated.")
-            return render(request, "vendors/login.html", {"next": redirect_to}, status=403)
+            return render(
+                request,
+                "vendors/login.html",
+                {"next": redirect_to, "captcha_challenge": captcha_challenge},
+                status=403,
+            )
 
-        clear_vendor_login_failures(request)
+        clear_vendor_login_failures(request, username)
         login(request, user, backend="accounts.backends.AutoAdminBackend")
 
         if redirect_to and redirect_to.startswith("/vendor/") and url_has_allowed_host_and_scheme(
@@ -62,7 +110,11 @@ def vendor_login_view(request):
 
         return redirect("vendors:dashboard")
 
-    return render(request, "vendors/login.html", {"next": redirect_to})
+    return render(
+        request,
+        "vendors/login.html",
+        {"next": redirect_to, "captcha_challenge": captcha_challenge},
+    )
 
 
 @require_POST
@@ -70,6 +122,32 @@ def vendor_logout_view(request):
     logout(request)
     messages.info(request, "You have signed out of the Vendor Portal.")
     return redirect("vendors:login")
+
+
+def vendor_setup_password_view(request, token):
+    vendor, token_error = verify_portal_invitation_token("vendor", token)
+    if request.method == "POST":
+        if token_error:
+            messages.error(request, token_error)
+            return render(request, "vendors/setup_password.html", {"token_error": token_error}, status=400)
+        done_vendor, err = complete_portal_password_setup(
+            "vendor",
+            token,
+            request.POST.get("password", ""),
+            request.POST.get("confirm_password", ""),
+        )
+        if err or done_vendor is None:
+            messages.error(request, err or "Could not set password.")
+            return render(request, "vendors/setup_password.html", {"vendor": vendor}, status=400)
+        messages.success(request, "Your Vendor Portal password is set. You can now sign in.")
+        return redirect("vendors:login")
+
+    return render(
+        request,
+        "vendors/setup_password.html",
+        {"vendor": vendor, "token_error": token_error},
+        status=400 if token_error else 200,
+    )
 
 
 @vendor_required
@@ -122,6 +200,7 @@ def vendor_product_add_view(request):
                 vendor,
                 request.POST.dict(),
                 uploaded_image=request.FILES.get("image"),
+                gallery_files=request.FILES.getlist("gallery_images"),
             )
             if product.approval_status == "pending":
                 messages.success(request, f"Product '{product.name}' submitted and is now Pending Approval.")
@@ -137,6 +216,8 @@ def vendor_product_add_view(request):
         "vendor": vendor,
         "categories": categories,
         "subcategories": subcategories,
+        "dietary_choices": Product.DIETARY_CHOICES,
+        "unit_type_choices": Product.UNIT_TYPE_CHOICES,
         "mode": "add",
     })
 
@@ -156,6 +237,7 @@ def vendor_product_edit_view(request, product_id):
                 product,
                 request.POST.dict(),
                 uploaded_image=request.FILES.get("image"),
+                gallery_files=request.FILES.getlist("gallery_images"),
             )
             messages.success(request, f"Product '{updated.name}' updated ({updated.get_approval_status_display()}).")
             return redirect("vendors:products")
@@ -169,6 +251,8 @@ def vendor_product_edit_view(request, product_id):
         "product": product,
         "categories": categories,
         "subcategories": subcategories,
+        "dietary_choices": Product.DIETARY_CHOICES,
+        "unit_type_choices": Product.UNIT_TYPE_CHOICES,
         "mode": "edit",
     })
 

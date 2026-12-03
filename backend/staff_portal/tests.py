@@ -144,7 +144,11 @@ class StaffPortalSecurityAndRoleTests(TestCase):
         self.assertEqual(add_resp.status_code, 302)
         created = Product.objects.get(name="Staff Created Pulses 1kg")
         self.assertIsNone(created.vendor)
-        self.assertEqual(created.approval_status, "approved")
+        self.assertEqual(created.submitted_by, staff.user)
+        # New Staff submissions must enter Admin review workflow (not auto-published)
+        self.assertEqual(created.approval_status, "pending")
+        self.assertFalse(created.is_active)
+        self.assertEqual(Client().get(f"/product/{created.id}/").status_code, 404)
 
         api = APIClient()
         tok = api.post(
@@ -273,4 +277,110 @@ class StaffPortalSecurityAndRoleTests(TestCase):
         self.assertEqual(web.get(reverse("staff_portal:logout")).status_code, 405)
         out = web.post(reverse("staff_portal:logout"))
         self.assertEqual(out.status_code, 302)
+        self.assertEqual(web.get(reverse("staff_portal:dashboard"), follow=False).status_code, 302)
+
+    def test_admin_submission_review_api_and_authorization(self):
+        staff = self._create_staff("pm_review", "product_manager")
+        staff_tok = Token.objects.create(user=staff.user)
+
+        s_api = APIClient()
+        s_api.credentials(HTTP_AUTHORIZATION=f"Token {staff_tok.key}")
+        sub_resp = s_api.post(
+            "/api/staff/products/",
+            {
+                "name": "Staff Submitted Tea 500g",
+                "category_id": self.category.id,
+                "barcode": "8901234567890",
+                "pack_size": "500 g",
+                "price": "195.00",
+                "original_price": "220.00",
+                "stock": 20,
+                "is_food_item": True,
+                "dietary_preference": "veg",
+                "fssai_license_number": "10012011000168",
+            },
+            format="json",
+        )
+        self.assertEqual(sub_resp.status_code, 201)
+        pid = sub_resp.json()["product"]["id"]
+
+        # Staff cannot approve/reject or view Admin submission review API
+        self.assertEqual(s_api.get("/api/admin/product-submissions/").status_code, 403)
+        self.assertEqual(s_api.post(f"/api/admin/product-submissions/{pid}/approve/").status_code, 403)
+
+        # Admin can inspect, reject (reason required), and approve
+        admin_tok = Token.objects.create(user=self.admin_user)
+        a_api = APIClient()
+        a_api.credentials(HTTP_AUTHORIZATION=f"Token {admin_tok.key}")
+
+        list_resp = a_api.get("/api/admin/product-submissions/?approval_status=pending")
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertIn(pid, [item["id"] for item in list_resp.json()["submissions"]])
+
+        bad_reject = a_api.post(f"/api/admin/product-submissions/{pid}/reject/", {"rejection_reason": ""}, format="json")
+        self.assertEqual(bad_reject.status_code, 400)
+
+        ok_reject = a_api.post(
+            f"/api/admin/product-submissions/{pid}/reject/",
+            {"rejection_reason": "Please upload clearer pack photo."},
+            format="json",
+        )
+        self.assertEqual(ok_reject.status_code, 200)
+        self.assertEqual(Client().get(f"/product/{pid}/").status_code, 404)
+
+        # Staff edits rejected item -> resets cleanly back to pending
+        edit_resp = s_api.patch(
+            f"/api/staff/products/{pid}/",
+            {"image_url": "https://res.cloudinary.com/demo/image/upload/sample.jpg"},
+            format="json",
+        )
+        self.assertEqual(edit_resp.status_code, 200)
+        self.assertEqual(edit_resp.json()["product"]["approval_status"], "pending")
+
+        # Admin approves -> becomes public
+        ok_approve = a_api.post(f"/api/admin/product-submissions/{pid}/approve/")
+        self.assertEqual(ok_approve.status_code, 200)
+        self.assertEqual(Client().get(f"/product/{pid}/").status_code, 200)
+
+    def test_staff_invitation_single_use_setup_and_session_termination(self):
+        from accounts.services.portal_auth import create_portal_invitation_token
+        form = StaffProfileAdminForm(
+            data={
+                "username": "invited_staff",
+                "full_name": "Invited Staff",
+                "email": "invited_staff@tipsycart.in",
+                "role": "order_manager",
+                "send_invitation_email": True,
+                "is_active": True,
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        invited = form.save()
+        self.assertFalse(invited.user.has_usable_password())
+
+        token = create_portal_invitation_token("staff", invited)
+        setup_url = reverse("staff_portal:setup_password", kwargs={"token": token})
+        self.assertEqual(self.client.get(setup_url).status_code, 200)
+
+        done = self.client.post(
+            setup_url,
+            {"password": "StrongStaff!2026", "confirm_password": "StrongStaff!2026"},
+        )
+        self.assertEqual(done.status_code, 302)
+        # Single-use link cannot be reused
+        self.assertEqual(self.client.get(setup_url).status_code, 400)
+
+        # Active browser session is terminated upon Admin deactivation
+        web = Client()
+        web.post(reverse("staff_portal:login"), {"username": "invited_staff", "password": "StrongStaff!2026"})
+        self.assertEqual(web.get(reverse("staff_portal:dashboard")).status_code, 200)
+
+        staff_admin = StaffProfileAdmin(StaffProfile, AdminSite())
+        req = self.client.get("/admin/").wsgi_request
+        req.user = self.admin_user
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        req.session = {}
+        req._messages = FallbackStorage(req)
+        staff_admin.deactivate_staff_accounts(req, StaffProfile.objects.filter(pk=invited.pk))
+
         self.assertEqual(web.get(reverse("staff_portal:dashboard"), follow=False).status_code, 302)

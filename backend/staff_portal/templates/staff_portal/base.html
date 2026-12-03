@@ -1,3 +1,4 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -188,5 +189,6 @@
         {% endfor %}
         {% block content %}{% endblock %}
     </main>
+    <script src="{% static 'accounts/js/password_toggle.js' %}"></script>
 </body>
 </html>

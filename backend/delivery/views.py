@@ -1,9 +1,11 @@
+import json
 from functools import wraps
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.core.cache import cache
 from django.db import transaction
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -11,6 +13,23 @@ from django.views.decorators.http import require_POST
 
 from .models import DeliveryPartner, DeliveryAssignment, OrderStatusHistory
 from .forms import DeliveryPartnerRegistrationForm
+from .tracking_service import (
+    ACTIVE_DELIVERY_STATUSES,
+    TERMINAL_DELIVERY_STATUSES,
+    build_order_tracking_payload,
+    partner_has_active_delivery,
+    stop_location_sharing_if_idle,
+    stop_partner_location_sharing,
+    update_partner_location,
+)
+from accounts.services.auth_security import (
+    check_login_security_state,
+    clear_login_security_state,
+    issue_login_captcha,
+    record_login_failure,
+    verify_login_captcha,
+)
+from orders.models import Order
 from orders.services import sync_coupon_redemption_for_order_status
 
 
@@ -59,13 +78,50 @@ def partner_login(request):
     ip = _get_client_ip(request)
     ip_cache_key = f"driver_login_failures_{ip}"
     ip_lockout_key = f"driver_login_lockout_{ip}"
+    submitted_identifier = str(request.POST.get("username") or "").strip()
+    sec = check_login_security_state("driver", request, submitted_identifier)
+    captcha_challenge = issue_login_captcha("driver", request) if sec["requires_captcha"] else None
 
     if request.method == "POST":
-        # Check IP-level brute-force lockout (Safeguard 4 & 7)
-        if cache.get(ip_lockout_key):
+        # Check IP & account+IP temporary cooldown (5 failures -> 15m escalating cooldown)
+        if cache.get(ip_lockout_key) or sec["locked"]:
             messages.error(request, "Too many failed login attempts from your network. Please wait 15 minutes before trying again.")
             form = AuthenticationForm(request)
-            return render(request, "delivery/login.html", {"form": form})
+            return render(
+                request,
+                "delivery/login.html",
+                {
+                    "form": form,
+                    "next": redirect_to if redirect_to != "/delivery/dashboard/" else "",
+                    "captcha_challenge": issue_login_captcha("driver", request),
+                },
+                status=429,
+            )
+
+        if sec["requires_captcha"]:
+            ok_cap, cap_err = verify_login_captcha(
+                "driver",
+                request,
+                request.POST.get("captcha_token", ""),
+                request.POST.get("captcha_answer", ""),
+            )
+            if not ok_cap:
+                current_fails = cache.get(ip_cache_key, 0) + 1
+                cache.set(ip_cache_key, current_fails, 900)
+                fail_state = record_login_failure("driver", request, submitted_identifier)
+                if current_fails >= 5 or fail_state["locked"]:
+                    cache.set(ip_lockout_key, True, 900)
+                messages.error(request, cap_err)
+                return render(
+                    request,
+                    "delivery/login.html",
+                    {
+                        "form": AuthenticationForm(request, data=request.POST),
+                        "next": redirect_to if redirect_to != "/delivery/dashboard/" else "",
+                        "captcha_challenge": issue_login_captcha("driver", request),
+                    },
+                    status=429 if fail_state["locked"] else 400,
+                )
 
         form = AuthenticationForm(request, data=request.POST)
         if form.is_valid():
@@ -81,9 +137,10 @@ def partner_login(request):
                     messages.info(request, "Your account requires initial password setup. Please verify your email below.")
                     return redirect("/driver/login/")
 
-                # Clear rate limit failure counter on successful authentication
+                # Clear rate limit failure counters on successful authentication
                 cache.delete(ip_cache_key)
                 cache.delete(ip_lockout_key)
+                clear_login_security_state("driver", request, submitted_identifier)
 
                 login(request, user, backend="accounts.backends.AutoAdminBackend")
                 messages.success(request, f"Welcome back, {partner.get_display_name()}! 🛵")
@@ -100,21 +157,28 @@ def partner_login(request):
             except DeliveryPartner.DoesNotExist:
                 messages.error(request, "This account is not registered as a Delivery Partner. Please use your driver credentials.")
         else:
-            # Increment failure counter on failed attempt
+            # Increment failure counters (compatible IP key + escalating auth_security)
             current_fails = cache.get(ip_cache_key, 0) + 1
             cache.set(ip_cache_key, current_fails, 900)  # 15 minutes window
-            if current_fails >= 5:
+            fail_state = record_login_failure("driver", request, submitted_identifier)
+            if current_fails >= 5 or fail_state["locked"]:
                 cache.set(ip_lockout_key, True, 900)
                 messages.error(request, "Too many failed login attempts. Please wait 15 minutes before trying again.")
             else:
                 messages.error(request, "Invalid username or password. Please try again.")
+            if fail_state["requires_captcha"]:
+                captcha_challenge = issue_login_captcha("driver", request)
     else:
         form = AuthenticationForm(request)
 
     return render(
         request,
         "delivery/login.html",
-        {"form": form, "next": redirect_to if redirect_to != "/delivery/dashboard/" else ""},
+        {
+            "form": form,
+            "next": redirect_to if redirect_to != "/delivery/dashboard/" else "",
+            "captcha_challenge": captcha_challenge,
+        },
     )
 
 
@@ -143,6 +207,8 @@ def partner_register(request):
 
 
 def partner_logout(request):
+    if request.user.is_authenticated and hasattr(request.user, "delivery_profile"):
+        stop_partner_location_sharing(request.user.delivery_profile, clear_coords=True)
     logout(request)
     request.session.flush()
     messages.success(request, "You have been logged out of the Delivery Partner portal.")
@@ -153,6 +219,9 @@ def partner_logout(request):
 def partner_dashboard(request):
     partner = request.user.delivery_profile
     tab = request.GET.get("tab", "all").strip().lower()
+    has_active_deliveries = partner_has_active_delivery(partner)
+    if partner.is_sharing_location and (partner.availability_status == "offline" or not has_active_deliveries):
+        stop_partner_location_sharing(partner, clear_coords=True)
 
     all_assignments = (
         DeliveryAssignment.objects.filter(partner=partner)
@@ -194,6 +263,7 @@ def partner_dashboard(request):
         "counts": counts,
         "assignments": assignments,
         "active_tab": tab,
+        "has_active_deliveries": has_active_deliveries,
     }
     return render(request, "delivery/dashboard.html", context)
 
@@ -281,6 +351,7 @@ def reject_assignment(request, assignment_id):
             remarks=f"Rejected by partner {partner.get_display_name()}. Reason: {reason}",
         )
 
+    stop_location_sharing_if_idle(partner, clear_terminal_assignment=assignment)
     messages.warning(request, f"Order #{assignment.order_id} was rejected and returned to Admin queue.")
     return redirect("delivery:dashboard")
 
@@ -375,6 +446,7 @@ def deliver_assignment(request, assignment_id):
             remarks=f"Order delivered successfully by {partner.get_display_name()}",
         )
 
+    stop_location_sharing_if_idle(partner, clear_terminal_assignment=assignment)
     messages.success(request, f"🎉 Order #{assignment.order_id} was successfully delivered!")
     return redirect("delivery:dashboard")
 
@@ -412,6 +484,7 @@ def fail_assignment(request, assignment_id):
             remarks=f"Delivery attempt failed. Reason: {reason}",
         )
 
+    stop_location_sharing_if_idle(partner, clear_terminal_assignment=assignment)
     messages.warning(request, f"Order #{assignment.order_id} marked as Delivery Failed.")
     return redirect("delivery:dashboard")
 
@@ -437,6 +510,8 @@ def partner_profile(request):
             partner.availability_status = availability_status
 
         partner.save()
+        if partner.availability_status == "offline":
+            stop_partner_location_sharing(partner, clear_coords=True)
         messages.success(request, "Profile updated successfully.")
         return redirect("delivery:profile")
 
@@ -446,3 +521,65 @@ def partner_profile(request):
         "availability_choices": DeliveryPartner.AVAILABILITY_CHOICES,
     }
     return render(request, "delivery/profile.html", context)
+
+
+@require_POST
+def update_partner_location_api(request):
+    """
+    Periodic GPS location update endpoint for explicitly opted-in Delivery Partners
+    while available/busy on an active assigned delivery.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"success": False, "error": "Authentication required."}, status=401)
+    try:
+        partner = request.user.delivery_profile
+    except DeliveryPartner.DoesNotExist:
+        return JsonResponse({"success": False, "error": "Active Delivery Partner account required."}, status=403)
+
+    if request.content_type and "application/json" in request.content_type.lower():
+        try:
+            data = json.loads((request.body or b"").decode("utf-8") or "{}")
+        except Exception:
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+    else:
+        data = request.POST
+
+    ok, payload, status_code = update_partner_location(
+        partner=partner,
+        raw_lat=data.get("latitude"),
+        raw_lng=data.get("longitude"),
+        raw_accuracy=data.get("accuracy"),
+    )
+    return JsonResponse(payload, status=status_code)
+
+
+@require_POST
+def stop_partner_location_api(request):
+    """Immediately stop live GPS location sharing for the authenticated Delivery Partner."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"success": False, "error": "Authentication required."}, status=401)
+    try:
+        partner = request.user.delivery_profile
+    except DeliveryPartner.DoesNotExist:
+        return JsonResponse({"success": False, "error": "Active Delivery Partner account required."}, status=403)
+
+    stop_partner_location_sharing(partner, clear_coords=True)
+    return JsonResponse({"success": True, "is_sharing_location": False})
+
+
+def order_tracking_api(request, order_id):
+    """
+    Read-only live delivery tracking JSON endpoint.
+    Strictly restricted to the order owner, assigned delivery partner, or authorized admin.
+    """
+    if request.method != "GET":
+        return JsonResponse({"success": False, "error": "Method not allowed."}, status=405)
+    if not request.user.is_authenticated:
+        return JsonResponse({"success": False, "error": "Please sign in to view live order tracking."}, status=401)
+
+    order = get_object_or_404(
+        Order.objects.select_related("delivery_assignment", "delivery_assignment__partner", "delivery_assignment__partner__user"),
+        pk=order_id,
+    )
+    payload, status_code = build_order_tracking_payload(order, request.user)
+    return JsonResponse(payload, status=status_code)

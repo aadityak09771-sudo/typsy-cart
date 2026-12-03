@@ -323,3 +323,66 @@ class VendorPortalAndOwnershipTests(TestCase):
         self.assertEqual(web.get(reverse("vendors:logout")).status_code, 405)
         web.post(reverse("vendors:logout"))
         self.assertEqual(web.get(reverse("vendors:dashboard"), follow=False).status_code, 302)
+
+    def test_vendor_food_compliance_requires_admin_review_and_invite_flow(self):
+        from accounts.services.portal_auth import create_portal_invitation_token
+
+        # Trusted vendor submitting compliance-sensitive food item still enters Pending Approval
+        trusted = self._create_vendor("trusted_food_vnd", self.shop_a, can_publish=True)
+        api = APIClient()
+        tok = api.post(
+            "/api/vendor/login/",
+            {"username": "trusted_food_vnd", "password": "VendorPass!234"},
+            format="json",
+        ).json()["token"]
+        api.credentials(HTTP_AUTHORIZATION=f"Token {tok}")
+
+        food_resp = api.post(
+            "/api/vendor/products/",
+            {
+                "name": "Trusted Vendor Organic Atta 5kg",
+                "category_id": self.category.id,
+                "pack_size": "5 kg",
+                "price": "260.00",
+                "original_price": "290.00",
+                "stock": 15,
+                "is_food_item": True,
+                "dietary_preference": "veg",
+                "ingredients": "Whole wheat",
+                "fssai_license_number": "10012011000168",
+            },
+            format="json",
+        )
+        self.assertEqual(food_resp.status_code, 201)
+        self.assertEqual(food_resp.json()["product"]["approval_status"], "pending")
+        self.assertFalse(food_resp.json()["product"]["is_active"])
+
+        # Invite onboarding flow for Vendor (without setting initial password)
+        inv_form = VendorProfileAdminForm(
+            data={
+                "username": "invited_vendor_user",
+                "full_name": "Invited Vendor Owner",
+                "phone": "9800001122",
+                "email": "invited_vendor@tipsycart.in",
+                "shop": self.shop_a.id,
+                "status": "active",
+                "send_invitation_email": True,
+            }
+        )
+        self.assertTrue(inv_form.is_valid(), inv_form.errors)
+        inv_vendor = inv_form.save()
+        token = create_portal_invitation_token("vendor", inv_vendor)
+        setup_url = reverse("vendors:setup_password", kwargs={"token": token})
+
+        self.assertEqual(self.client.get(setup_url).status_code, 200)
+        post_resp = self.client.post(
+            setup_url,
+            {"password": "StrongVendor!2026", "confirm_password": "StrongVendor!2026"},
+        )
+        self.assertEqual(post_resp.status_code, 302)
+        self.assertEqual(self.client.get(setup_url).status_code, 400)
+
+        cache.clear()
+        web = Client()
+        web.post(reverse("vendors:login"), {"username": "invited_vendor_user", "password": "StrongVendor!2026"})
+        self.assertEqual(web.get(reverse("vendors:dashboard")).status_code, 200)

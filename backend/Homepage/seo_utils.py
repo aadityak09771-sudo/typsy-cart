@@ -1,10 +1,11 @@
 import json
 import re
 from decimal import Decimal
+from django.conf import settings
 from django.utils.safestring import mark_safe
 
 BRAND_NAME = "TipsyCart"
-SUPPORT_EMAIL = "hello@tipsycart.in"
+SUPPORT_EMAIL = getattr(settings, "SUPPORT_EMAIL", "support@tipsycart.in") or "support@tipsycart.in"
 PRIMARY_CITY = "Kanpur"
 PRIMARY_STATE = "Uttar Pradesh"
 PRIMARY_COUNTRY = "IN"

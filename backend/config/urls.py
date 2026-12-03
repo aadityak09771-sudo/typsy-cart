@@ -8,6 +8,8 @@ from django.contrib import admin
 from django.urls import path, include, re_path
 from django.views.static import serve
 from accounts import views as accounts_views
+from accounts import admin_auth_views
+from accounts import address_views as customer_address_views
 from Homepage import views as homepage_views
 from orders import views as order_views
 from products import admin_views
@@ -27,6 +29,11 @@ urlpatterns = [
     path("admin/cart-overview/", admin.site.admin_view(admin_views.cart_overview_view), name="admin_cart_overview"),
     path("admin/analytics/", admin.site.admin_view(admin_views.analytics_view), name="admin_analytics"),
     path("admin/products/api/subcategories/", admin.site.admin_view(admin_views.subcategories_api_view), name="admin_products_subcategories_api_alias"),
+
+    # Admin login (Email/Username + Rate limit + CAPTCHA) & Admin MFA flows
+    path("admin/login/", admin_auth_views.admin_login_gateway_view, name="admin_login_gateway"),
+    path("admin/mfa/verify/", admin_auth_views.admin_mfa_verify_view, name="admin_mfa_verify"),
+    path("admin/mfa/setup/", admin_auth_views.admin_mfa_setup_view, name="admin_mfa_setup"),
 
     path("admin/", admin.site.urls),
 
@@ -52,6 +59,9 @@ urlpatterns = [
     path("driver/logout/", delivery_views.partner_logout, name="driver_logout"),
     path("driver/dashboard/", delivery_views.partner_dashboard, name="driver_dashboard"),
     path("driver/profile/", delivery_views.partner_profile, name="driver_profile"),
+    path("driver/api/location/update/", delivery_views.update_partner_location_api, name="driver_api_location_update"),
+    path("driver/api/location/stop/", delivery_views.stop_partner_location_api, name="driver_api_location_stop"),
+    path("orders/api/track/<int:order_id>/", delivery_views.order_tracking_api, name="orders_api_track"),
 
     # Products, cart and checkout orders
     path("orders/", include("orders.urls")),
@@ -59,7 +69,12 @@ urlpatterns = [
     # Delivery partner portal (backward-compatible mount)
     path("delivery/", include("delivery.urls")),
 
-    # Staff & Vendor Portals + REST APIs
+    # Customer Wishlist, Addresses & Location Selection APIs
+    path("api/customer/wishlist/", include("accounts.wishlist_urls")),
+    path("api/customer/addresses/", include("accounts.address_urls")),
+    path("api/location/select/", customer_address_views.select_delivery_location, name="select_delivery_location"),
+    # Admin Review API + Staff & Vendor Portals + REST APIs
+    path("api/admin/", include("products.api_urls")),
     path("staff/", include("staff_portal.urls")),
     path("api/staff/", include("staff_portal.api_urls")),
     path("vendor/", include("vendors.urls")),

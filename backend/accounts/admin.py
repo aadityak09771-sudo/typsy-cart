@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.html import format_html, format_html_join
 from django.urls import reverse
-from .models import PushDevice, EmailOTP, Customer
+from .models import PushDevice, EmailOTP, Customer, WishlistItem, CustomerAddress
 
 
 @admin.register(Customer)
@@ -136,3 +136,21 @@ class EmailOTPAdmin(admin.ModelAdmin):
     search_fields = ("email", "ip_address")
     readonly_fields = ("otp_hash", "created_at")
     list_per_page = 50
+
+
+@admin.register(WishlistItem)
+class WishlistItemAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "product", "variant", "created_at")
+    search_fields = ("user__username", "user__email", "product__name")
+    list_filter = ("created_at",)
+    raw_id_fields = ("user", "product", "variant")
+    readonly_fields = ("created_at",)
+
+
+@admin.register(CustomerAddress)
+class CustomerAddressAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "label", "full_name", "city", "pincode", "is_default", "updated_at")
+    list_filter = ("label", "is_default", "city", "state")
+    search_fields = ("user__username", "full_name", "phone", "address_line", "city", "pincode")
+    raw_id_fields = ("user",)
+    readonly_fields = ("created_at", "updated_at")

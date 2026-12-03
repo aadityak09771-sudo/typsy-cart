@@ -4,7 +4,7 @@
 {% block title %}Returns &amp; Refunds Policy | TipsyCart Kanpur{% endblock %}
 
 {% block meta_description %}
-TipsyCart Returns &amp; Refunds Policy for online orders placed in Kanpur, Uttar Pradesh. Contact hello@tipsycart.in with your Order ID for assistance.
+TipsyCart Returns &amp; Refunds Policy for online orders placed in Kanpur, Uttar Pradesh. Contact {{ support_email|default:'support@tipsycart.in' }} with your Order ID for assistance.
 {% endblock %}
 
 {% block extra_css %}
@@ -119,7 +119,7 @@ TipsyCart Returns &amp; Refunds Policy for online orders placed in Kanpur, Uttar
         </div>
 
         <div class="tc-policy-highlight">
-            <p>💡 Support Email: Please contact <a href="mailto:hello@tipsycart.in" style="color:#be185d; text-decoration: underline;">hello@tipsycart.in</a> with your Order ID for return or refund queries.</p>
+            <p>💡 Support Email: Please contact <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; text-decoration: underline;">{{ support_email|default:'support@tipsycart.in' }}</a> with your Order ID for return or refund queries.</p>
         </div>
 
         <div class="tc-policy-section">
@@ -134,7 +134,7 @@ TipsyCart Returns &amp; Refunds Policy for online orders placed in Kanpur, Uttar
 
         <div class="tc-policy-section">
             <h2>❓ Need Help With a Return?</h2>
-            <p>Visit our <a href="/contact/" style="color:#be185d; font-weight:700;">Contact Us</a> page or email us directly at <a href="mailto:hello@tipsycart.in" style="color:#be185d; font-weight:700;">hello@tipsycart.in</a> with your Order ID.</p>
+            <p>Visit our <a href="/contact/" style="color:#be185d; font-weight:700;">Contact Us</a> page or email us directly at <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; font-weight:700;">{{ support_email|default:'support@tipsycart.in' }}</a> with your Order ID.</p>
         </div>
     </div>
 </div>

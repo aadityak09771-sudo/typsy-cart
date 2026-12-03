@@ -758,12 +758,12 @@ class DriverPortalSeparationAndSecurityTests(TestCase):
                 {"username": "driver_priya", "password": "WrongPassword999!"}
             )
 
-        # 6th attempt should trigger 15-minute lockout
+        # 6th attempt should trigger 15-minute lockout (HTTP 429)
         lockout_res = self.client.post(
             "/driver/login/",
             {"username": "driver_priya", "password": "WrongPassword999!"}
         )
-        self.assertContains(lockout_res, "Too many failed login attempts")
+        self.assertContains(lockout_res, "Too many failed login attempts", status_code=429)
 
     def test_successful_driver_login_resets_rate_limit_failures(self):
         """A successful password login clears previous failure counter for that IP."""
@@ -792,3 +792,222 @@ class DriverPortalSeparationAndSecurityTests(TestCase):
         success, message, extra = request_otp("unregistered_attacker@example.com", "delivery_login")
         self.assertFalse(success)
         self.assertIn("No active Delivery Partner account found", message)
+
+
+class LiveDeliveryTrackingTests(TestCase):
+    """End-to-end verification of opt-in driver GPS tracking, road distance/ETA, RBAC, and shutdown."""
+
+    def setUp(self):
+        from decimal import Decimal
+        from django.core.cache import cache
+        cache.clear()
+
+        self.customer = User.objects.create_user(
+            username="track_customer",
+            email="trackcust@tipsycart.in",
+            password="CustStrongPass!2026",
+        )
+        self.stranger = User.objects.create_user(
+            username="track_stranger",
+            email="stranger@tipsycart.in",
+            password="StrangerPass!2026",
+        )
+        self.admin_user = User.objects.create_superuser(
+            username="track_admin",
+            email="trackadmin@tipsycart.in",
+            password="AdminStrongPass!2026",
+        )
+        self.driver_user = User.objects.create_user(
+            username="track_driver",
+            email="trackdriver@tipsycart.in",
+            password="DriverStrongPass!2026",
+        )
+        self.partner = DeliveryPartner.objects.create(
+            user=self.driver_user,
+            full_name="Meera Driver",
+            phone="9876500111",
+            email="trackdriver@tipsycart.in",
+            vehicle_type="scooter",
+            vehicle_number="UP 78 AB 4321",
+            availability_status="available",
+            is_active=True,
+        )
+        self.other_driver_user = User.objects.create_user(
+            username="track_other_driver",
+            email="otherdriver@tipsycart.in",
+            password="OtherDriverPass!2026",
+        )
+        self.other_partner = DeliveryPartner.objects.create(
+            user=self.other_driver_user,
+            full_name="Other Driver",
+            phone="9876500222",
+            email="otherdriver@tipsycart.in",
+            vehicle_type="bike",
+            availability_status="available",
+            is_active=True,
+        )
+        self.order = Order.objects.create(
+            user=self.customer,
+            full_name="Riya Gupta",
+            phone="9988112233",
+            address="45 Swaroop Nagar, Secret House No 7",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208002",
+            total_amount=Decimal("450.00"),
+            payment_method="COD",
+            status="Out for Delivery",
+            delivery_latitude=Decimal("26.480000"),
+            delivery_longitude=Decimal("80.320000"),
+        )
+        self.assignment = DeliveryAssignment.objects.create(
+            order=self.order,
+            partner=self.partner,
+            status="Out for Delivery",
+        )
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_idle_or_offline_driver_cannot_share_gps(self):
+        # 1. Idle driver (no active assignment) rejected cleanly
+        other_client = Client()
+        other_client.force_login(self.other_driver_user)
+        idle_dash = other_client.get(reverse("delivery:dashboard"))
+        self.assertContains(idle_dash, 'data-can-share="false"')
+
+        idle_res = other_client.post(
+            reverse("delivery:api_location_update"),
+            data='{"latitude": "26.4600", "longitude": "80.3300", "accuracy": 25}',
+            content_type="application/json",
+        )
+        self.assertEqual(idle_res.status_code, 403)
+        self.assertFalse(idle_res.json()["success"])
+
+        # 2. Active driver who sets availability Offline is rejected and cleared
+        self.partner.availability_status = "offline"
+        self.partner.save(update_fields=["availability_status"])
+        driver_client = Client()
+        driver_client.force_login(self.driver_user)
+        offline_res = driver_client.post(
+            reverse("delivery:api_location_update"),
+            data='{"latitude": "26.4600", "longitude": "80.3300", "accuracy": 20}',
+            content_type="application/json",
+        )
+        self.assertEqual(offline_res.status_code, 403)
+        self.partner.refresh_from_db()
+        self.assertFalse(self.partner.is_sharing_location)
+
+    def test_live_gps_update_eta_osrm_and_haversine_fallback_with_strict_rbac(self):
+        from unittest.mock import MagicMock, patch
+
+        driver_client = Client()
+        driver_client.force_login(self.driver_user)
+
+        # Coarse accuracy or out-of-range latitude rejected
+        bad_coords = driver_client.post(
+            reverse("delivery:api_location_update"),
+            data='{"latitude": "120.0", "longitude": "80.33", "accuracy": 20}',
+            content_type="application/json",
+        )
+        self.assertEqual(bad_coords.status_code, 400)
+
+        coarse = driver_client.post(
+            reverse("delivery:api_location_update"),
+            data='{"latitude": "26.46", "longitude": "80.33", "accuracy": 9500}',
+            content_type="application/json",
+        )
+        self.assertEqual(coarse.status_code, 400)
+
+        # Mocked OSRM response computes exact road distance and ETA
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "code": "Ok",
+            "routes": [{"distance": 3250.0, "duration": 480.0}],
+        }
+        with self.settings(ENABLE_LIVE_OSRM_IN_TESTS=True):
+            with patch("delivery.tracking_service.requests.get", return_value=mock_resp):
+                ok_res = driver_client.post(
+                    reverse("delivery:api_location_update"),
+                    data='{"latitude": "26.465000", "longitude": "80.315000", "accuracy": 18}',
+                    content_type="application/json",
+                )
+        self.assertEqual(ok_res.status_code, 200)
+        ok_data = ok_res.json()
+        self.assertTrue(ok_data["is_sharing_location"])
+        self.assertEqual(ok_data["assignments"][0]["distance_km"], "3.25")
+        self.assertEqual(ok_data["assignments"][0]["eta_minutes"], 8)
+        self.assertEqual(ok_data["assignments"][0]["route_provider"], "osrm")
+
+        # Fallback to Haversine when OSRM fails cleanly
+        from django.core.cache import cache
+        cache.clear()
+        with self.settings(ENABLE_LIVE_OSRM_IN_TESTS=True):
+            with patch("delivery.tracking_service.requests.get", side_effect=TimeoutError("OSRM timeout")):
+                fb_res = driver_client.post(
+                    reverse("delivery:api_location_update"),
+                    data='{"latitude": "26.466000", "longitude": "80.316000", "accuracy": 20}',
+                    content_type="application/json",
+                )
+        self.assertEqual(fb_res.status_code, 200)
+        self.assertEqual(fb_res.json()["assignments"][0]["route_provider"], "haversine_fallback")
+
+        # Tracking API authorization matrix:
+        track_url = reverse("delivery:api_order_track", kwargs={"order_id": self.order.id})
+        anon = Client()
+        self.assertEqual(anon.get(track_url).status_code, 401)
+
+        stranger_c = Client()
+        stranger_c.force_login(self.stranger)
+        stranger_res = stranger_c.get(track_url)
+        self.assertEqual(stranger_res.status_code, 403)
+        self.assertNotIn("9988112233", stranger_res.content.decode("utf-8"))
+        self.assertNotIn("Secret House No 7", stranger_res.content.decode("utf-8"))
+
+        unassigned_c = Client()
+        unassigned_c.force_login(self.other_driver_user)
+        self.assertEqual(unassigned_c.get(track_url).status_code, 403)
+
+        # Customer owner, assigned driver, and admin receive live map payload (no phone leaked)
+        cust_c = Client()
+        cust_c.force_login(self.customer)
+        cust_res = cust_c.get(track_url)
+        self.assertEqual(cust_res.status_code, 200)
+        payload = cust_res.json()
+        self.assertTrue(payload["tracking_active"])
+        self.assertIsNotNone(payload["driver_location"])
+        self.assertIsNotNone(payload["eta_minutes"])
+        self.assertNotIn("9988112233", cust_res.content.decode("utf-8"))
+
+        # Public track-order SSR must also redact PII for unauthorized viewers
+        stranger_ssr = stranger_c.get(f"/track-order/?order_id={self.order.id}").content.decode("utf-8")
+        self.assertNotIn("Secret House No 7", stranger_ssr)
+        self.assertNotIn("tc-live-tracking-root", stranger_ssr)
+
+        owner_ssr = cust_c.get(f"/track-order/?order_id={self.order.id}").content.decode("utf-8")
+        self.assertIn("tc-live-tracking-root", owner_ssr)
+
+        admin_c = Client()
+        admin_c.force_login(self.admin_user)
+        self.assertEqual(admin_c.get(track_url).status_code, 200)
+
+        # Stale coordinates flagged clearly when older than 180s
+        self.partner.refresh_from_db()
+        self.partner.location_updated_at = timezone.now() - timezone.timedelta(minutes=5)
+        self.partner.save(update_fields=["location_updated_at"])
+        stale_payload = cust_c.get(track_url).json()
+        self.assertTrue(stale_payload["is_stale"])
+        self.assertIn("not refreshed recently", stale_payload["status_message"])
+
+        # Completing delivery shuts down live location sharing cleanly
+        driver_client.post(reverse("delivery:deliver_order", kwargs={"assignment_id": self.assignment.id}))
+        self.partner.refresh_from_db()
+        self.assertFalse(self.partner.is_sharing_location)
+        self.assertIsNone(self.partner.current_latitude)
+        after_done = cust_c.get(track_url).json()
+        self.assertFalse(after_done["tracking_active"])
+        self.assertTrue(after_done["is_terminal"])
+        self.assertIsNone(after_done["driver_location"])
+        self.assertIsNone(after_done["eta_minutes"])

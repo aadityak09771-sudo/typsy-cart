@@ -54,6 +54,35 @@ class DeliveryPartner(models.Model):
         default="available",
     )
 
+    current_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Latest explicitly shared driver GPS latitude while on active delivery",
+    )
+    current_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Latest explicitly shared driver GPS longitude while on active delivery",
+    )
+    location_accuracy_meters = models.FloatField(
+        null=True,
+        blank=True,
+        help_text="Reported horizontal GPS accuracy in meters",
+    )
+    location_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp of most recent live GPS update",
+    )
+    is_sharing_location = models.BooleanField(
+        default=False,
+        help_text="True only when partner explicitly opted into live GPS sharing on active delivery",
+    )
+
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -121,6 +150,30 @@ class DeliveryAssignment(models.Model):
     rejection_reason = models.TextField(blank=True)
     failure_reason = models.TextField(blank=True)
     notes = models.TextField(blank=True)
+
+    estimated_distance_km = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Latest computed road distance (km) from driver to delivery destination",
+    )
+    estimated_eta_minutes = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Latest estimated arrival time in minutes",
+    )
+    route_provider = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Routing backend used for last distance/ETA calculation (e.g. osrm, haversine_fallback)",
+    )
+    eta_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp when distance and ETA were last refreshed",
+    )
 
     assigned_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

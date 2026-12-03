@@ -249,8 +249,18 @@
         <section class="checkout-card">
             <h2>Delivery Details</h2>
 
+            {% if user.is_authenticated %}
+            <div id="checkout-saved-addresses" style="margin-bottom:12px;display:none;background:#fff9fb;border:1px solid #f1dde6;border-radius:10px;padding:10px 12px;">
+                <div style="font-size:12px;font-weight:700;color:#9d174d;margin-bottom:6px;">Quick Fill from Saved Addresses</div>
+                <div id="checkout-saved-addresses-list" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+            </div>
+            {% endif %}
+
             <form id="checkout-form">
                 {% csrf_token %}
+                <input id="saved_address_id" name="saved_address_id" type="hidden" value="{{ selected_location.address_id|default:'' }}">
+                <input id="delivery_latitude" name="delivery_latitude" type="hidden" value="{{ selected_location.latitude|default:'' }}">
+                <input id="delivery_longitude" name="delivery_longitude" type="hidden" value="{{ selected_location.longitude|default:'' }}">
 
                 <label for="full_name">Full Name</label>
                 <input id="full_name" name="full_name"
@@ -287,6 +297,22 @@
                        inputmode="numeric" maxlength="6" required
                        pattern="[0-9]{6}" autocomplete="postal-code"
                        placeholder="6-digit PIN code">
+
+                <div style="margin:10px 0 12px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span style="font-size:12.5px;color:#334155;font-weight:600;">Optional GPS Pin for Accurate Doorstep Delivery</span>
+                        <button type="button" id="checkout-gps-pin-btn" style="background:#fff0f5;border:1px solid #f472b6;color:#9d174d;padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">
+                            📍 Share Current GPS Pin
+                        </button>
+                    </div>
+                    <div id="checkout-gps-status" style="font-size:11.5px;color:#0f766e;margin-top:4px;"></div>
+                    {% if user.is_authenticated %}
+                    <label style="display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:12px;font-weight:600;color:#475569;cursor:pointer;">
+                        <input id="save_address_for_later" name="save_address_for_later" type="checkbox" style="width:auto;margin:0;">
+                        <span>Save this address to my account for future orders</span>
+                    </label>
+                    {% endif %}
+                </div>
 
                 <h3>Payment Method</h3>
                 <div class="payment-option">

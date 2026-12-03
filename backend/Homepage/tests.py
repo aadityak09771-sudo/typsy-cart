@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from django.db import connection
 from django.template.loader import render_to_string
-from django.test import RequestFactory, TestCase
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -362,7 +362,8 @@ class StageBSEOAndGEOTests(TestCase):
             "Demo form",
             "80000 00000",
             "8000000000",
-            "support@tipsycart.in",
+            "aadityak09771@gmail.com",
+            "onboarding@resend.dev",
             "#app-coming-soon",
             "Get it on Google Play",
             "Download on the App Store",
@@ -391,7 +392,7 @@ class StageBSEOAndGEOTests(TestCase):
         self._assert_no_unverified_placeholders(home_html)
         self.assertIn("TipsyCart Online Shopping", home_html)
         self.assertIn("in Kanpur, Uttar Pradesh.", home_html)
-        self.assertIn("hello@tipsycart.in", home_html)
+        self.assertIn("support@tipsycart.in", home_html)
         self.assertIn('/shop/?category=personal-care-kanpur', home_html)
         self.assertIn('/shop/?category=beauty-care-kanpur', home_html)
         home_schemas = self._extract_json_ld_blocks(home_html)
@@ -403,7 +404,7 @@ class StageBSEOAndGEOTests(TestCase):
         about_html = about_resp.content.decode("utf-8")
         self._assert_no_unverified_placeholders(about_html)
         self.assertIn("Kanpur, Uttar Pradesh, India", about_html)
-        self.assertIn("hello@tipsycart.in", about_html)
+        self.assertIn("support@tipsycart.in", about_html)
         about_schemas = self._extract_json_ld_blocks(about_html)
         self.assertIsNotNone(self._find_schema_node(about_schemas, "AboutPage"))
         self.assertIsNotNone(self._find_schema_node(about_schemas, "BreadcrumbList"))
@@ -429,7 +430,7 @@ class StageBSEOAndGEOTests(TestCase):
             self.assertEqual(resp.status_code, 200, f"Failed GET {path}")
             html = resp.content.decode("utf-8")
             self._assert_no_unverified_placeholders(html)
-            self.assertIn("hello@tipsycart.in", html)
+            self.assertIn("support@tipsycart.in", html)
 
         contact_schemas = self._extract_json_ld_blocks(
             self.client.get("/contact/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
@@ -1044,7 +1045,7 @@ class HomepageUIRedesignTests(TestCase):
         self.assertNotIn("About TipsyCart — Online Shopping in Kanpur", home_html)
 
         # Useful Kanpur & support contact details remain accessible in footer and dedicated pages
-        self.assertIn("hello@tipsycart.in", home_html)
+        self.assertIn("support@tipsycart.in", home_html)
         self.assertIn("Serving Kanpur, UP", home_html)
         self.assertIn('href="/categories/"', home_html)
 
@@ -1280,3 +1281,150 @@ class HomepageOffersAndDayWiseTests(TestCase):
         self.first50.save()
         unprotected_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
         self.assertNotIn('data-coupon-code="FIRST50"', unprotected_html)
+
+
+class ContactUsEmailIntegrationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = Client(SERVER_NAME="127.0.0.1")
+
+    def tearDown(self):
+        cache.clear()
+
+    @override_settings(
+        SUPPRESS_TEST_EMAILS=False,
+        RESEND_API_KEY="re_mock_only_test_key",
+        DEFAULT_FROM_EMAIL="TipsyCart <noreply@tipsycart.in>",
+        SUPPORT_EMAIL="support@tipsycart.in",
+        CONTACT_RECIPIENT_EMAIL="support@tipsycart.in",
+    )
+    @patch("accounts.services.email_service.resend.Emails.send")
+    def test_contact_post_sends_escaped_and_plaintext_email_to_support(self, mock_resend_send):
+        mock_resend_send.return_value = {"id": "contact-email-001"}
+
+        resp = self.client.post(
+            "/contact/",
+            data=json.dumps({
+                "name": "Meera <script>alert(1)</script> Kapoor",
+                "email": "meera@example.com",
+                "subject": "order",
+                "message": "Need help tracking order #1042 with <b>HTML</b> content.",
+                "website": "",
+            }),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["success"])
+        self.assertIn("support@tipsycart.in", payload["message"])
+
+        self.assertTrue(mock_resend_send.called)
+        sent_params = mock_resend_send.call_args[0][0]
+        self.assertEqual(sent_params["from"], "TipsyCart <noreply@tipsycart.in>")
+        self.assertEqual(sent_params["to"], ["support@tipsycart.in"])
+        self.assertEqual(sent_params["reply_to"], ["meera@example.com"])
+        self.assertNotIn("<script>alert(1)</script>", sent_params["html"])
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", sent_params["html"])
+        self.assertIn("&lt;b&gt;HTML&lt;/b&gt;", sent_params["html"])
+        self.assertIn("Need help tracking order #1042", sent_params["text"])
+
+    def test_contact_csrf_protection_blocks_missing_token(self):
+        csrf_client = Client(enforce_csrf_checks=True)
+        resp = csrf_client.post(
+            "/contact/",
+            data={
+                "name": "Rohan Gupta",
+                "email": "rohan@example.com",
+                "subject": "product",
+                "message": "Checking product availability for Kanpur delivery.",
+            },
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    @patch("accounts.services.email_service.resend.Emails.send")
+    def test_contact_validation_honeypot_and_rate_limit(self, mock_resend_send):
+        # 1. Honeypot triggers rejection without touching Resend
+        hp_resp = self.client.post(
+            "/contact/",
+            data=json.dumps({
+                "name": "Spam Bot",
+                "email": "bot@example.com",
+                "subject": "other",
+                "message": "Buy cheap backlinks right now on our website.",
+                "website": "https://spam.invalid",
+            }),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(hp_resp.status_code, 400)
+        mock_resend_send.assert_not_called()
+
+        # 2. Invalid email & short message rejected cleanly
+        bad_email = self.client.post(
+            "/contact/",
+            data=json.dumps({
+                "name": "Ananya",
+                "email": "not-an-email",
+                "subject": "order",
+                "message": "Checking my recent Kanpur delivery order status.",
+            }),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(bad_email.status_code, 400)
+
+        short_msg = self.client.post(
+            "/contact/",
+            data=json.dumps({
+                "name": "Ananya",
+                "email": "ananya@example.com",
+                "subject": "order",
+                "message": "Too short",
+            }),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(short_msg.status_code, 400)
+
+        # 3. Rate limiting: 5 allowed submissions, 6th returns 429
+        valid_body = json.dumps({
+            "name": "Ananya Verma",
+            "email": "ananya@example.com",
+            "subject": "delivery",
+            "message": "Please share an update about my order delivery schedule.",
+        })
+        for _ in range(5):
+            ok_resp = self.client.post("/contact/", data=valid_body, content_type="application/json", HTTP_HOST="tipsycart.in")
+            self.assertEqual(ok_resp.status_code, 200)
+
+        blocked_resp = self.client.post("/contact/", data=valid_body, content_type="application/json", HTTP_HOST="tipsycart.in")
+        self.assertEqual(blocked_resp.status_code, 429)
+        self.assertFalse(blocked_resp.json()["success"])
+        mock_resend_send.assert_not_called()
+
+    @override_settings(
+        SUPPRESS_TEST_EMAILS=False,
+        RESEND_API_KEY="re_secret_should_never_leak",
+    )
+    @patch("accounts.services.email_service.resend.Emails.send", side_effect=RuntimeError("RAW_RESEND_INTERNAL_ERROR re_secret_should_never_leak"))
+    def test_contact_resend_failure_never_exposes_raw_error_or_key(self, mock_resend_send):
+        resp = self.client.post(
+            "/contact/",
+            data=json.dumps({
+                "name": "Kavita Singh",
+                "email": "kavita@example.com",
+                "subject": "other",
+                "message": "Testing safe error handling when email provider fails.",
+            }),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp.status_code, 503)
+        data = resp.json()
+        self.assertFalse(data["success"])
+        self.assertNotIn("RAW_RESEND_INTERNAL_ERROR", data["error"])
+        self.assertNotIn("re_secret_should_never_leak", data["error"])
+        self.assertNotIn("aadityak09771@gmail.com", data["error"])
+        self.assertIn("support@tipsycart.in", data["error"])

@@ -32,7 +32,7 @@ def seo_context(request):
         "canonical_url": canonical_url,
         "custom_domain_configured": bool(getattr(settings, "CANONICAL_DOMAIN", "")),
         "site_name": BRAND_NAME,
-        "support_email": SUPPORT_EMAIL,
+        "support_email": getattr(settings, "SUPPORT_EMAIL", SUPPORT_EMAIL) or SUPPORT_EMAIL,
         "site_city": PRIMARY_CITY,
         "site_region": PRIMARY_STATE,
         "global_schema_json": to_json_ld(build_global_schema(canonical_base_url)),

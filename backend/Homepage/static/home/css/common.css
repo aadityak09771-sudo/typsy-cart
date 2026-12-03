@@ -70,8 +70,8 @@ a {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 22px;
-    padding: 15px 5%;
+    gap: 14px;
+    padding: 12px 3%;
     background: rgba(255, 255, 255, 0.97);
     border-bottom: 1px solid #f5e8ee;
     box-shadow: 0 3px 18px rgba(70, 20, 42, 0.045);
@@ -140,11 +140,11 @@ a {
    NAVBAR PROMINENT SEARCH (BLINKIT STYLE)
    ------------------------------------------------------------------------- */
 .nav-search-container {
-    flex: 1 1 auto;
-    max-width: 480px;
-    min-width: 180px;
+    flex: 1 1 250px;
+    max-width: 460px;
+    min-width: 240px;
     position: relative;
-    margin: 0 10px;
+    margin: 0 4px;
 }
 
 .nav-search-form {
@@ -223,6 +223,7 @@ a {
     top: calc(100% + 8px);
     left: 0;
     right: 0;
+    min-width: min(390px, 92vw);
     background: #ffffff;
     border: 1px solid #fce7f3;
     border-radius: 16px;
@@ -376,8 +377,9 @@ a {
     display: flex;
     align-items: center;
     justify-content: center;
-    flex-wrap: wrap;
-    gap: 24px;
+    flex-wrap: nowrap;
+    gap: 16px;
+    flex-shrink: 0;
 }
 
 .site-nav a {
@@ -387,6 +389,7 @@ a {
     text-decoration: none;
     font-size: 14px;
     font-weight: 600;
+    white-space: nowrap;
     transition: color 0.2s ease;
 }
 
@@ -899,29 +902,33 @@ a {
         display: flex;
         align-items: center;
         justify-content: flex-end;
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
         gap: 6px;
         margin: 0;
         max-width: 100%;
-        overflow-x: auto;
-        scrollbar-width: none;
-        -webkit-overflow-scrolling: touch;
     }
 
-    .account-links::-webkit-scrollbar {
-        display: none;
+    .tc-location-btn {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        width: fit-content;
     }
 
     .nav-search-container {
         grid-column: 1 / -1;
-        grid-row: 2;
+        grid-row: 3;
         max-width: 100%;
-        margin: 4px 0 2px 0;
+        min-width: 0;
+        margin: 2px 0;
+    }
+
+    .nav-search-dropdown {
+        min-width: 100%;
     }
 
     .site-nav {
         grid-column: 1 / -1;
-        grid-row: 3;
+        grid-row: 4;
         width: 100%;
         justify-content: flex-start;
         gap: 18px;
@@ -1799,4 +1806,295 @@ a {
     flex: 1;
     user-select: none;
     display: inline-block;
+}
+
+/* Product Card Brand, Pack & Wishlist Heart */
+.tc-product-card,
+.product-card,
+.tc-card-slider,
+.tc-card-img-box {
+    position: relative;
+}
+
+.tc-wishlist-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 6;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid #f1dde6;
+    background: rgba(255, 255, 255, 0.94);
+    color: #9d174d;
+    font-size: 17px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(48, 36, 44, 0.08);
+    transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.tc-wishlist-btn:hover {
+    transform: scale(1.08);
+    background: #fff0f5;
+}
+
+.tc-wishlist-btn.is-wishlisted {
+    color: #be185d;
+    background: #fff0f5;
+    border-color: #fbcfe8;
+}
+
+.tc-wishlist-detail-btn {
+    position: static;
+    width: auto;
+    height: auto;
+    border-radius: 10px;
+    padding: 11px 16px;
+    font-size: 14px;
+    font-weight: 700;
+    gap: 6px;
+}
+
+.tc-card-brand-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-bottom: 2px;
+}
+
+.tc-card-pack-meta {
+    font-size: 12px;
+    color: #475569;
+    font-weight: 600;
+}
+
+/* Product Detail Specifications & Conditional Food Info */
+.tc-detail-specs-card,
+.tc-food-compliance-card {
+    margin-top: 18px;
+    padding: 16px 18px;
+    border-radius: 14px;
+    border: 1px solid #f1dde6;
+    background: #fffafc;
+}
+
+.tc-detail-specs-card h3,
+.tc-food-compliance-card h3 {
+    margin: 0 0 10px;
+    font-size: 15px;
+    font-weight: 800;
+    color: #30242c;
+}
+
+.tc-specs-grid {
+    display: grid;
+    grid-template-columns: minmax(130px, 190px) 1fr;
+    gap: 8px 14px;
+    margin: 0;
+    font-size: 13.5px;
+}
+
+.tc-specs-grid dt {
+    font-weight: 700;
+    color: #64748b;
+}
+
+.tc-specs-grid dd {
+    margin: 0;
+    color: #1e293b;
+    word-break: break-word;
+}
+
+.tc-diet-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+}
+
+.tc-diet-badge.tc-diet-veg,
+.tc-diet-badge.tc-diet-vegan {
+    border-color: #16a34a;
+    background: #dcfce7;
+    color: #166534;
+}
+
+.tc-diet-badge.tc-diet-non_veg,
+.tc-diet-badge.tc-diet-egg {
+    border-color: #b91c1c;
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+/* Navbar Location Selector & Modal */
+.tc-location-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid #f1dde6;
+    background: #fff9fb;
+    color: #30242c;
+    cursor: pointer;
+    text-align: left;
+    flex-shrink: 0;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.tc-location-btn:hover {
+    background: #fff0f5;
+    border-color: #f472b6;
+}
+
+.tc-loc-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+}
+
+.tc-loc-text small {
+    font-size: 10px;
+    color: #64748b;
+    font-weight: 600;
+}
+
+.tc-loc-text strong {
+    font-size: 12px;
+    color: #9d174d;
+    max-width: 135px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tc-location-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    z-index: 10050;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+}
+
+.tc-location-modal {
+    width: 100%;
+    max-width: 470px;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+.tc-loc-modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.tc-loc-modal-head h3 {
+    margin: 0;
+    font-size: 18px;
+    color: #30242c;
+}
+
+.tc-loc-modal-head button {
+    background: transparent;
+    border: none;
+    font-size: 24px;
+    cursor: pointer;
+    color: #64748b;
+}
+
+.tc-loc-sub {
+    margin: 0 0 12px;
+    font-size: 12.5px;
+    color: #64748b;
+}
+
+.tc-loc-gps-btn {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px dashed #ec4899;
+    background: #fff0f5;
+    color: #9d174d;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.tc-loc-status {
+    margin-top: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #0f766e;
+}
+
+.tc-loc-manual-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.tc-loc-manual-form label {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+    margin-bottom: 4px;
+}
+
+.tc-loc-manual-form input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font-size: 13px;
+}
+
+.tc-loc-apply-btn {
+    background: #a51655;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 16px;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.tc-saved-addr-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 8px 10px;
+    background: #f8fafc;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+}
+
+.nav-search-input::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
 }

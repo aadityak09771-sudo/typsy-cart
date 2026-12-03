@@ -63,6 +63,10 @@ class Category(models.Model):
         default=False,
         help_text="Mark as a featured category on the homepage."
     )
+    is_food_category = models.BooleanField(
+        default=False,
+        help_text="Show conditional food, nutrition, allergen, and FSSAI fields for items in this category.",
+    )
 
     class Meta:
         verbose_name = "Category"
@@ -307,6 +311,24 @@ class Product(models.Model):
         db_index=True,
         help_text="Product Number / SKU code (e.g. TC-0001)",
     )
+    barcode = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="Optional EAN / UPC barcode",
+    )
+    pack_size = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        help_text="Net quantity / pack size label (e.g. 500 g, 1 L, 6 x 200 ml)",
+    )
+    pieces_count = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Optional number of pieces / units in pack",
+    )
 
     name = models.CharField(max_length=200, db_index=True)
     description = models.TextField(blank=True)
@@ -416,6 +438,13 @@ class Product(models.Model):
         ("pending", "Pending Approval"),
         ("rejected", "Rejected"),
     ]
+    DIETARY_CHOICES = [
+        ("", "Not Applicable"),
+        ("veg", "Vegetarian"),
+        ("non_veg", "Non-Vegetarian"),
+        ("egg", "Contains Egg"),
+        ("vegan", "Vegan"),
+    ]
     vendor = models.ForeignKey(
         "vendors.VendorProfile",
         on_delete=models.SET_NULL,
@@ -424,12 +453,20 @@ class Product(models.Model):
         related_name="products",
         help_text="Optional vendor account owning this product (null for TipsyCart Admin catalog)",
     )
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_products",
+        help_text="Staff, vendor, or admin user who submitted this product",
+    )
     approval_status = models.CharField(
         max_length=20,
         choices=APPROVAL_STATUS_CHOICES,
         default="approved",
         db_index=True,
-        help_text="Pending or rejected vendor submissions are hidden from public store",
+        help_text="Pending or rejected submissions are hidden from public store until approved by Admin",
     )
     rejection_reason = models.TextField(blank=True, default="")
     reviewed_by = models.ForeignKey(
@@ -440,6 +477,41 @@ class Product(models.Model):
         related_name="reviewed_vendor_products",
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    # Conditional food & label metadata (never fabricated; populated only when applicable)
+    is_food_item = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Enable conditional food label & safety details (veg/non-veg, ingredients, FSSAI, etc.)",
+    )
+    dietary_preference = models.CharField(
+        max_length=20,
+        choices=DIETARY_CHOICES,
+        blank=True,
+        default="",
+        help_text="Food dietary mark when applicable (Vegetarian, Non-Vegetarian, Egg, Vegan)",
+    )
+    ingredients = models.TextField(blank=True, default="", help_text="Actual product ingredients listed on packaging")
+    allergen_info = models.TextField(blank=True, default="", help_text="Known allergen declarations as printed on packaging")
+    storage_instructions = models.TextField(blank=True, default="", help_text="Storage conditions printed on label")
+    manufacture_date = models.DateField(null=True, blank=True, help_text="Printed manufacture / packing date if applicable")
+    best_before_info = models.CharField(
+        max_length=150,
+        blank=True,
+        default="",
+        help_text="Printed best-before / expiry duration or date",
+    )
+    manufacturer_packer_details = models.TextField(
+        blank=True,
+        default="",
+        help_text="Manufacturer / marketer / packer name & address from label",
+    )
+    fssai_license_number = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        help_text="FSSAI licence number printed on pack (leave blank if not applicable)",
+    )
 
     # Linked similar products / styles (Meesho / Amazon style design/style switcher)
     similar_products = models.ManyToManyField(
@@ -620,6 +692,45 @@ class Product(models.Model):
             "custom": "Select Option",
         }
         return labels.get(self.unit_type, "Select Option")
+
+    @property
+    def display_pack_label(self) -> str:
+        """Return concise pack size / net quantity label when configured."""
+        if self.pack_size and self.pack_size.strip():
+            return self.pack_size.strip()
+        if self.unit_value and self.unit:
+            try:
+                u_val = int(self.unit_value) if self.unit_value % 1 == 0 else self.unit_value
+                return f"{u_val} {self.unit}".strip()
+            except Exception:
+                return f"{self.unit_value} {self.unit}".strip()
+        if self.unit and self.unit.strip():
+            return self.unit.strip()
+        return ""
+
+    @property
+    def has_food_compliance_data(self) -> bool:
+        """True when any conditional food or FSSAI/label field has actual data."""
+        return any([
+            bool(self.is_food_item),
+            bool(self.dietary_preference),
+            bool(self.ingredients and self.ingredients.strip()),
+            bool(self.allergen_info and self.allergen_info.strip()),
+            bool(self.storage_instructions and self.storage_instructions.strip()),
+            bool(self.manufacture_date),
+            bool(self.best_before_info and self.best_before_info.strip()),
+            bool(self.manufacturer_packer_details and self.manufacturer_packer_details.strip()),
+            bool(self.fssai_license_number and self.fssai_license_number.strip()),
+        ])
+
+    @property
+    def is_food_applicable(self) -> bool:
+        """Determine whether food details apply via flag, category, or populated metadata."""
+        if self.has_food_compliance_data:
+            return True
+        if self.category_ref and getattr(self.category_ref, "is_food_category", False):
+            return True
+        return False
 
     def get_all_images(self, colour=None):
         """
@@ -1300,3 +1411,57 @@ class ProductVariant(models.Model):
 
         super().save(*args, **kwargs)
 
+
+
+class SearchSynonym(models.Model):
+    """
+    Admin-manageable multilingual synonym & alias mapping (English / Hindi / Hinglish / typos)
+    for TipsyCart smart product search.
+    """
+
+    canonical_term = models.CharField(
+        max_length=120,
+        unique=True,
+        db_index=True,
+        help_text="Primary catalog keyword (e.g. onion, potato, tomato, milk, rice)",
+    )
+    aliases = models.TextField(
+        help_text="Comma-separated Hindi, Hinglish, and spelling variants (e.g. प्याज, pyaaz, piaz, pyaz, kanda)",
+    )
+    normalized_aliases = models.TextField(blank=True, default="", editable=False)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["canonical_term"]
+        verbose_name = "Search Synonym"
+        verbose_name_plural = "Search Synonyms"
+        indexes = [
+            models.Index(fields=["is_active", "canonical_term"]),
+        ]
+
+    def __str__(self):
+        return f"{self.canonical_term} -> {self.aliases[:60]}"
+
+    def get_all_terms(self) -> list[str]:
+        import unicodedata
+
+        raw_parts = [self.canonical_term] + str(self.aliases or "").replace("\n", ",").split(",")
+        seen = []
+        for part in raw_parts:
+            norm = " ".join(unicodedata.normalize("NFKC", part).strip().lower().split())
+            if norm and norm not in seen:
+                seen.append(norm)
+        return seen
+
+    def save(self, *args, **kwargs):
+        import unicodedata
+
+        self.canonical_term = " ".join(
+            unicodedata.normalize("NFKC", str(self.canonical_term or "")).strip().lower().split()
+        )
+        self.normalized_aliases = ",".join(self.get_all_terms())
+        super().save(*args, **kwargs)
+        from django.core.cache import cache
+        cache.delete("tipsycart_search_synonyms_v2")

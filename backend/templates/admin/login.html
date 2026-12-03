@@ -33,6 +33,14 @@
 {% endfor %}
 {% endif %}
 
+{% if security_errors %}
+{% for error in security_errors %}
+<p class="errornote">
+    {{ error }}
+</p>
+{% endfor %}
+{% endif %}
+
 <div id="content-main">
 
 {% if user.is_authenticated %}
@@ -52,13 +60,20 @@
 <form action="{{ app_path }}" method="post" id="login-form">{% csrf_token %}
   <div class="form-row">
     {{ form.username.errors }}
-    {{ form.username.label_tag }} {{ form.username }}
+    <label for="id_username">Username or Email:</label> {{ form.username }}
   </div>
   <div class="form-row">
     {{ form.password.errors }}
     {{ form.password.label_tag }} {{ form.password }}
     <input type="hidden" name="next" value="{{ next|default:'/admin/' }}">
   </div>
+  {% if captcha_challenge %}
+  <div class="form-row" style="background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:10px;">
+    <label for="id_captcha_answer" style="font-weight:bold;color:#9a3412;">{{ captcha_challenge.question }}</label>
+    <input type="hidden" name="captcha_token" value="{{ captcha_challenge.token }}">
+    <input id="id_captcha_answer" type="text" name="captcha_answer" required inputmode="numeric" placeholder="Enter answer">
+  </div>
+  {% endif %}
   {% url 'admin_password_reset' as password_reset_url %}
   {% if password_reset_url %}
   <div class="password-reset-link">
@@ -71,4 +86,5 @@
 </form>
 
 </div>
+<script src="{% static 'accounts/js/password_toggle.js' %}"></script>
 {% endblock %}

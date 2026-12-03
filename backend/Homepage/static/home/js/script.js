@@ -537,9 +537,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // Unit badge - only show for simple products or variable products without active variant chips
         let unitBadgeHtml = "";
-        const unitText = formatUnit(product.unit_value, product.unit);
+        const unitText = product.pack_size || formatUnit(product.unit_value, product.unit);
+        const piecesText = product.pieces_count ? `${product.pieces_count} pcs` : "";
+        const packDisplay = [unitText, piecesText].filter(Boolean).join(" • ");
         if (unitText && !(isVariable && hasVariants)) {
-            unitBadgeHtml = `<div class="tc-card-unit-badge">${escapeHTML(unitText)}</div>`;
+            unitBadgeHtml = `<div class="tc-card-unit-badge">${escapeHTML(packDisplay)}</div>`;
+        } else if (piecesText) {
+            unitBadgeHtml = `<div class="tc-card-unit-badge">${escapeHTML(piecesText)}</div>`;
         }
 
         // Variant chips
@@ -571,9 +575,12 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         // Slider markup - click on track navigates to product details, while arrows & dots only navigate photos
+        const wlSet = new Set((window.TIPSYCART_WISHLIST_IDS || []).map(String));
+        const isWishlisted = wlSet.has(String(product.id));
         const sliderHtml = `
             <div class="tc-card-slider" data-images="${escapeHTML(JSON.stringify(images))}" data-current-index="0">
                 ${discountPct > 0 ? `<span class="tc-card-discount-badge tc-discount-badge">${discountPct}% OFF</span>` : ""}
+                <button type="button" class="tc-wishlist-btn ${isWishlisted ? "is-wishlisted" : ""}" data-wishlist-product-id="${product.id}" aria-label="Save ${escapeHTML(product.name)} to wishlist" title="Save to Wishlist">${isWishlisted ? "♥" : "♡"}</button>
                 <div class="tc-slider-track" onclick="if(window.saveShopNavState)window.saveShopNavState(); window.location.href='/product/${product.id}/';" style="cursor:pointer;" title="View ${escapeHTML(product.name)}">
                     <img
                         class="product-image tc-slider-img"

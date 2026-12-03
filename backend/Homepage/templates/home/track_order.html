@@ -276,7 +276,7 @@
             <div class="tc-order-details-grid">
                 <div class="tc-detail-col">
                     <h4>Customer</h4>
-                    {% if request.user == found_order.user or request.user.is_staff %}
+                    {% if can_view_live_tracking %}
                         <p>{{ found_order.full_name|default:found_order.user.username }}</p>
                     {% else %}
                         <p style="color: #64748b;">Customer Verified (Privacy Protected)</p>
@@ -284,7 +284,7 @@
                 </div>
                 <div class="tc-detail-col">
                     <h4>Delivery Area</h4>
-                    {% if request.user == found_order.user or request.user.is_staff %}
+                    {% if can_view_live_tracking %}
                         <p>{{ found_order.address|default:"Kanpur City" }} (PIN: {{ found_order.pincode|default:"208001" }})</p>
                     {% else %}
                         <p>Kanpur City (PIN: {{ found_order.pincode|slice:":3" }}***)</p>
@@ -295,6 +295,27 @@
                     <p>₹{{ found_order.total_amount }} ({{ found_order.get_payment_method_display|default:found_order.payment_method }})</p>
                 </div>
             </div>
+
+            {% if can_view_live_tracking and live_tracking %}
+                <div id="tc-live-tracking-root"
+                     data-track-url="{% url 'delivery:api_order_track' found_order.id %}"
+                     data-terminal="{% if live_tracking.is_terminal %}true{% else %}false{% endif %}"
+                     style="margin-top:22px;padding:18px;border:1px solid #f5d5e5;border-radius:16px;background:#fff9fc;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+                        <div>
+                            <h4 style="margin:0;font-size:15px;color:#9d174d;">🗺️ Live Delivery Map &amp; ETA</h4>
+                            <p id="tc-live-track-status" style="margin:4px 0 0;font-size:13px;color:#475569;">{{ live_tracking.status_message }}</p>
+                        </div>
+                        <span id="tc-live-track-eta" style="display:none;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;padding:6px 12px;border-radius:18px;font-size:12.5px;font-weight:700;"></span>
+                    </div>
+                    <p id="tc-live-track-driver" style="display:none;margin:6px 0 10px;font-size:13px;font-weight:600;color:#2b1f30;"></p>
+                    <div id="tc-live-track-map" style="display:none;height:280px;border-radius:12px;border:1px solid #f1dce6;overflow:hidden;"></div>
+                </div>
+                {{ live_tracking|json_script:"tc-live-tracking-initial" }}
+                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+                <script src="{% static 'home/js/live_tracking.js' %}"></script>
+            {% endif %}
         </div>
     {% endif %}
 

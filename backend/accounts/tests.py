@@ -184,3 +184,209 @@ class AuthenticationAndSessionTests(TestCase):
         response = self.client.get(reverse("register"))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, reverse("login"))
+
+
+class WishlistAndAddressIsolationTests(TestCase):
+    def setUp(self):
+        from decimal import Decimal
+        from delivery.models import DeliveryPartner
+        from products.models import Category, Product
+
+        self.user_a = User.objects.create_user(username="wl_cust_a", email="wla@tipsycart.in", password="PassA!234")
+        self.user_b = User.objects.create_user(username="wl_cust_b", email="wlb@tipsycart.in", password="PassB!234")
+        self.cat, _ = Category.objects.get_or_create(
+            slug="wishlist-test-cat",
+            defaults={"name": "Wishlist Test Cat", "is_active": True},
+        )
+        self.prod = Product.objects.create(
+            name="Wishlist Approved Item",
+            brand="KanpurSelect",
+            pack_size="500 g",
+            price=Decimal("150.00"),
+            original_price=Decimal("180.00"),
+            stock=10,
+            category=self.cat.name,
+            category_ref=self.cat,
+            is_active=True,
+            approval_status="approved",
+        )
+        self.pending_prod = Product.objects.create(
+            name="Wishlist Pending Hidden Item",
+            price=Decimal("90.00"),
+            original_price=Decimal("100.00"),
+            stock=5,
+            category=self.cat.name,
+            category_ref=self.cat,
+            is_active=False,
+            approval_status="pending",
+        )
+        self.driver_user_a = User.objects.create_user(username="drv_loc_a", password="DriverPass!234")
+        self.driver_user_b = User.objects.create_user(username="drv_loc_b", password="DriverPass!234")
+        self.driver_a = DeliveryPartner.objects.create(
+            user=self.driver_user_a, phone="9000011111", vehicle_type="scooter", is_active=True
+        )
+        self.driver_b = DeliveryPartner.objects.create(
+            user=self.driver_user_b, phone="9000022222", vehicle_type="scooter", is_active=True
+        )
+
+    def test_wishlist_auth_isolation_and_unavailable_product_handling(self):
+        from django.test import Client
+        from rest_framework.authtoken.models import Token
+        from rest_framework.test import APIClient
+        from accounts.models import WishlistItem
+
+        anon = Client()
+        self.assertIn(anon.get("/api/customer/wishlist/").status_code, (401, 403))
+        self.assertIn(
+            anon.post("/api/customer/wishlist/toggle/", {"product_id": self.prod.id}, content_type="application/json").status_code,
+            (401, 403),
+        )
+        ssr_anon = anon.get("/wishlist/", follow=False)
+        self.assertEqual(ssr_anon.status_code, 302)
+        self.assertIn("/login/?next=/wishlist/", ssr_anon.url)
+
+        tok_a = Token.objects.create(user=self.user_a)
+        tok_b = Token.objects.create(user=self.user_b)
+        api_a = APIClient()
+        api_b = APIClient()
+        api_a.credentials(HTTP_AUTHORIZATION=f"Token {tok_a.key}")
+        api_b.credentials(HTTP_AUTHORIZATION=f"Token {tok_b.key}")
+
+        # Cannot add pending/unapproved product
+        self.assertEqual(api_a.post("/api/customer/wishlist/toggle/", {"product_id": self.pending_prod.id}, format="json").status_code, 404)
+
+        # Customer A toggles approved product into wishlist
+        add_r = api_a.post("/api/customer/wishlist/toggle/", {"product_id": self.prod.id}, format="json")
+        self.assertEqual(add_r.status_code, 201)
+        self.assertTrue(add_r.json()["in_wishlist"])
+        item_id = add_r.json()["item_id"]
+
+        # Customer B cannot read or delete Customer A's wishlist item
+        self.assertEqual(api_b.get("/api/customer/wishlist/").json()["count"], 0)
+        self.assertEqual(api_b.delete(f"/api/customer/wishlist/{item_id}/").status_code, 404)
+        self.assertTrue(WishlistItem.objects.filter(pk=item_id).exists())
+
+        # Product deactivation later does not break /wishlist/ page & allows safe removal
+        self.prod.is_active = False
+        self.prod.save(update_fields=["is_active"])
+        web_a = Client()
+        web_a.force_login(self.user_a)
+        page = web_a.get("/wishlist/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Currently Unavailable")
+
+        rem_r = api_a.post("/api/customer/wishlist/toggle/", {"product_id": self.prod.id}, format="json")
+        self.assertEqual(rem_r.status_code, 200)
+        self.assertFalse(rem_r.json()["in_wishlist"])
+
+    def test_customer_addresses_coordinates_checkout_and_driver_isolation(self):
+        from decimal import Decimal
+        from django.test import Client
+        from rest_framework.authtoken.models import Token
+        from rest_framework.test import APIClient
+        from accounts.models import CustomerAddress
+        from delivery.models import DeliveryAssignment
+        from orders.models import Cart, CartItem, Order
+
+        tok_a = Token.objects.create(user=self.user_a)
+        tok_b = Token.objects.create(user=self.user_b)
+        api_a = APIClient()
+        api_b = APIClient()
+        api_a.credentials(HTTP_AUTHORIZATION=f"Token {tok_a.key}")
+        api_b.credentials(HTTP_AUTHORIZATION=f"Token {tok_b.key}")
+
+        # Invalid coordinates rejected
+        bad_geo = api_a.post(
+            "/api/customer/addresses/",
+            {
+                "label": "Home",
+                "full_name": "Riya Singh",
+                "phone": "9876543210",
+                "address_line": "Mall Road",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208001",
+                "latitude": "120.50",
+                "longitude": "80.33",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_geo.status_code, 400)
+
+        # Valid saved address created
+        ok_geo = api_a.post(
+            "/api/customer/addresses/",
+            {
+                "label": "Home",
+                "full_name": "Riya Singh",
+                "phone": "9876543210",
+                "address_line": "42 Swaroop Nagar",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208002",
+                "latitude": "26.472500",
+                "longitude": "80.313000",
+            },
+            format="json",
+        )
+        self.assertEqual(ok_geo.status_code, 201)
+        addr_id = ok_geo.json()["address"]["id"]
+
+        # Cross-customer address isolation
+        self.assertEqual(api_b.get(f"/api/customer/addresses/{addr_id}/").status_code, 404)
+        self.assertEqual(api_b.delete(f"/api/customer/addresses/{addr_id}/").status_code, 404)
+
+        # Customer A places COD order referencing saved address + coordinates
+        cart = Cart.objects.create(user=self.user_a)
+        CartItem.objects.create(cart=cart, product=self.prod, quantity=1)
+        web_a = Client()
+        web_a.force_login(self.user_a)
+        # Foreign saved address blocked during checkout
+        bad_order = web_a.post(
+            "/orders/checkout/place-order/",
+            data={
+                "full_name": "Riya Singh",
+                "phone": "9876543210",
+                "address": "42 Swaroop Nagar",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208002",
+                "payment_method": "COD",
+                "delivery_address_id": 999999,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(bad_order.status_code, 404)
+
+        ok_order = web_a.post(
+            "/orders/checkout/place-order/",
+            data={
+                "full_name": "Riya Singh",
+                "phone": "9876543210",
+                "address": "42 Swaroop Nagar",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208002",
+                "payment_method": "COD",
+                "delivery_address_id": addr_id,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(ok_order.status_code, 201)
+        order = Order.objects.get(pk=ok_order.json()["order_id"])
+        self.assertEqual(order.delivery_address_ref_id, addr_id)
+        self.assertEqual(order.delivery_latitude, Decimal("26.472500"))
+        self.assertEqual(order.delivery_longitude, Decimal("80.313000"))
+
+        # Delivery Partner A assigned sees address + directions; unassigned Partner B gets 404
+        DeliveryAssignment.objects.create(order=order, partner=self.driver_a, status="Assigned")
+        drv_a = Client()
+        drv_a.force_login(self.driver_user_a)
+        det_a = drv_a.get(f"/delivery/orders/{order.id}/")
+        self.assertEqual(det_a.status_code, 200)
+        self.assertContains(det_a, "Open Delivery Directions")
+        self.assertContains(det_a, "26.472500")
+
+        drv_b = Client()
+        drv_b.force_login(self.driver_user_b)
+        self.assertEqual(drv_b.get(f"/delivery/orders/{order.id}/").status_code, 404)

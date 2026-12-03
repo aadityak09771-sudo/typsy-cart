@@ -55,6 +55,14 @@
                 {{ assignment.order.pincode }}
             </p>
             <p>
+                <a href="{{ assignment.order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" style="color:#0f766e;font-weight:700;text-decoration:underline;">
+                    🗺️ Open Delivery Directions
+                </a>
+                {% if assignment.order.has_valid_coordinates %}
+                    <small style="color:#64748b;margin-left:8px;">({{ assignment.order.delivery_latitude }}, {{ assignment.order.delivery_longitude }})</small>
+                {% endif %}
+            </p>
+            <p>
                 <strong>COD / Order total:</strong>
                 ₹{{ assignment.order.total_amount }}
             </p>

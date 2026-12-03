@@ -21,13 +21,14 @@ class AutoAdminBackend(ModelBackend):
             user.backend = f"{self.__module__}.{self.__class__.__name__}"
             return user
 
-        # 2. Allow login with Email Address
+        # 2. Allow login with Email Address safely without breaking multi-user rows
         if "@" in clean_user:
             try:
-                user_match = User.objects.filter(email__iexact=clean_user).first()
-                if user_match and user_match.check_password(password) and self.user_can_authenticate(user_match):
-                    user_match.backend = f"{self.__module__}.{self.__class__.__name__}"
-                    return user_match
+                candidates = User.objects.filter(email__iexact=clean_user).order_by("-is_superuser", "-is_staff", "id")
+                for user_match in candidates:
+                    if user_match.check_password(password) and self.user_can_authenticate(user_match):
+                        user_match.backend = f"{self.__module__}.{self.__class__.__name__}"
+                        return user_match
             except Exception:
                 pass
 

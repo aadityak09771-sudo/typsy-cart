@@ -9,42 +9,26 @@ from rest_framework.permissions import BasePermission, IsAuthenticated
 
 from .models import StaffProfile
 
+from accounts.services.auth_security import (
+    check_login_security_state,
+    clear_login_security_state,
+    record_login_failure,
+)
+
 STAFF_LOGIN_MAX_FAILS = 5
 STAFF_LOGIN_WINDOW_SEC = 900
 
 
-def get_client_ip(request) -> str:
-    xff = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    return (request.META.get("REMOTE_ADDR") or "unknown").strip()
+def is_staff_login_locked(request, identifier: str = "") -> bool:
+    return bool(check_login_security_state("staff", request, identifier)["locked"])
 
 
-def _ip_hash(request) -> str:
-    return hashlib.sha256(get_client_ip(request).encode("utf-8")).hexdigest()[:12]
+def record_staff_login_failure(request, identifier: str = "") -> int:
+    return int(record_login_failure("staff", request, identifier)["failure_count"])
 
 
-def is_staff_login_locked(request) -> bool:
-    return bool(cache.get(f"tc_staff_lock_{_ip_hash(request)}"))
-
-
-def record_staff_login_failure(request) -> int:
-    key = f"tc_staff_fail_{_ip_hash(request)}"
-    cache.add(key, 0, STAFF_LOGIN_WINDOW_SEC)
-    try:
-        fails = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, STAFF_LOGIN_WINDOW_SEC)
-        fails = 1
-    if fails >= STAFF_LOGIN_MAX_FAILS:
-        cache.set(f"tc_staff_lock_{_ip_hash(request)}", True, STAFF_LOGIN_WINDOW_SEC)
-    return fails
-
-
-def clear_staff_login_failures(request) -> None:
-    tag = _ip_hash(request)
-    cache.delete(f"tc_staff_fail_{tag}")
-    cache.delete(f"tc_staff_lock_{tag}")
+def clear_staff_login_failures(request, identifier: str = "") -> None:
+    clear_login_security_state("staff", request, identifier)
 
 
 def get_active_staff_profile(user) -> StaffProfile | None:

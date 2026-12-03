@@ -2,9 +2,14 @@ from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.urls import reverse
 from django.utils.html import format_html
-from rest_framework.authtoken.models import Token
 
+from accounts.services.email_service import send_portal_invitation_email
+from accounts.services.portal_auth import (
+    create_portal_invitation_token,
+    revoke_user_sessions_and_tokens,
+)
 from .models import Shop, VendorProfile
 
 User = get_user_model()
@@ -32,7 +37,12 @@ class VendorProfileAdminForm(forms.ModelForm):
     password = forms.CharField(
         widget=forms.PasswordInput(render_value=False),
         required=False,
-        help_text="Required on creation (min 8 chars). Leave blank on edit to keep existing password, or enter new password to reset.",
+        help_text="Enter a password (min 8 chars), or leave blank on creation and check 'Send invitation email' below.",
+    )
+    send_invitation_email = forms.BooleanField(
+        required=False,
+        initial=False,
+        help_text="Send a single-use password setup link to the vendor's email via Resend.",
     )
 
     class Meta:
@@ -55,7 +65,6 @@ class VendorProfileAdminForm(forms.ModelForm):
                 self.fields["email"].initial = self.instance.user.email
         else:
             self.fields["username"].required = True
-            self.fields["password"].required = True
 
     def clean_username(self):
         username = self.cleaned_data.get("username", "").strip()
@@ -80,11 +89,24 @@ class VendorProfileAdminForm(forms.ModelForm):
 
     def clean_password(self):
         password = self.cleaned_data.get("password", "").strip()
-        if not self.instance.pk and len(password) < 8:
+        if password and len(password) < 8:
             raise forms.ValidationError("Password must be at least 8 characters long.")
-        if self.instance.pk and password and len(password) < 8:
-            raise forms.ValidationError("New password must be at least 8 characters long.")
         return password
+
+    def clean(self):
+        cleaned = super().clean()
+        send_inv = bool(cleaned.get("send_invitation_email"))
+        email = (cleaned.get("email") or "").strip()
+        if send_inv and not email:
+            self.add_error("email", "Email address is required when sending an invitation link.")
+        if not self.instance.pk:
+            pwd = (cleaned.get("password") or "").strip()
+            if not pwd and not send_inv:
+                self.add_error(
+                    "password",
+                    "Provide an initial password (min 8 chars) or check 'Send invitation email'.",
+                )
+        return cleaned
 
     def save(self, commit=True):
         vendor = super().save(commit=False)
@@ -98,8 +120,10 @@ class VendorProfileAdminForm(forms.ModelForm):
                 user = User.objects.create_user(
                     username=username,
                     email=email,
-                    password=password,
+                    password=password or None,
                 )
+                if not password:
+                    user.set_unusable_password()
             else:
                 user = vendor.user
                 if username:
@@ -121,7 +145,8 @@ class VendorProfileAdminForm(forms.ModelForm):
             user.save()
 
             if vendor.status != "active":
-                Token.objects.filter(user=user).delete()
+                vendor.invite_token_jti = ""
+                revoke_user_sessions_and_tokens(user)
 
             vendor.user = user
             if commit:
@@ -141,24 +166,26 @@ class VendorProfileAdmin(admin.ModelAdmin):
         "status_badge",
         "can_publish_directly",
         "products_count",
+        "last_login_display",
+        "invited_at",
         "created_at",
     )
     list_filter = ("status", "can_publish_directly", "shop", "created_at")
     search_fields = ("full_name", "phone", "email", "user__username", "shop__name")
-    readonly_fields = ("created_by", "created_at", "updated_at")
-    actions = ("activate_vendors", "suspend_vendors", "deactivate_vendors")
+    readonly_fields = ("last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at")
+    actions = ("activate_vendors", "suspend_vendors", "deactivate_vendors", "send_vendor_invitations")
     list_per_page = 25
 
     fieldsets = (
         ("Credentials & Shop Link", {
-            "fields": ("username", "password", "shop", "full_name", "phone", "email"),
+            "fields": ("username", "password", "send_invitation_email", "shop", "full_name", "phone", "email"),
             "description": "Vendors sign in at /vendor/login/ and manage only products belonging to their shop.",
         }),
         ("Access & Publishing Controls", {
             "fields": ("status", "can_publish_directly"),
         }),
         ("Admin Notes & Audit", {
-            "fields": ("notes", "created_by", "created_at", "updated_at"),
+            "fields": ("notes", "last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at"),
         }),
     )
 
@@ -181,7 +208,28 @@ class VendorProfileAdmin(admin.ModelAdmin):
             if update_fields:
                 obj.user.save(update_fields=update_fields)
             if not should_be_active:
-                Token.objects.filter(user=obj.user).delete()
+                if obj.invite_token_jti:
+                    obj.invite_token_jti = ""
+                    obj.save(update_fields=["invite_token_jti", "updated_at"])
+                revoke_user_sessions_and_tokens(obj.user)
+            elif form is not None and form.cleaned_data.get("send_invitation_email"):
+                token = create_portal_invitation_token("vendor", obj)
+                setup_url = request.build_absolute_uri(reverse("vendors:setup_password", kwargs={"token": token}))
+                ok, info = send_portal_invitation_email(
+                    to_email=obj.email or obj.user.email,
+                    recipient_name=obj.full_name,
+                    portal_type="vendor",
+                    setup_url=setup_url,
+                    role_or_shop=obj.shop.name,
+                )
+                if ok:
+                    self.message_user(request, f"Invitation email prepared/sent for {obj.full_name}.", level=messages.SUCCESS)
+                else:
+                    self.message_user(request, f"Vendor saved, but invitation email failed: {info}", level=messages.WARNING)
+
+    @admin.display(description="Last Login")
+    def last_login_display(self, obj):
+        return obj.user.last_login if obj.user_id and obj.user.last_login else "Never"
 
     @admin.display(description="Status", ordering="status")
     def status_badge(self, obj):
@@ -204,23 +252,47 @@ class VendorProfileAdmin(admin.ModelAdmin):
         is_active = new_status == "active"
         for vendor in queryset.select_related("user"):
             vendor.status = new_status
-            vendor.save(update_fields=["status", "updated_at"])
+            update_cols = ["status", "updated_at"]
+            if not is_active and vendor.invite_token_jti:
+                vendor.invite_token_jti = ""
+                update_cols.append("invite_token_jti")
+            vendor.save(update_fields=update_cols)
             vendor.user.is_active = is_active
             vendor.user.is_staff = False
             vendor.user.is_superuser = False
             vendor.user.save(update_fields=["is_active", "is_staff", "is_superuser"])
             if not is_active:
-                Token.objects.filter(user=vendor.user).delete()
+                revoke_user_sessions_and_tokens(vendor.user)
         self.message_user(request, f"Selected vendor accounts marked {label}.", level=messages.SUCCESS)
 
     @admin.action(description="Activate selected vendor accounts")
     def activate_vendors(self, request, queryset):
         self._set_vendor_status(request, queryset, "active", "Active")
 
-    @admin.action(description="Suspend selected vendor accounts")
+    @admin.action(description="Suspend selected vendor accounts (revokes sessions & tokens)")
     def suspend_vendors(self, request, queryset):
         self._set_vendor_status(request, queryset, "suspended", "Suspended")
 
-    @admin.action(description="Deactivate selected vendor accounts (revokes access)")
+    @admin.action(description="Deactivate selected vendor accounts (revokes sessions & tokens)")
     def deactivate_vendors(self, request, queryset):
         self._set_vendor_status(request, queryset, "deactivated", "Deactivated")
+
+    @admin.action(description="Send / resend setup invitation email")
+    def send_vendor_invitations(self, request, queryset):
+        sent = 0
+        for vendor in queryset.select_related("user", "shop"):
+            email = vendor.email or vendor.user.email
+            if vendor.status != "active" or not email:
+                continue
+            token = create_portal_invitation_token("vendor", vendor)
+            setup_url = request.build_absolute_uri(reverse("vendors:setup_password", kwargs={"token": token}))
+            ok, _ = send_portal_invitation_email(
+                to_email=email,
+                recipient_name=vendor.full_name,
+                portal_type="vendor",
+                setup_url=setup_url,
+                role_or_shop=vendor.shop.name,
+            )
+            if ok:
+                sent += 1
+        self.message_user(request, f"Processed setup invitation(s) for {sent} active vendor account(s).", level=messages.SUCCESS)

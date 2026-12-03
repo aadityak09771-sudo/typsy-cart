@@ -72,6 +72,9 @@ class VendorProfile(models.Model):
         help_text="If checked, this vendor's new products publish directly without waiting for Admin approval.",
     )
     notes = models.TextField(blank=True, default="")
+    invited_at = models.DateTimeField(null=True, blank=True)
+    invite_accepted_at = models.DateTimeField(null=True, blank=True)
+    invite_token_jti = models.CharField(max_length=64, blank=True, default="")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
