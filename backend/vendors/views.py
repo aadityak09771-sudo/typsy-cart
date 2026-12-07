@@ -223,6 +223,8 @@ def vendor_product_add_view(request):
                 messages.success(request, f"Product '{product.name}' submitted and is now Pending Approval.")
             else:
                 messages.success(request, f"Product '{product.name}' published directly to your shop.")
+            if request.POST.get("_continue") and (vendor.can_edit_products or vendor.can_manage_inventory):
+                return redirect("vendors:product_edit", product_id=product.id)
             return redirect("vendors:products")
         except VendorServiceError as exc:
             messages.error(request, exc.message)
@@ -260,6 +262,8 @@ def vendor_product_edit_view(request, product_id):
                 files=request.FILES,
             )
             messages.success(request, f"Product '{updated.name}' updated ({updated.get_approval_status_display()}).")
+            if request.POST.get("_continue"):
+                return redirect("vendors:product_edit", product_id=updated.id)
             return redirect("vendors:products")
         except VendorServiceError as exc:
             messages.error(request, exc.message)

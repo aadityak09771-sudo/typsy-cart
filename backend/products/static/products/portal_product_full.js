@@ -408,12 +408,37 @@
     var colours = [];
     var sizes = [];
     var variants = [];
+    var FALLBACK_COLORS = [
+      { id: "", name: "Black", hex_code: "#000000" },
+      { id: "", name: "White", hex_code: "#FFFFFF" },
+      { id: "", name: "Red", hex_code: "#D0112B" },
+      { id: "", name: "Pink", hex_code: "#FFC0CB" },
+      { id: "", name: "Rose Pink", hex_code: "#DE5B7B" },
+      { id: "", name: "Blue", hex_code: "#0000FF" },
+      { id: "", name: "Sky Blue", hex_code: "#87CEEB" },
+      { id: "", name: "Navy Blue", hex_code: "#000080" },
+      { id: "", name: "Green", hex_code: "#008000" },
+      { id: "", name: "Yellow", hex_code: "#FFFF00" },
+      { id: "", name: "Orange", hex_code: "#FFA500" },
+      { id: "", name: "Purple", hex_code: "#800080" },
+      { id: "", name: "Maroon", hex_code: "#800000" },
+      { id: "", name: "Brown", hex_code: "#A52A2A" },
+      { id: "", name: "Beige", hex_code: "#F5F5DC" },
+      { id: "", name: "Cream", hex_code: "#FFFDD0" },
+      { id: "", name: "Grey", hex_code: "#808080" },
+      { id: "", name: "Gold", hex_code: "#D4AF37" },
+      { id: "", name: "Silver", hex_code: "#C0C0C0" },
+      { id: "", name: "Peach", hex_code: "#FFDAB9" }
+    ];
     try {
       masterColors = JSON.parse(initEl.getAttribute("data-master-colors") || "[]");
       colours = JSON.parse(initEl.getAttribute("data-colours") || "[]");
       sizes = JSON.parse(initEl.getAttribute("data-sizes") || "[]");
       variants = JSON.parse(initEl.getAttribute("data-variants") || "[]");
     } catch (e) { /* keep defaults */ }
+    if (!masterColors || !masterColors.length) {
+      masterColors = FALLBACK_COLORS;
+    }
 
     var seq = 1;
     function uid(prefix) { return prefix + "_" + Date.now() + "_" + (seq++); }
@@ -467,8 +492,19 @@
         var row = document.createElement("div");
         row.className = "tc-var-row-card";
 
-        var masterOpts = '<option value="">-- Global Colour (Optional) --</option>' + masterColors.map(function (mc) {
-          return '<option value="' + mc.id + '"' + (String(c.color_master_id || "") === String(mc.id) ? ' selected' : '') + '>' + esc(mc.name) + ' (' + esc(mc.hex_code) + ')</option>';
+        var masterOpts = '<option value="">-- Select Colour from Library --</option>' + masterColors.map(function (mc, mcIdx) {
+          var optVal = mc.id ? String(mc.id) : ("preset_" + mcIdx);
+          var isSel = mc.id
+            ? (String(c.color_master_id || "") === String(mc.id))
+            : ((c.name || "").toLowerCase() === (mc.name || "").toLowerCase() && (c.color_code || "").toUpperCase() === (mc.hex_code || "").toUpperCase());
+          return '<option value="' + esc(optVal) + '"' + (isSel ? ' selected' : '') + '>' + esc(mc.name) + ' (' + esc(mc.hex_code) + ')</option>';
+        }).join("");
+
+        var quickSwatchesHtml = masterColors.slice(0, 18).map(function (mc, mcIdx) {
+          var optVal = mc.id ? String(mc.id) : ("preset_" + mcIdx);
+          return '<button type="button" class="tc-c-quick-swatch" data-opt="' + esc(optVal) + '" title="' + esc(mc.name) + ' (' + esc(mc.hex_code) + ')" style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1px solid #e2e8f0;border-radius:999px;background:#fff;font-size:11px;font-weight:600;color:#334155;cursor:pointer;">' +
+            '<span style="width:11px;height:11px;border-radius:50%;background:' + esc(mc.hex_code) + ';border:1px solid rgba(15,23,42,.2);display:inline-block;"></span>' +
+            esc(mc.name) + '</button>';
         }).join("");
 
         row.innerHTML =
@@ -478,6 +514,9 @@
           '  <span class="tc-c-hex-badge" style="font-family:monospace;font-size:11.5px;color:#475569;background:#f1f5f9;padding:2px 7px;border-radius:6px;">' + esc(hexVal.toUpperCase()) + '</span>' +
           '  <label style="margin-left:auto;font-size:12px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" class="tc-c-active" ' + (c.is_active !== false ? 'checked' : '') + ' style="width:auto;"> Active</label>' +
           '  <button type="button" class="tc-danger-mini tc-c-remove">Remove</button>' +
+          '</div>' +
+          '<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px;padding:7px 9px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;">' +
+          '  <span style="font-size:11px;font-weight:700;color:#64748b;align-self:center;margin-right:4px;">Quick Pick:</span>' + quickSwatchesHtml +
           '</div>' +
           '<div class="tc-form-grid-3">' +
           '  <div><label>Colour Name *</label><input type="text" class="tc-c-name" value="' + esc(c.name || "") + '" placeholder="e.g. Crimson Red"></div>' +
@@ -515,17 +554,35 @@
           lbl.textContent = c.name || "New Colour";
           renderVariants();
         });
-        masterSel.addEventListener("change", function () {
-          c.color_master_id = masterSel.value;
-          var found = masterColors.find(function (m) { return String(m.id) === String(masterSel.value); });
+        function applyMasterOption(optVal) {
+          var found = null;
+          if (optVal && optVal.indexOf("preset_") === 0) {
+            found = masterColors[parseInt(optVal.replace("preset_", ""), 10)] || null;
+            c.color_master_id = "";
+          } else {
+            found = masterColors.find(function (m) { return String(m.id) === String(optVal); });
+            c.color_master_id = optVal;
+          }
           if (found) {
-            if (!c.name) { c.name = found.name; nameInp.value = found.name; lbl.textContent = found.name; }
+            c.name = found.name;
+            nameInp.value = found.name;
+            lbl.textContent = found.name;
             c.color_code = found.hex_code;
             hexInp.value = found.hex_code;
             pickInp.value = found.hex_code;
             updateSwatchUI(found.hex_code);
             renderVariants();
           }
+        }
+        masterSel.addEventListener("change", function () {
+          applyMasterOption(masterSel.value);
+        });
+        Array.prototype.slice.call(row.querySelectorAll(".tc-c-quick-swatch")).forEach(function (swBtn) {
+          swBtn.addEventListener("click", function () {
+            var ov = swBtn.getAttribute("data-opt");
+            masterSel.value = ov;
+            applyMasterOption(ov);
+          });
         });
         hexInp.addEventListener("input", function () {
           c.color_code = hexInp.value;

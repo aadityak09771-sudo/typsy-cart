@@ -221,6 +221,8 @@ def staff_product_add_view(request):
                 files=request.FILES,
             )
             messages.success(request, f"Product '{product.name}' submitted for Admin approval.")
+            if request.POST.get("_continue") and (profile.can_edit_products or profile.can_manage_inventory):
+                return redirect("staff_portal:product_edit", product_id=product.id)
             return redirect("staff_portal:products")
         except StaffServiceError as exc:
             messages.error(request, exc.message)
@@ -264,6 +266,8 @@ def staff_product_edit_view(request, product_id):
                 files=request.FILES,
             )
             messages.success(request, f"Updated '{updated.name}' successfully.")
+            if request.POST.get("_continue"):
+                return redirect("staff_portal:product_edit", product_id=updated.id)
             return redirect("staff_portal:products")
         except StaffServiceError as exc:
             messages.error(request, exc.message)

@@ -24,8 +24,11 @@
         {% url 'staff_portal:subcategory_create_api' as subcategory_create_api_url %}
         {% include "products/partials/portal_product_fields.html" with can_create_categories=staff_profile.can_create_categories category_add_url=category_add_url subcategory_add_url=subcategory_add_url category_create_api_url=category_create_api_url subcategory_create_api_url=subcategory_create_api_url %}
 
-        <div style="display:flex;gap:10px;margin-top:12px;">
+        <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;">
             <button type="submit" class="tc-btn">{% if mode == 'add' %}Submit for Admin Review{% else %}Save Changes{% endif %}</button>
+            {% if staff_profile.can_edit_products or staff_profile.can_manage_inventory %}
+                <button type="submit" name="_continue" value="1" class="tc-btn tc-btn-sec">Save and Continue Editing</button>
+            {% endif %}
             <a href="{% url 'staff_portal:products' %}" class="tc-btn tc-btn-sec">Cancel</a>
         </div>
     </form>
