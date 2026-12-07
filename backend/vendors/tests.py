@@ -532,3 +532,44 @@ class VendorPortalAndOwnershipTests(TestCase):
                 v_prod.refresh_from_db()
                 self.assertEqual(v_prod.approval_status, "pending")
                 self.assertFalse(v_prod.is_active)
+
+    def test_vendor_excel_and_zip_import_respects_pending_governance(self):
+        import io
+        import openpyxl
+
+        Category.objects.create(name="Home Essentials", slug="home-essentials", is_active=True, approval_status="approved")
+        shop = Shop.objects.create(name="Bulk Seller Shop", city="Kanpur")
+        v_user = User.objects.create_user(username="vnd_imp_user", password="VendorPass!123")
+        vendor = VendorProfile.objects.create(
+            user=v_user,
+            shop=shop,
+            full_name="Bulk Seller",
+            phone="9888776655",
+            status="active",
+            can_add_products=True,
+            can_publish_directly=False,
+        )
+        web = Client()
+        web.force_login(v_user)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Name", "SKU", "Category", "MRP", "Selling Price", "Stock", "Product Type"])
+        ws.append(["Vendor Bucket Set", "VND-BKT-1", "Home Essentials", 400, 349, 12, "simple"])
+        xlsx_buf = io.BytesIO()
+        wb.save(xlsx_buf)
+        xlsx_buf.seek(0)
+        xlsx_buf.name = "vendor_items.xlsx"
+
+        prev = web.post(reverse("vendors:product_import_excel"), {"excel_file": xlsx_buf})
+        self.assertEqual(prev.status_code, 200)
+        self.assertContains(prev, "Vendor Bucket Set")
+        token = prev.context["token"]
+        conf = web.post(reverse("vendors:product_import_excel_confirm"), {"token": token})
+        self.assertEqual(conf.status_code, 302)
+
+        v_item = Product.objects.get(name="Vendor Bucket Set")
+        self.assertEqual(v_item.vendor_id, vendor.id)
+        self.assertEqual(v_item.approval_status, "pending")
+        self.assertFalse(v_item.is_active)
+        self.assertEqual(web.get(reverse("vendors:product_import_zip")).status_code, 200)

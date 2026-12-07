@@ -1,0 +1,56 @@
+{% extends "staff_portal/base.html" %}
+{% block title %}Store Catalog Lookup | Staff Portal{% endblock %}
+{% block content %}
+<div class="tc-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+            <h1 style="margin:0;font-size:21px;">TipsyCart Store Catalog Search (View Only)</h1>
+            <p style="margin:4px 0 0;font-size:13px;color:#64748b;">Search any product by name, SKU, barcode, brand, category, or subcategory. Existing catalog products are view-only.</p>
+        </div>
+        {% if staff_profile.can_add_products %}
+            <a href="{% url 'staff_portal:product_add' %}" class="tc-btn">+ Add New Product</a>
+        {% endif %}
+    </div>
+
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Image</th>
+                    <th>Product &amp; SKU</th>
+                    <th>Category &rarr; Subcategory</th>
+                    <th>Seller</th>
+                    <th>Price / MRP</th>
+                    <th>Stock</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for it in results %}
+                <tr>
+                    <td><img src="{{ it.image_url }}" alt="{{ it.name }}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;border:1px solid #e2e8f0;"></td>
+                    <td>
+                        <strong>{{ it.name }}</strong>
+                        <div style="font-size:11.5px;color:#64748b;">{{ it.brand|default:"TipsyCart" }}{% if it.product_number %} &bull; SKU: {{ it.product_number }}{% endif %}</div>
+                    </td>
+                    <td>{{ it.category|default:"—" }}{% if it.subcategory %} &rarr; {{ it.subcategory }}{% endif %}</td>
+                    <td>{{ it.owner_label }}</td>
+                    <td>
+                        <strong>₹{{ it.price }}</strong>
+                        {% if it.original_price and it.original_price != it.price %}
+                            <div style="font-size:11px;color:#94a3b8;"><del>₹{{ it.original_price }}</del>{% if it.discount_percentage %} ({{ it.discount_percentage }}% OFF){% endif %}</div>
+                        {% endif %}
+                    </td>
+                    <td>{{ it.stock }}</td>
+                    <td><span class="tc-pill tc-pill-{{ it.approval_status }}">{{ it.approval_label }}</span></td>
+                    <td><a href="{% url 'staff_portal:catalog_detail' it.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">View Full Details</a></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="8">{% if query %}No products matched "{{ query }}".{% else %}Use the search bar above to check any product in TipsyCart.{% endif %}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

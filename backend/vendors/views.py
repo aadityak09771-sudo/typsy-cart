@@ -22,6 +22,13 @@ from products.services.portal_catalog_ui import (
     get_submitted_taxonomy_history,
     portal_catalog_search,
 )
+from products.services.portal_import_ui import (
+    handle_portal_excel_confirm,
+    handle_portal_excel_import,
+    handle_portal_import_errors,
+    handle_portal_sample_excel,
+    handle_portal_zip_import,
+)
 
 from .permissions import (
     clear_vendor_login_failures,
@@ -286,13 +293,13 @@ def vendor_orders_view(request):
 @vendor_required("can_view_products", "can_add_products", "can_manage_inventory")
 def vendor_catalog_search_api(request):
     q = request.GET.get("q", "").strip()
-    return JsonResponse({"products": portal_catalog_search(q, limit=8)})
+    return JsonResponse({"products": portal_catalog_search(q, limit=10)})
 
 
 @vendor_required("can_view_products", "can_add_products", "can_manage_inventory")
 def vendor_catalog_search_page_view(request):
     q = request.GET.get("q", "").strip()
-    results = portal_catalog_search(q, limit=24) if len(q) >= 2 else []
+    results = portal_catalog_search(q, limit=30) if q else []
     return render(request, "vendors/catalog_search.html", {
         "vendor": request.vendor_profile,
         "query": q,
@@ -383,3 +390,58 @@ def vendor_subcategory_create_api(request):
         }, status=201)
     except VendorServiceError as exc:
         return JsonResponse({"error": exc.message}, status=exc.status)
+
+
+@vendor_required("can_add_products")
+def vendor_product_import_excel_view(request):
+    vendor = request.vendor_profile
+    return handle_portal_excel_import(
+        request,
+        template_name="vendors/excel_import.html",
+        base_context={"vendor": vendor},
+        import_url_name="vendors:product_import_excel",
+        confirm_url_name="vendors:product_import_excel_confirm",
+        sample_url_name="vendors:product_sample_excel",
+        error_url_name="vendors:product_import_errors",
+        allow_category_creation=vendor.can_create_categories,
+    )
+
+
+@vendor_required("can_add_products")
+def vendor_product_import_excel_confirm_view(request):
+    vendor = request.vendor_profile
+    return handle_portal_excel_confirm(
+        request,
+        import_url_name="vendors:product_import_excel",
+        redirect_url_name="vendors:products",
+        submitted_by_user=vendor.user,
+        vendor=vendor,
+        allow_category_creation=vendor.can_create_categories,
+        force_pending=not vendor.can_publish_directly,
+    )
+
+
+@vendor_required("can_add_products")
+def vendor_product_sample_excel_view(request):
+    return handle_portal_sample_excel(request)
+
+
+@vendor_required("can_add_products")
+def vendor_product_import_errors_view(request):
+    return handle_portal_import_errors(request, import_url_name="vendors:product_import_excel")
+
+
+@vendor_required("can_add_products")
+def vendor_product_import_zip_view(request):
+    vendor = request.vendor_profile
+    return handle_portal_zip_import(
+        request,
+        template_name="vendors/zip_import.html",
+        base_context={"vendor": vendor},
+        zip_url_name="vendors:product_import_zip",
+        redirect_url_name="vendors:products",
+        submitted_by_user=vendor.user,
+        vendor=vendor,
+        allow_category_creation=vendor.can_create_categories,
+        force_pending=not vendor.can_publish_directly,
+    )

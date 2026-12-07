@@ -481,14 +481,22 @@ def create_submitted_product(
     if not cat:
         raise CatalogServiceError("Please select a valid active category.", status=400)
 
+    product_type = str(data.get("product_type") or "simple").strip() or "simple"
+    if product_type not in ("simple", "variable"):
+        product_type = "simple"
+
     orig_price, price, disc_enabled, disc_type, disc_val = _sync_discount_and_prices(
         data.get("original_price"),
         data.get("price"),
         data.get("discount_enabled"),
         data.get("discount_type"),
         data.get("discount_value"),
-        require_price=True,
+        require_price=(product_type != "variable"),
     )
+    price_deferred = price is None
+    if price is None:
+        price = Decimal("0.00")
+        orig_price = Decimal("0.00")
 
     stock = _extract_int(data.get("stock", 0), "Stock", allow_none=False, min_val=0)
     unit_val_raw = data.get("unit_value")
@@ -507,10 +515,6 @@ def create_submitted_product(
     valid_unit_types = {k for k, _ in Product.UNIT_TYPE_CHOICES}
     if unit_type not in valid_unit_types:
         unit_type = "none"
-
-    product_type = str(data.get("product_type") or "simple").strip() or "simple"
-    if product_type not in ("simple", "variable"):
-        product_type = "simple"
 
     variant_display_style = str(data.get("variant_display_style") or "colour").strip() or "colour"
     if variant_display_style not in {k for k, _ in Product.VARIANT_DISPLAY_CHOICES}:
@@ -549,7 +553,7 @@ def create_submitted_product(
         discount_type=disc_type,
         discount_value=disc_val,
         stock=stock,
-        is_available=bool(stock > 0),
+        is_available=bool(_is_truthy(data.get("is_available", True)) and stock > 0),
         image_url=image_url,
         vendor=vendor,
         submitted_by=submitted_by_user,
@@ -592,6 +596,24 @@ def create_submitted_product(
         product.save()
         _attach_gallery_images(product, gallery_files)
         _manage_existing_gallery_and_extras(product, data, files=files)
+        if product.product_type == "variable":
+            active_vars = product.variants.filter(is_active=True)
+            update_fields = []
+            if price_deferred:
+                min_var = active_vars.order_by("price", "id").first()
+                if not min_var:
+                    raise CatalogServiceError("Selling price or Original MRP is required.", status=400)
+                product.price = min_var.price
+                product.original_price = min_var.original_price or min_var.price
+                update_fields.extend(["price", "original_price"])
+            if _is_truthy(data.get("is_available", True)) and not product.is_available and active_vars.filter(stock__gt=0).exists():
+                product.is_available = True
+                update_fields.append("is_available")
+                if product.stock == 0:
+                    product.stock = sum(v.stock for v in active_vars)
+                    update_fields.append("stock")
+            if update_fields:
+                product.save(update_fields=update_fields)
         if product.approval_status == "approved" and product.is_active:
             purge_homepage_cache()
         return product
@@ -754,6 +776,14 @@ def update_submitted_product(
     locked_product.save()
     _attach_gallery_images(locked_product, gallery_files)
     _manage_existing_gallery_and_extras(locked_product, data, files=files)
+    if (
+        locked_product.product_type == "variable"
+        and _is_truthy(data.get("is_available", True))
+        and not locked_product.is_available
+        and locked_product.variants.filter(is_active=True, stock__gt=0).exists()
+    ):
+        locked_product.is_available = True
+        locked_product.save(update_fields=["is_available"])
     if was_live or (locked_product.approval_status == "approved" and locked_product.is_active):
         purge_homepage_cache()
     return locked_product

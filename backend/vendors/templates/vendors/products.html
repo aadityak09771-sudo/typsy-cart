@@ -11,6 +11,8 @@
             <a href="?approval_status=pending" class="tc-btn tc-btn-sec">Pending</a>
             <a href="?approval_status=rejected" class="tc-btn tc-btn-sec">Rejected</a>
             {% if vendor.can_add_products %}
+                <a href="{% url 'vendors:product_import_excel' %}" class="tc-btn tc-btn-sec">📥 Import Excel / ZIP</a>
+                <a href="{% url 'vendors:product_import_zip' %}" class="tc-btn tc-btn-sec">📦 Bulk ZIP Import</a>
                 <a href="{% url 'vendors:product_add' %}" class="tc-btn">+ Add Product</a>
             {% endif %}
         </div>

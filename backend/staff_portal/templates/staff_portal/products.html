@@ -11,6 +11,8 @@
                 <button type="submit" class="tc-btn tc-btn-sec">Search</button>
             </form>
             {% if staff_profile.can_add_products %}
+                <a href="{% url 'staff_portal:product_import_excel' %}" class="tc-btn tc-btn-sec">📥 Import Excel / ZIP</a>
+                <a href="{% url 'staff_portal:product_import_zip' %}" class="tc-btn tc-btn-sec">📦 Bulk ZIP Import</a>
                 <a href="{% url 'staff_portal:product_add' %}" class="tc-btn">+ Add Product</a>
             {% endif %}
         </div>

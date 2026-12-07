@@ -167,7 +167,7 @@
 
             {% if request.staff_profile.can_view_products or request.staff_profile.can_add_products or request.staff_profile.can_manage_inventory %}
             <div class="tc-portal-search-box">
-                <form id="tc-portal-search-form" class="tc-portal-search-form" action="{% url 'staff_portal:products' %}" method="get" role="search">
+                <form id="tc-portal-search-form" class="tc-portal-search-form" action="{% url 'staff_portal:catalog_search_page' %}" method="get" role="search">
                     <input
                         type="search"
                         name="q"

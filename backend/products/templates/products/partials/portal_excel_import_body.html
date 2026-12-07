@@ -1,0 +1,110 @@
+<div class="tc-card" style="max-width:1040px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+            <h1 style="margin:0;font-size:21px;">Bulk Import Products (Excel .xlsx / .zip)</h1>
+            <p style="margin:4px 0 0;font-size:13px;color:#64748b;">
+                Same format as Admin Panel! Upload an <strong>.xlsx</strong> file (or <strong>.zip</strong> containing Excel + product images).
+                All imported products enter <strong>Pending Approval</strong> until Admin verifies them.
+            </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="{% url sample_url_name %}" class="tc-btn tc-btn-sec">Download Sample Excel</a>
+            <a href="{{ back_url }}" class="tc-btn tc-btn-sec">&larr; Back</a>
+        </div>
+    </div>
+
+    {% if error_message %}
+        <div class="tc-msg error">{{ error_message }}</div>
+    {% endif %}
+
+    {% if not preview %}
+    <form method="post" enctype="multipart/form-data" style="border:2px dashed #f9a8d4;border-radius:12px;padding:22px;background:#fff7f9;">
+        {% csrf_token %}
+        <div class="tc-form-grid-2">
+            <div class="tc-field">
+                <label for="id_excel_file">Excel Spreadsheet (.xlsx / .xls)</label>
+                <input id="id_excel_file" type="file" name="excel_file" accept=".xlsx,.xls,.csv">
+            </div>
+            <div class="tc-field">
+                <label for="id_zip_images_file">Optional Images ZIP (.zip) or All-in-One ZIP</label>
+                <input id="id_zip_images_file" type="file" name="zip_file" accept=".zip">
+            </div>
+        </div>
+        <button type="submit" class="tc-btn">Validate &amp; Preview Import</button>
+    </form>
+    {% else %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px;">
+        <div style="padding:12px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;">
+            <div style="font-size:12px;color:#166534;">Ready to Import</div>
+            <div style="font-size:22px;font-weight:800;color:#15803d;">{{ stats.valid_count|default:valid_rows|length }}</div>
+        </div>
+        <div style="padding:12px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;">
+            <div style="font-size:12px;color:#991b1b;">Invalid / Errors</div>
+            <div style="font-size:22px;font-weight:800;color:#b91c1c;">{{ stats.error_count|default:invalid_rows|length }}</div>
+        </div>
+        <div style="padding:12px;border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;">
+            <div style="font-size:12px;color:#0369a1;">ZIP Images Matched</div>
+            <div style="font-size:22px;font-weight:800;color:#0284c7;">{{ image_count|default:0 }}</div>
+        </div>
+    </div>
+
+    {% if warnings %}
+        <div class="tc-msg error" style="background:#fef9c3;color:#854d0e;border-color:#fde047;">
+            {% for w in warnings %}<div>{{ w }}</div>{% endfor %}
+        </div>
+    {% endif %}
+
+    {% if invalid_rows %}
+        <div style="margin-bottom:14px;">
+            <a href="{% url error_url_name %}?token={{ token }}" class="tc-btn tc-btn-sec">Download Error Rows Excel</a>
+        </div>
+    {% endif %}
+
+    {% if valid_rows %}
+    <div class="tc-table-wrap" style="margin-bottom:16px;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Row</th>
+                    <th>Product Name</th>
+                    <th>Category</th>
+                    <th>Subcategory</th>
+                    <th>Price</th>
+                    <th>Stock</th>
+                    <th>Type</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in valid_rows|slice:":50" %}
+                <tr>
+                    <td>{{ row.row_num }}</td>
+                    <td><strong>{{ row.name }}</strong></td>
+                    <td>{{ row.category }}</td>
+                    <td>{{ row.subcategory|default:"—" }}</td>
+                    <td>₹{{ row.price }}</td>
+                    <td>{{ row.stock }}</td>
+                    <td>{{ row.product_type|default:"simple"|title }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <form method="post" action="{% url confirm_url_name %}">
+        {% csrf_token %}
+        <input type="hidden" name="token" value="{{ token }}">
+        {% if allow_category_creation %}
+        <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" name="auto_create_categories" checked style="width:auto;">
+            <span>Auto-create missing Categories/Subcategories as Pending Approval (if needed)</span>
+        </label>
+        {% endif %}
+        <div style="display:flex;gap:10px;">
+            <button type="submit" class="tc-btn">Confirm &amp; Submit for Admin Approval</button>
+            <a href="{% url import_url_name %}" class="tc-btn tc-btn-sec">Upload Different File</a>
+        </div>
+    </form>
+    {% else %}
+        <a href="{% url import_url_name %}" class="tc-btn">Try Another File</a>
+    {% endif %}
+    {% endif %}
+</div>

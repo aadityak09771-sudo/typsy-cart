@@ -24,6 +24,13 @@ from products.services.portal_catalog_ui import (
     get_submitted_taxonomy_history,
     portal_catalog_search,
 )
+from products.services.portal_import_ui import (
+    handle_portal_excel_confirm,
+    handle_portal_excel_import,
+    handle_portal_import_errors,
+    handle_portal_sample_excel,
+    handle_portal_zip_import,
+)
 
 from .permissions import (
     clear_staff_login_failures,
@@ -280,7 +287,18 @@ def staff_product_edit_view(request, product_id):
 @staff_required("can_view_products", "can_add_products", "can_manage_inventory")
 def staff_catalog_search_api(request):
     q = request.GET.get("q", "").strip()
-    return JsonResponse({"products": portal_catalog_search(q, limit=8)})
+    return JsonResponse({"products": portal_catalog_search(q, limit=10)})
+
+
+@staff_required("can_view_products", "can_add_products", "can_manage_inventory")
+def staff_catalog_search_page_view(request):
+    q = request.GET.get("q", "").strip()
+    results = portal_catalog_search(q, limit=30) if q else []
+    return render(request, "staff_portal/catalog_search.html", {
+        "staff_profile": request.staff_profile,
+        "query": q,
+        "results": results,
+    })
 
 
 @staff_required("can_view_products", "can_add_products", "can_manage_inventory")
@@ -419,3 +437,58 @@ def staff_support_view(request):
         "page_obj": page_obj,
         "query": q,
     })
+
+
+@staff_required("can_add_products")
+def staff_product_import_excel_view(request):
+    profile = request.staff_profile
+    return handle_portal_excel_import(
+        request,
+        template_name="staff_portal/excel_import.html",
+        base_context={"staff_profile": profile},
+        import_url_name="staff_portal:product_import_excel",
+        confirm_url_name="staff_portal:product_import_excel_confirm",
+        sample_url_name="staff_portal:product_sample_excel",
+        error_url_name="staff_portal:product_import_errors",
+        allow_category_creation=profile.can_create_categories,
+    )
+
+
+@staff_required("can_add_products")
+def staff_product_import_excel_confirm_view(request):
+    profile = request.staff_profile
+    return handle_portal_excel_confirm(
+        request,
+        import_url_name="staff_portal:product_import_excel",
+        redirect_url_name="staff_portal:products" if (profile.can_view_products or profile.can_manage_inventory) else "staff_portal:dashboard",
+        submitted_by_user=profile.user,
+        vendor=None,
+        allow_category_creation=profile.can_create_categories,
+        force_pending=True,
+    )
+
+
+@staff_required("can_add_products")
+def staff_product_sample_excel_view(request):
+    return handle_portal_sample_excel(request)
+
+
+@staff_required("can_add_products")
+def staff_product_import_errors_view(request):
+    return handle_portal_import_errors(request, import_url_name="staff_portal:product_import_excel")
+
+
+@staff_required("can_add_products")
+def staff_product_import_zip_view(request):
+    profile = request.staff_profile
+    return handle_portal_zip_import(
+        request,
+        template_name="staff_portal/zip_import.html",
+        base_context={"staff_profile": profile},
+        zip_url_name="staff_portal:product_import_zip",
+        redirect_url_name="staff_portal:products" if (profile.can_view_products or profile.can_manage_inventory) else "staff_portal:dashboard",
+        submitted_by_user=profile.user,
+        vendor=None,
+        allow_category_creation=profile.can_create_categories,
+        force_pending=True,
+    )

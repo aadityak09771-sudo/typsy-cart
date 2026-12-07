@@ -429,10 +429,22 @@ class ZipProductImporter:
             "unmatched_images": unmatched_images,
         }
 
-    def execute_import(self, selected_category=None, default_stock=None) -> dict:
+    def execute_import(
+        self,
+        selected_category=None,
+        default_stock=None,
+        *,
+        submitted_by_user=None,
+        vendor=None,
+        force_pending=False,
+        allow_category_creation=True,
+    ) -> dict:
         """
         Extracts images to static/media storage and atomically creates Product records.
         """
+        from django.utils.text import slugify
+        from products.models import Category, Subcategory
+
         analysis = self.parse_and_validate()
         valid_items = analysis["valid_products"]
 
@@ -489,19 +501,66 @@ class ZipProductImporter:
                 cat = selected_category or item["category"] or self.default_category
                 stock_val = default_stock if default_stock is not None else item["stock"]
 
+                cat_obj = Category.objects.filter(name__iexact=cat.strip()).first() if cat else None
+                if not cat_obj and cat and allow_category_creation:
+                    base_slug = slugify(cat) or "category"
+                    c_slug, cnt = base_slug, 1
+                    while Category.objects.filter(slug=c_slug).exists():
+                        c_slug = f"{base_slug}-{cnt}"
+                        cnt += 1
+                    cat_obj = Category.objects.create(
+                        name=cat.strip(),
+                        slug=c_slug,
+                        is_active=not force_pending,
+                        approval_status="pending" if force_pending else "approved",
+                        submitted_by=submitted_by_user,
+                        submitted_by_vendor=vendor,
+                    )
+
+                raw_sub = (item["subcategory"] or "").strip()
+                subcat_obj = None
+                if raw_sub and cat_obj:
+                    subcat_obj = Subcategory.objects.filter(category=cat_obj, name__iexact=raw_sub).first()
+                    if not subcat_obj and allow_category_creation:
+                        base_slug = slugify(raw_sub) or "subcategory"
+                        s_slug, cnt = base_slug, 1
+                        while Subcategory.objects.filter(slug=s_slug).exists():
+                            s_slug = f"{base_slug}-{cnt}"
+                            cnt += 1
+                        subcat_obj = Subcategory.objects.create(
+                            category=cat_obj,
+                            name=raw_sub,
+                            slug=s_slug,
+                            is_active=not force_pending,
+                            approval_status="pending" if force_pending else "approved",
+                            submitted_by=submitted_by_user,
+                            submitted_by_vendor=vendor,
+                        )
+
+                uses_pending_tax = (
+                    (cat_obj is not None and cat_obj.approval_status != "approved")
+                    or (subcat_obj is not None and subcat_obj.approval_status != "approved")
+                )
+                should_pend = bool(force_pending or uses_pending_tax)
+
                 product = Product(
                     product_number=item["product_number"],
                     name=item["name"],
                     description=item["description"],
-                    category=cat,
-                    subcategory=item["subcategory"],
+                    category=cat_obj.name if cat_obj else cat,
+                    category_ref=cat_obj,
+                    subcategory=subcat_obj.name if subcat_obj else item["subcategory"],
+                    subcategory_ref=subcat_obj,
                     brand=item["brand"],
                     price=item["price_decimal"],
                     stock=stock_val,
                     image_url=f"/static/home/images/products/{clean_img_base}",
-                    is_active=True,
+                    vendor=vendor,
+                    submitted_by=submitted_by_user,
+                    approval_status="pending" if should_pend else "approved",
+                    is_active=not should_pend,
                 )
-                product.full_clean()
+                product.full_clean(exclude=["category", "subcategory"])
                 product.save()
                 imported_products.append(product)
 

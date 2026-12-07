@@ -705,7 +705,11 @@ class Product(models.Model):
                 self.discount_value = Decimal("0.00")
 
         # 5. Availability sync with stock & approval safety invariant
-        if self.stock == 0:
+        if self.stock == 0 and not (
+            self.product_type == "variable"
+            and self.pk
+            and self.variants.filter(is_active=True, stock__gt=0).exists()
+        ):
             self.is_available = False
         if self.approval_status in ("pending", "rejected"):
             self.is_active = False

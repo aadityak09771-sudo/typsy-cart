@@ -1,0 +1,98 @@
+<div class="tc-card" style="max-width:1040px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+            <h1 style="margin:0;font-size:21px;">Bulk ZIP Package Import (Excel/CSV + Images)</h1>
+            <p style="margin:4px 0 0;font-size:13px;color:#64748b;">
+                Upload a <strong>.zip</strong> archive containing your spreadsheet + product images. Imported items enter <strong>Pending Approval</strong>.
+            </p>
+        </div>
+        <a href="{{ back_url }}" class="tc-btn tc-btn-sec">&larr; Back</a>
+    </div>
+
+    {% if fatal_error %}
+        <div class="tc-msg error">{{ fatal_error }}</div>
+    {% endif %}
+
+    {% if not preview %}
+    <form method="post" enctype="multipart/form-data" style="border:2px dashed #f9a8d4;border-radius:12px;padding:22px;background:#fff7f9;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="preview">
+        <div class="tc-form-grid-3">
+            <div class="tc-field">
+                <label for="id_zip_file">ZIP Archive (.zip) *</label>
+                <input id="id_zip_file" type="file" name="zip_file" accept=".zip" required>
+            </div>
+            <div class="tc-field">
+                <label for="id_default_category">Fallback Category</label>
+                <select id="id_default_category" name="default_category">
+                    {% for val, label in category_choices %}
+                        <option value="{{ val }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="tc-field">
+                <label for="id_default_stock">Default Stock</label>
+                <input id="id_default_stock" type="number" min="0" name="default_stock" value="50">
+            </div>
+        </div>
+        <button type="submit" class="tc-btn">Scan ZIP &amp; Preview</button>
+    </form>
+    {% else %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px;">
+        <div style="padding:12px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;">
+            <div style="font-size:12px;color:#166534;">Valid Products</div>
+            <div style="font-size:22px;font-weight:800;color:#15803d;">{{ valid_count }}</div>
+        </div>
+        <div style="padding:12px;border:1px solid #fde68a;background:#fefce8;border-radius:10px;">
+            <div style="font-size:12px;color:#854d0e;">Duplicates Skipped</div>
+            <div style="font-size:22px;font-weight:800;color:#a16207;">{{ duplicate_count }}</div>
+        </div>
+        <div style="padding:12px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;">
+            <div style="font-size:12px;color:#991b1b;">Invalid Rows</div>
+            <div style="font-size:22px;font-weight:800;color:#b91c1c;">{{ error_count }}</div>
+        </div>
+    </div>
+
+    {% if valid_products %}
+    <div class="tc-table-wrap" style="margin-bottom:16px;">
+        <table>
+            <thead>
+                <tr>
+                    <th>SKU</th>
+                    <th>Product Name</th>
+                    <th>Category</th>
+                    <th>Price</th>
+                    <th>Stock</th>
+                    <th>Image File</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in valid_products|slice:":50" %}
+                <tr>
+                    <td>{{ item.product_number }}</td>
+                    <td><strong>{{ item.name }}</strong></td>
+                    <td>{{ item.category|default:selected_category }}</td>
+                    <td>₹{{ item.price_decimal }}</td>
+                    <td>{{ item.stock }}</td>
+                    <td>{{ item.image_filename }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="confirm">
+        <input type="hidden" name="cached_token" value="{{ cached_token }}">
+        <input type="hidden" name="default_category" value="{{ selected_category }}">
+        <input type="hidden" name="default_stock" value="{{ selected_stock }}">
+        <div style="display:flex;gap:10px;">
+            <button type="submit" class="tc-btn">Confirm &amp; Submit for Admin Approval</button>
+            <a href="{% url zip_url_name %}" class="tc-btn tc-btn-sec">Cancel</a>
+        </div>
+    </form>
+    {% else %}
+        <a href="{% url zip_url_name %}" class="tc-btn">Upload Another ZIP</a>
+    {% endif %}
+    {% endif %}
+</div>

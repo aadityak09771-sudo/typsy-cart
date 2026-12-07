@@ -7,10 +7,10 @@
 <input type="hidden" name="tc_similar_submitted" value="1">
 <div id="tc-var-file-bin"></div>
 <div id="tc-portal-var-data"
-     data-master-colors='{{ colors_master_json|default:"[]"|escapejs }}'
-     data-colours='{{ colours_json|default:"[]"|escapejs }}'
-     data-sizes='{{ sizes_json|default:"[]"|escapejs }}'
-     data-variants='{{ variants_json|default:"[]"|escapejs }}'></div>
+     data-master-colors="{{ colors_master_json|default:'[]' }}"
+     data-colours="{{ colours_json|default:'[]' }}"
+     data-sizes="{{ sizes_json|default:'[]' }}"
+     data-variants="{{ variants_json|default:'[]' }}"></div>
 
 <!-- SECTION 1: BASIC INFORMATION -->
 <div class="tc-sec-card">
@@ -109,6 +109,9 @@
                     <option value="{{ val }}" {% if product and product.product_type == val %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
+            <small style="display:block;margin-top:4px;font-size:11.5px;color:#64748b;">
+                Select <strong>Variable Product</strong> to unlock Section 7 (Colours, Sizes / Weights, and Auto-Generate Variants).
+            </small>
         </div>
         <div class="tc-field" id="tc-variant-display-wrap" style="display:none;">
             <label for="id_variant_display_style">Variant Display Style</label>

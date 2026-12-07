@@ -8,22 +8,23 @@ from products.search_service import execute_smart_search, normalize_query_text
 
 def portal_catalog_search(query: str, *, limit: int = 10) -> list[dict]:
     """
-    Search the entire TipsyCart catalog (approved store items + recent pending items)
+    Search the entire TipsyCart catalog (approved store items + recent pending/rejected items)
     for Staff/Vendor read-only verification of whether a product already exists.
     """
     clean_q = (query or "").strip()
     norm_q = normalize_query_text(clean_q)
-    if len(norm_q) < 2:
+    if not clean_q or (len(clean_q) < 2 and not clean_q.isdigit()):
         return []
 
     seen_ids: set[int] = set()
     ordered_products: list[Product] = []
 
-    smart = execute_smart_search(norm_q, limit=limit)
-    for p in smart.get("products", []):
-        if p.id not in seen_ids:
-            ordered_products.append(p)
-            seen_ids.add(p.id)
+    if len(norm_q) >= 2:
+        smart = execute_smart_search(norm_q, limit=limit)
+        for p in smart.get("products", []):
+            if p.id not in seen_ids:
+                ordered_products.append(p)
+                seen_ids.add(p.id)
 
     if len(ordered_products) < limit:
         extra_qs = (
@@ -33,10 +34,16 @@ def portal_catalog_search(query: str, *, limit: int = 10) -> list[dict]:
                 | Q(product_number__icontains=clean_q)
                 | Q(barcode__icontains=clean_q)
                 | Q(category__icontains=clean_q)
+                | Q(category_ref__name__icontains=clean_q)
                 | Q(subcategory__icontains=clean_q)
+                | Q(subcategory_ref__name__icontains=clean_q)
+                | Q(description__icontains=clean_q)
+                | Q(variants__sku__icontains=clean_q)
             )
             .exclude(id__in=seen_ids)
             .select_related("category_ref", "subcategory_ref", "vendor__shop")
+            .prefetch_related("variants")
+            .distinct()
             .order_by("-created_at")[: (limit - len(ordered_products))]
         )
         for p in extra_qs:
@@ -53,17 +60,24 @@ def portal_catalog_search(query: str, *, limit: int = 10) -> list[dict]:
     for p in ordered_products[:limit]:
         cat_name = p.category_ref.name if p.category_ref else p.category
         sub_name = p.subcategory_ref.name if p.subcategory_ref else p.subcategory
+        selling_price = p.min_price if p.is_variable else p.price
+        mrp_price = p.original_price or selling_price
         results.append({
             "id": p.id,
             "name": p.name,
             "brand": p.brand or "",
             "product_number": p.product_number or "",
+            "barcode": p.barcode or "",
             "pack_size": p.display_pack_label,
             "category": cat_name,
             "subcategory": sub_name,
-            "price": str(p.min_price if p.is_variable else p.price),
-            "original_price": str(p.original_price or p.price),
+            "price": str(selling_price),
+            "original_price": str(mrp_price),
+            "discount_percentage": p.discount_percentage,
             "stock": p.total_stock if p.is_variable else p.stock,
+            "is_available": p.is_available,
+            "product_type": p.get_product_type_display(),
+            "variant_count": p.variants.count() if p.is_variable else 0,
             "image_url": p.get_image_url(),
             "approval_status": p.approval_status,
             "approval_label": status_labels.get(p.approval_status, p.get_approval_status_display()),

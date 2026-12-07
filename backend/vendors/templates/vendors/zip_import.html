@@ -1,0 +1,6 @@
+{% extends "vendors/base.html" %}
+{% block title %}Bulk ZIP Import | Vendor Portal{% endblock %}
+{% block content %}
+{% url 'vendors:products' as back_url %}
+{% include "products/partials/portal_zip_import_body.html" with back_url=back_url %}
+{% endblock %}

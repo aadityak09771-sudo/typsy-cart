@@ -18,32 +18,45 @@
     var detailPrefix = input.getAttribute("data-detail-prefix") || "";
     var timer = null;
 
-    function renderResults(items) {
+    function renderResults(items, q) {
       if (!items || !items.length) {
         dropdown.innerHTML = '<div style="padding:12px;font-size:13px;color:#64748b;">No matching products found in catalog. You can safely add this product!</div>';
         dropdown.classList.add("open");
         return;
       }
-      dropdown.innerHTML = items.map(function (it) {
+      var rowsHtml = items.map(function (it) {
         var href = detailPrefix + it.id + "/";
+        var catLine = esc(it.category || "Uncategorized") + (it.subcategory ? " &rarr; " + esc(it.subcategory) : "");
+        var priceLine = "₹" + esc(it.price);
+        if (it.original_price && parseFloat(it.original_price) > parseFloat(it.price)) {
+          priceLine += ' <del style="color:#94a3b8;font-weight:400;">₹' + esc(it.original_price) + "</del>";
+        }
         return (
           '<a class="tc-ps-item" href="' + esc(href) + '">' +
           '<img src="' + esc(it.image_url || "/static/home/images/tipsycart-logo.png") + '" onerror="this.src=\'/static/home/images/tipsycart-logo.png\';">' +
           '<div class="tc-ps-meta">' +
-          '<div class="tc-ps-title">' + esc(it.name) + '</div>' +
-          '<div class="tc-ps-sub">' + esc(it.brand || "TipsyCart") + ' • ' + esc(it.category) + (it.subcategory ? ' → ' + esc(it.subcategory) : '') + ' • ₹' + esc(it.price) + ' • Stock: ' + esc(it.stock) + '</div>' +
+          '<div class="tc-ps-title">' + esc(it.name) + (it.product_number ? ' <span style="font-weight:500;color:#64748b;font-size:11.5px;">(' + esc(it.product_number) + ')</span>' : "") + '</div>' +
+          '<div class="tc-ps-sub">' + catLine + ' • ' + priceLine + ' • Stock: ' + esc(it.stock) + (it.brand ? ' • ' + esc(it.brand) : '') + '</div>' +
           '</div>' +
           '<span class="tc-ps-badge ' + esc(it.approval_status) + '">' + esc(it.approval_label) + '</span>' +
           '</a>'
         );
       }).join("");
+      var footerHtml = form
+        ? '<button type="button" id="tc-ps-view-all-btn" style="width:100%;padding:9px 12px;border:0;border-top:1px solid #f1f5f9;background:#fff7f9;color:#be185d;font-weight:700;font-size:12.5px;cursor:pointer;text-align:center;">See all catalog results for "' + esc(q || "") + '" &rarr;</button>'
+        : "";
+      dropdown.innerHTML = rowsHtml + footerHtml;
+      var viewAllBtn = document.getElementById("tc-ps-view-all-btn");
+      if (viewAllBtn && form) {
+        viewAllBtn.addEventListener("click", function () { form.submit(); });
+      }
       dropdown.classList.add("open");
     }
 
     input.addEventListener("input", function () {
       var q = input.value.trim();
       clearTimeout(timer);
-      if (q.length < 2 || !searchUrl) {
+      if (!q || (q.length < 2 && !/^\d+$/.test(q)) || !searchUrl) {
         dropdown.classList.remove("open");
         dropdown.innerHTML = "";
         return;
@@ -51,9 +64,9 @@
       timer = setTimeout(function () {
         fetch(searchUrl + "?q=" + encodeURIComponent(q), { credentials: "same-origin" })
           .then(function (r) { return r.json(); })
-          .then(function (data) { renderResults(data.products || []); })
+          .then(function (data) { renderResults(data.products || [], q); })
           .catch(function () { dropdown.classList.remove("open"); });
-      }, 220);
+      }, 200);
     });
 
     document.addEventListener("click", function (ev) {

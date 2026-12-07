@@ -588,3 +588,87 @@ class StaffPortalSecurityAndRoleTests(TestCase):
                 self.assertEqual(ok_inline.status_code, 201)
                 self.assertEqual(ok_inline.json()["category"]["approval_status"], "pending")
                 self.assertContains(web2.get(reverse("staff_portal:category_add")), "Staff Inline Herbs")
+
+    def test_staff_catalog_search_page_variable_deferred_price_and_excel_zip_import(self):
+        import io
+        import zipfile
+        import openpyxl
+
+        cat = Category.objects.create(name="Pantry Basics", slug="pantry-basics", is_active=True, approval_status="approved")
+        sub = Subcategory.objects.create(category=cat, name="Pulses", slug="pulses", is_active=True, approval_status="approved")
+        staff_user = User.objects.create_user(username="staff_imp_user", password="StrongPass!123")
+        StaffProfile.objects.create(
+            user=staff_user,
+            full_name="Import Staff",
+            phone="9876500112",
+            role="product_manager",
+            is_active=True,
+            can_add_products=True,
+            can_view_products=False,
+            can_manage_inventory=False,
+            can_create_categories=False,
+        )
+        web = Client()
+        web.force_login(staff_user)
+
+        # 1. Variable product with deferred base price & variant stock
+        resp = web.post(
+            reverse("staff_portal:product_add"),
+            {
+                "name": "Organic Toor Dal",
+                "product_number": "DAL-901",
+                "category_ref": str(cat.id),
+                "subcategory_ref": str(sub.id),
+                "product_type": "variable",
+                "stock": "0",
+                "is_available": "1",
+                "tc_colours_json": json.dumps([]),
+                "tc_sizes_json": json.dumps([{"client_key": "s1", "name": "500g", "display_order": 1, "is_active": True}]),
+                "tc_variants_json": json.dumps([
+                    {"client_key": "v1", "size_key": "s1", "original_price": "120.00", "price": "99.00", "stock": 15, "sku": "DAL-500", "is_active": True}
+                ]),
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        dal = Product.objects.get(name="Organic Toor Dal")
+        self.assertEqual(dal.price, Decimal("99.00"))
+        self.assertTrue(dal.is_available)
+        self.assertEqual(dal.approval_status, "pending")
+        self.assertFalse(dal.is_active)
+
+        # 2. Catalog search page works even when can_view_products=False
+        search_page = web.get(reverse("staff_portal:catalog_search_page") + "?q=DAL-901")
+        self.assertEqual(search_page.status_code, 200)
+        self.assertContains(search_page, "Organic Toor Dal")
+        self.assertContains(search_page, "Pantry Basics")
+        self.assertContains(search_page, "Pulses")
+
+        # 3. Sample Excel download & Excel upload -> preview -> confirm (pending approval)
+        sample_resp = web.get(reverse("staff_portal:product_sample_excel"))
+        self.assertEqual(sample_resp.status_code, 200)
+        self.assertIn("spreadsheetml", sample_resp["Content-Type"])
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Name", "SKU", "Category", "Subcategory", "MRP", "Selling Price", "Stock", "Product Type"])
+        ws.append(["Imported Moong Dal", "MOONG-101", "Pantry Basics", "Pulses", 150, 130, 20, "simple"])
+        xlsx_buf = io.BytesIO()
+        wb.save(xlsx_buf)
+        xlsx_buf.seek(0)
+        xlsx_buf.name = "staff_products.xlsx"
+
+        prev_resp = web.post(reverse("staff_portal:product_import_excel"), {"excel_file": xlsx_buf})
+        self.assertEqual(prev_resp.status_code, 200)
+        self.assertContains(prev_resp, "Imported Moong Dal")
+        token = prev_resp.context["token"]
+        conf_resp = web.post(reverse("staff_portal:product_import_excel_confirm"), {"token": token})
+        self.assertEqual(conf_resp.status_code, 302)
+
+        imp_prod = Product.objects.get(name="Imported Moong Dal")
+        self.assertEqual(imp_prod.approval_status, "pending")
+        self.assertFalse(imp_prod.is_active)
+        self.assertEqual(imp_prod.submitted_by_id, staff_user.id)
+
+        # 4. Bulk ZIP Import endpoint renders cleanly
+        zip_get = web.get(reverse("staff_portal:product_import_zip"))
+        self.assertEqual(zip_get.status_code, 200)

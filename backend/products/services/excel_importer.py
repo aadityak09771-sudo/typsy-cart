@@ -487,7 +487,17 @@ def parse_and_validate_excel(file_obj, image_files_map=None):
     }
 
 
-def commit_excel_import(valid_rows, auto_create_missing_categories=True, image_files_map=None):
+def commit_excel_import(
+    valid_rows,
+    auto_create_missing_categories=True,
+    image_files_map=None,
+    *,
+    submitted_by_user=None,
+    vendor=None,
+    force_pending=False,
+    allow_category_creation=True,
+    allow_update_existing=True,
+):
     """
     Executes the validated rows into the database atomically.
     Supports:
@@ -495,8 +505,11 @@ def commit_excel_import(valid_rows, auto_create_missing_categories=True, image_f
     - Multiple gallery images creation (ProductImage)
     - Variable products with automatic ProductSize and ProductVariant rows
     - Independent pricing, MRP, stock, and variant images
+    - Portal governance (pending approval + category creation gate + no overwrite)
     - Auto-purges homepage cache after import so changes reflect immediately!
     """
+    if not allow_category_creation:
+        auto_create_missing_categories = False
     image_files_map = image_files_map or {}
     stats = {
         "created": 0,
@@ -527,7 +540,14 @@ def commit_excel_import(valid_rows, auto_create_missing_categories=True, image_f
                         while Category.objects.filter(slug=cat_slug).exists():
                             cat_slug = f"{base_slug}-{cnt}"
                             cnt += 1
-                        cat_obj = Category.objects.create(name=raw_cat, slug=cat_slug, is_active=True)
+                        cat_obj = Category.objects.create(
+                            name=raw_cat,
+                            slug=cat_slug,
+                            is_active=not force_pending,
+                            approval_status="pending" if force_pending else "approved",
+                            submitted_by=submitted_by_user,
+                            submitted_by_vendor=vendor,
+                        )
                         category_cache[cat_lower] = cat_obj
 
                 # 2. Resolve Subcategory
@@ -548,7 +568,10 @@ def commit_excel_import(valid_rows, auto_create_missing_categories=True, image_f
                             category=cat_obj,
                             name=raw_subcat,
                             slug=subcat_slug,
-                            is_active=True
+                            is_active=not force_pending,
+                            approval_status="pending" if force_pending else "approved",
+                            submitted_by=submitted_by_user,
+                            submitted_by_vendor=vendor,
                         )
                         subcategory_cache[subcat_lower] = subcat_obj
 
@@ -563,6 +586,9 @@ def commit_excel_import(valid_rows, auto_create_missing_categories=True, image_f
                     prod = Product.objects.filter(name__iexact=item["name"]).first()
 
                 is_new = prod is None
+                if not is_new and not allow_update_existing:
+                    stats["skipped"] += 1
+                    continue
                 if is_new:
                     sku_val = item.get("sku", "").strip()
                     if not sku_val:
@@ -580,7 +606,20 @@ def commit_excel_import(valid_rows, auto_create_missing_categories=True, image_f
                 prod.price = Decimal(str(item["price"]))
                 prod.original_price = Decimal(str(item.get("mrp") or item["price"]))
                 prod.stock = int(item["stock"])
-                prod.is_active = bool(item.get("is_active", True))
+                if submitted_by_user is not None and not prod.submitted_by_id:
+                    prod.submitted_by = submitted_by_user
+                if vendor is not None and not prod.vendor_id:
+                    prod.vendor = vendor
+
+                uses_pending_tax = (
+                    (cat_obj is not None and cat_obj.approval_status != "approved")
+                    or (subcat_obj is not None and subcat_obj.approval_status != "approved")
+                )
+                if force_pending or uses_pending_tax:
+                    prod.approval_status = "pending"
+                    prod.is_active = False
+                else:
+                    prod.is_active = bool(item.get("is_active", True))
                 if item.get("is_featured") is not None:
                     prod.is_featured = bool(item.get("is_featured"))
                 if item.get("description"):
