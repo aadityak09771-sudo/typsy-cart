@@ -1,0 +1,6 @@
+{% extends "staff_portal/base.html" %}
+{% block title %}{% if mode == 'subcategory' %}New Subcategory{% else %}New Category{% endif %} | Staff Portal{% endblock %}
+{% block content %}
+{% url 'staff_portal:dashboard' as back_url %}
+{% include "products/partials/portal_taxonomy_form.html" with back_url=back_url %}
+{% endblock %}

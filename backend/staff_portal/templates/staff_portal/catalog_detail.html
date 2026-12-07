@@ -1,0 +1,6 @@
+{% extends "staff_portal/base.html" %}
+{% block title %}{{ product.name }} (View Only) | Staff Portal{% endblock %}
+{% block content %}
+{% url 'staff_portal:products' as back_url %}
+{% include "products/partials/portal_catalog_detail_card.html" with back_url=back_url %}
+{% endblock %}

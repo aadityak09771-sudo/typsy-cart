@@ -198,8 +198,64 @@ class CategoryAdminForm(forms.ModelForm):
         return cleaned_data
 
 
+def _render_approval_badge(obj):
+    colors = {
+        "approved": ("#dcfce7", "#166534"),
+        "pending": ("#fef9c3", "#854d0e"),
+        "rejected": ("#fee2e2", "#991b1b"),
+    }
+    bg, fg = colors.get(obj.approval_status, ("#f1f5f9", "#334155"))
+    return format_html(
+        '<span style="background:{};color:{};padding:3px 8px;border-radius:10px;font-size:11px;font-weight:700;">{}</span>',
+        bg, fg, obj.get_approval_status_display(),
+    )
+
+
+class _TaxonomyApprovalAdminMixin:
+    """Shared Admin approval display, bulk actions, and cache invalidation for Category & Subcategory."""
+
+    @admin.display(description="Approval", ordering="approval_status")
+    def approval_badge(self, obj):
+        return _render_approval_badge(obj)
+
+    @admin.display(description="Submitted By")
+    def submitted_by_display(self, obj):
+        if obj.submitted_by_vendor_id:
+            return format_html("<strong>{}</strong>", obj.submitted_by_vendor.shop.name)
+        if obj.submitted_by_id:
+            return obj.submitted_by.username
+        return mark_safe('<span style="color:#64748b;">Admin</span>')
+
+    def _bulk_set_approval(self, request, queryset, *, status_val: str, active_val: bool, msg: str, level):
+        updated = queryset.update(
+            approval_status=status_val,
+            is_active=active_val,
+            rejection_reason="" if status_val == "approved" else "",
+            reviewed_by=request.user,
+            reviewed_at=timezone.now(),
+        )
+        from Homepage.signals import purge_homepage_cache
+        purge_homepage_cache()
+        self.message_user(request, f"{updated} item(s) {msg}.", level=level)
+
+    def save_model(self, request, obj, form, change):
+        approval_changed = change and form is not None and "approval_status" in form.changed_data
+        if approval_changed:
+            obj.reviewed_by = request.user
+            obj.reviewed_at = timezone.now()
+            if obj.approval_status == "approved":
+                obj.is_active = True
+                obj.rejection_reason = ""
+            else:
+                obj.is_active = False
+        super().save_model(request, obj, form, change)
+        if approval_changed:
+            from Homepage.signals import purge_homepage_cache
+            purge_homepage_cache()
+
+
 @admin.register(Category)
-class CategoryAdmin(admin.ModelAdmin):
+class CategoryAdmin(_TaxonomyApprovalAdminMixin, admin.ModelAdmin):
     form = CategoryAdminForm
     list_display = (
         "image_thumb",
@@ -214,6 +270,8 @@ class CategoryAdmin(admin.ModelAdmin):
         "is_food_category",
         "product_count_badge",
         "subcategory_count_badge",
+        "approval_badge",
+        "submitted_by_display",
         "is_active",
         "created_at",
     )
@@ -227,6 +285,7 @@ class CategoryAdmin(admin.ModelAdmin):
         "is_active",
     )
     list_filter = (
+        "approval_status",
         "show_on_homepage",
         "is_featured",
         "is_food_category",
@@ -238,10 +297,11 @@ class CategoryAdmin(admin.ModelAdmin):
     search_fields = ("name", "description", "slug")
     prepopulated_fields = {"slug": ("name",)}
     ordering = ("homepage_display_order", "display_order", "name")
-    readonly_fields = ("image_preview_large", "created_at")
+    readonly_fields = ("image_preview_large", "submitted_by", "submitted_by_vendor", "reviewed_by", "reviewed_at", "created_at")
+    actions = ("approve_categories", "reject_categories")
 
     fieldsets = (
-        ("Category Details", {"fields": ("name", "slug", "description")}),
+        ("Category Details", {"fields": ("name", "slug", "description", "is_food_category")}),
         ("Option 1: Upload Image from Computer", {
             "fields": ("image", "image_preview_large"),
             "description": "Upload an image file directly from your computer (JPG, PNG, WEBP, GIF, SVG). Maximum 12 MB.",
@@ -261,6 +321,10 @@ class CategoryAdmin(admin.ModelAdmin):
             "description": "Control whether and how this category appears on the TipsyCart Home Page. These settings only affect the Home Page and do not change the Categories or Shop pages.",
         }),
         ("Global Display & Status", {"fields": ("display_order", "is_active")}),
+        ("Submission & Approval Review", {
+            "fields": ("approval_status", "rejection_reason", ("submitted_by", "submitted_by_vendor"), ("reviewed_by", "reviewed_at")),
+            "classes": ("collapse",),
+        }),
     )
 
     class Media:
@@ -321,6 +385,18 @@ class CategoryAdmin(admin.ModelAdmin):
         return format_html(
             '<span style="background: #fdf2f8; color: #a51655; padding: 2px 8px; border-radius: 10px; font-weight: 700; font-size: 11px;">{} subcats</span>',
             count,
+        )
+
+    @admin.action(description="Approve selected categories (publish to store)")
+    def approve_categories(self, request, queryset):
+        self._bulk_set_approval(
+            request, queryset, status_val="approved", active_val=True, msg="approved and published", level=messages.SUCCESS
+        )
+
+    @admin.action(description="Reject selected categories (hide from store)")
+    def reject_categories(self, request, queryset):
+        self._bulk_set_approval(
+            request, queryset, status_val="rejected", active_val=False, msg="rejected and hidden", level=messages.WARNING
         )
 
     def delete_model(self, request, obj):
@@ -384,7 +460,7 @@ class SubcategoryAdminForm(forms.ModelForm):
 
 
 @admin.register(Subcategory)
-class SubcategoryAdmin(admin.ModelAdmin):
+class SubcategoryAdmin(_TaxonomyApprovalAdminMixin, admin.ModelAdmin):
     form = SubcategoryAdminForm
     list_display = (
         "image_thumb",
@@ -392,16 +468,19 @@ class SubcategoryAdmin(admin.ModelAdmin):
         "category_badge",
         "display_order",
         "product_count_badge",
+        "approval_badge",
+        "submitted_by_display",
         "is_active",
         "created_at",
     )
     list_display_links = ("image_thumb", "name")
     list_editable = ("display_order", "is_active")
-    list_filter = ("category", "is_active")
+    list_filter = ("approval_status", "category", "is_active")
     search_fields = ("name", "category__name", "description")
     prepopulated_fields = {"slug": ("name",)}
     ordering = ("category__display_order", "display_order", "name")
-    readonly_fields = ("image_preview_large", "created_at")
+    readonly_fields = ("image_preview_large", "submitted_by", "submitted_by_vendor", "reviewed_by", "reviewed_at", "created_at")
+    actions = ("approve_subcategories", "reject_subcategories")
 
     fieldsets = (
         ("Subcategory Info", {"fields": ("category", "name", "slug", "description")}),
@@ -414,6 +493,10 @@ class SubcategoryAdmin(admin.ModelAdmin):
             "description": "Or enter a public direct image link (e.g. https://.../photo.jpg). Leave blank if uploading an image file above.",
         }),
         ("Display & Status", {"fields": ("display_order", "is_active")}),
+        ("Submission & Approval Review", {
+            "fields": ("approval_status", "rejection_reason", ("submitted_by", "submitted_by_vendor"), ("reviewed_by", "reviewed_at")),
+            "classes": ("collapse",),
+        }),
     )
 
     class Media:
@@ -471,6 +554,18 @@ class SubcategoryAdmin(admin.ModelAdmin):
         return format_html(
             '<span style="background: #f3f4f6; color: #374151; padding: 2px 8px; border-radius: 12px; font-weight: 700; font-size: 11px;">{} items</span>',
             count,
+        )
+
+    @admin.action(description="Approve selected subcategories (publish to store)")
+    def approve_subcategories(self, request, queryset):
+        self._bulk_set_approval(
+            request, queryset, status_val="approved", active_val=True, msg="approved and published", level=messages.SUCCESS
+        )
+
+    @admin.action(description="Reject selected subcategories (hide from store)")
+    def reject_subcategories(self, request, queryset):
+        self._bulk_set_approval(
+            request, queryset, status_val="rejected", active_val=False, msg="rejected and hidden", level=messages.WARNING
         )
 
     def delete_model(self, request, obj):
@@ -1314,6 +1409,8 @@ class ProductAdmin(admin.ModelAdmin):
 
     inlines = [ProductImageInline, ProductColourInline, ProductSizeInline, ProductVariantInline]
     actions = [
+        "approve_vendor_products",
+        "reject_vendor_products",
         "export_selected_to_excel",
         "activate_products",
         "deactivate_products",
@@ -1381,7 +1478,6 @@ class ProductAdmin(admin.ModelAdmin):
     list_per_page = 25
     date_hierarchy = "created_at"
     filter_horizontal = ("similar_products",)
-    actions = ("approve_vendor_products", "reject_vendor_products")
 
     change_list_template = "admin/products/product/change_list.html"
 

@@ -6,7 +6,9 @@ from orders.models import Order, OrderItem
 from products.models import Product
 from products.services.catalog_service import (
     CatalogServiceError,
+    create_submitted_category,
     create_submitted_product,
+    create_submitted_subcategory,
     serialize_product_submission,
     update_submitted_product,
 )
@@ -29,6 +31,7 @@ def serialize_vendor_profile(vendor) -> dict:
         "status": vendor.status,
         "status_display": vendor.get_status_display(),
         "can_publish_directly": vendor.can_publish_directly,
+        "permissions": vendor.get_permissions_dict(),
         "shop": {
             "id": vendor.shop.id,
             "name": vendor.shop.name,
@@ -43,30 +46,46 @@ def serialize_vendor_product(product: Product) -> dict:
     return serialize_product_submission(product)
 
 
-def create_vendor_product(vendor, data: dict, uploaded_image=None, gallery_files=None) -> Product:
+def create_vendor_product(vendor, data: dict, uploaded_image=None, gallery_files=None, files=None) -> Product:
     """
     Create a product strictly owned by `vendor`.
     Never trusts client-supplied vendor_id, shop_id, approval_status, or is_active.
     """
+    if not vendor.has_perm_flag("can_add_products"):
+        raise VendorServiceError("Admin has disabled adding new products for your vendor account.", status=403)
     try:
         return create_submitted_product(
             submitted_by_user=vendor.user,
             data=data,
             uploaded_image=uploaded_image,
             gallery_files=gallery_files,
+            files=files,
             vendor=vendor,
         )
     except CatalogServiceError as exc:
         raise VendorServiceError(exc.message, status=exc.status)
 
 
-def update_vendor_product(vendor, product: Product, data: dict, uploaded_image=None, gallery_files=None) -> Product:
+def update_vendor_product(vendor, product: Product, data: dict, uploaded_image=None, gallery_files=None, files=None) -> Product:
     """
     Update a product belonging strictly to `vendor`.
-    Never allows modifying ownership or bypassing approval rules.
+    Respects `can_edit_products` and `can_manage_inventory`, and never allows deleting products.
     """
     if product.vendor_id != vendor.id:
         raise VendorServiceError("Product not found in your shop.", status=404)
+
+    can_edit = vendor.has_perm_flag("can_edit_products")
+    can_inv = vendor.has_perm_flag("can_manage_inventory")
+    if not (can_edit or can_inv):
+        raise VendorServiceError("Admin has not enabled product edit or inventory permissions for your account.", status=403)
+
+    if not can_edit:
+        disallowed_keys = {
+            k for k, v in data.items()
+            if k not in ("stock", "is_available", "csrfmiddlewaretoken") and v not in (None, "")
+        }
+        if disallowed_keys or uploaded_image is not None or gallery_files:
+            raise VendorServiceError("You only have stock/inventory permission for your products.", status=403)
 
     try:
         with transaction.atomic():
@@ -79,10 +98,42 @@ def update_vendor_product(vendor, product: Product, data: dict, uploaded_image=N
                 data=data,
                 uploaded_image=uploaded_image,
                 gallery_files=gallery_files,
-                allow_full_edit=True,
+                files=files,
+                submitted_by_user=vendor.user,
+                vendor=vendor,
+                allow_full_edit=can_edit,
                 resubmit_on_rejected=True,
                 force_pending_on_vendor_compliance=not vendor.can_publish_directly,
+                force_pending_on_full_edit=not vendor.can_publish_directly,
             )
+    except CatalogServiceError as exc:
+        raise VendorServiceError(exc.message, status=exc.status)
+
+
+def create_vendor_category(vendor, data: dict, uploaded_image=None):
+    if not vendor.has_perm_flag("can_create_categories"):
+        raise VendorServiceError("Admin has not enabled category creation permission for your vendor account.", status=403)
+    try:
+        return create_submitted_category(
+            submitted_by_user=vendor.user,
+            data=data,
+            uploaded_image=uploaded_image,
+            vendor=vendor,
+        )
+    except CatalogServiceError as exc:
+        raise VendorServiceError(exc.message, status=exc.status)
+
+
+def create_vendor_subcategory(vendor, data: dict, uploaded_image=None):
+    if not vendor.has_perm_flag("can_create_categories"):
+        raise VendorServiceError("Admin has not enabled category/subcategory creation permission for your vendor account.", status=403)
+    try:
+        return create_submitted_subcategory(
+            submitted_by_user=vendor.user,
+            data=data,
+            uploaded_image=uploaded_image,
+            vendor=vendor,
+        )
     except CatalogServiceError as exc:
         raise VendorServiceError(exc.message, status=exc.status)
 

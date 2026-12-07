@@ -10,7 +10,7 @@ from accounts.services.portal_auth import (
     create_portal_invitation_token,
     revoke_user_sessions_and_tokens,
 )
-from .models import Shop, VendorProfile
+from .models import Shop, VENDOR_PERMISSION_FIELDS, VendorProfile
 
 User = get_user_model()
 
@@ -44,6 +44,11 @@ class VendorProfileAdminForm(forms.ModelForm):
         initial=False,
         help_text="Send a single-use password setup link to the vendor's email via Resend.",
     )
+    permissions_explicit = forms.BooleanField(
+        required=False,
+        initial=True,
+        widget=forms.HiddenInput(),
+    )
 
     class Meta:
         model = VendorProfile
@@ -53,7 +58,7 @@ class VendorProfileAdminForm(forms.ModelForm):
             "phone",
             "email",
             "status",
-            "can_publish_directly",
+            *VENDOR_PERMISSION_FIELDS,
             "notes",
         ]
 
@@ -115,6 +120,18 @@ class VendorProfileAdminForm(forms.ModelForm):
         email = self.cleaned_data.get("email", "").strip().lower()
         full_name = self.cleaned_data.get("full_name", "").strip()
 
+        # Backward compatibility: programmatic callers omitting new permission checkboxes get standard vendor defaults
+        if (
+            not vendor.pk
+            and not self.data.get("permissions_explicit")
+            and not any(k in self.data for k in VENDOR_PERMISSION_FIELDS if k != "can_publish_directly")
+        ):
+            vendor.can_view_products = True
+            vendor.can_add_products = True
+            vendor.can_edit_products = True
+            vendor.can_manage_inventory = True
+            vendor.can_view_orders = True
+
         with transaction.atomic():
             if not vendor.pk:
                 user = User.objects.create_user(
@@ -164,13 +181,14 @@ class VendorProfileAdmin(admin.ModelAdmin):
         "shop",
         "phone",
         "status_badge",
+        "permissions_summary",
         "can_publish_directly",
         "products_count",
         "last_login_display",
         "invited_at",
         "created_at",
     )
-    list_filter = ("status", "can_publish_directly", "shop", "created_at")
+    list_filter = ("status", "can_create_categories", "can_publish_directly", "shop", "created_at")
     search_fields = ("full_name", "phone", "email", "user__username", "shop__name")
     readonly_fields = ("last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at")
     actions = ("activate_vendors", "suspend_vendors", "deactivate_vendors", "send_vendor_invitations")
@@ -181,8 +199,14 @@ class VendorProfileAdmin(admin.ModelAdmin):
             "fields": ("username", "password", "send_invitation_email", "shop", "full_name", "phone", "email"),
             "description": "Vendors sign in at /vendor/login/ and manage only products belonging to their shop.",
         }),
-        ("Access & Publishing Controls", {
-            "fields": ("status", "can_publish_directly"),
+        ("Access, Permissions & Publishing Controls", {
+            "fields": ("status", *VENDOR_PERMISSION_FIELDS, "permissions_explicit"),
+            "description": (
+                "Control exact capabilities for this vendor account. 'Can view products' allows searching the store catalog (read-only) & viewing own products. "
+                "'Can edit products' applies strictly to this vendor's own products (deleting products is never allowed). "
+                "Enable 'Can create categories' ONLY if this vendor may propose new Categories & Subcategories (always enters Admin Pending Approval). "
+                "Without 'Can publish directly', every new product/edit enters the Admin Approval Queue."
+            ),
         }),
         ("Admin Notes & Audit", {
             "fields": ("notes", "last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at"),
@@ -247,6 +271,17 @@ class VendorProfileAdmin(admin.ModelAdmin):
     @admin.display(description="Products")
     def products_count(self, obj):
         return obj.products.count()
+
+    @admin.display(description="Permissions")
+    def permissions_summary(self, obj):
+        labels = [
+            f.replace("can_", "").replace("_", " ").title()
+            for f in VENDOR_PERMISSION_FIELDS
+            if getattr(obj, f, False)
+        ]
+        if not labels:
+            return format_html('<span style="color:#64748b;">None</span>')
+        return format_html('<span style="font-size:11.5px;">{}</span>', ", ".join(labels))
 
     def _set_vendor_status(self, request, queryset, new_status: str, label: str):
         is_active = new_status == "active"

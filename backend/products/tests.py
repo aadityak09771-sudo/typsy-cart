@@ -366,7 +366,7 @@ class Stage4Migration0024SafetyTests(TransactionTestCase):
             self.assertGreaterEqual(SearchSynonym.objects.count(), 13)
         finally:
             executor.loader.build_graph()
-            executor.migrate([("products", "0025_productvariantimage")])
+            executor.migrate(executor.loader.graph.leaf_nodes("products"))
 
 
 class AdminAutoPriceFromDiscountTests(TestCase):

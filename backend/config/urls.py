@@ -24,6 +24,7 @@ urlpatterns = [
     path("search/", homepage_views.search_view, name="root_search_view"),
 
     # Custom Admin Management Views (Staff/Superuser protected)
+    path("admin/approvals/", admin.site.admin_view(admin_views.approval_queue_view), name="admin_approval_queue"),
     path("admin/inventory/", admin.site.admin_view(admin_views.inventory_view), name="admin_inventory"),
     path("admin/product-analytics/", admin.site.admin_view(admin_views.product_analytics_view), name="admin_product_analytics"),
     path("admin/cart-overview/", admin.site.admin_view(admin_views.cart_overview_view), name="admin_cart_overview"),

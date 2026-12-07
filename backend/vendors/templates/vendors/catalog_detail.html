@@ -1,0 +1,6 @@
+{% extends "vendors/base.html" %}
+{% block title %}{{ product.name }} (View Only) | Vendor Portal{% endblock %}
+{% block content %}
+{% url 'vendors:catalog_search_page' as back_url %}
+{% include "products/partials/portal_catalog_detail_card.html" with back_url=back_url %}
+{% endblock %}

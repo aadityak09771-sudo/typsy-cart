@@ -1,0 +1,96 @@
+{% load static %}
+<div class="tc-card" style="max-width:980px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:16px;">
+        <div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <h1 style="margin:0;font-size:22px;">{{ product.name }}</h1>
+                <span style="padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:{% if product.approval_status == 'approved' %}#dcfce7;color:#166534{% elif product.approval_status == 'pending' %}#fef9c3;color:#854d0e{% else %}#fee2e2;color:#991b1b{% endif %};">
+                    {{ product.get_approval_status_display }}
+                </span>
+                <span style="padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:#e0f2fe;color:#075985;">
+                    View Only — Store Catalog Verification
+                </span>
+            </div>
+            <p style="margin:6px 0 0;color:#64748b;font-size:13px;">
+                Brand: <strong>{{ product.brand|default:"TipsyCart" }}</strong> &bull;
+                SKU: <strong>{{ product.product_number|default:"—" }}</strong> &bull;
+                Category: <strong>{% if product.category_ref %}{{ product.category_ref.name }}{% else %}{{ product.category }}{% endif %}</strong>
+                {% if product.subcategory_ref or product.subcategory %} &rarr; <strong>{% if product.subcategory_ref %}{{ product.subcategory_ref.name }}{% else %}{{ product.subcategory }}{% endif %}</strong>{% endif %}
+                &bull; Owner: <strong>{% if product.vendor %}{{ product.vendor.shop.name }}{% else %}TipsyCart Store{% endif %}</strong>
+            </p>
+        </div>
+        <a href="{{ back_url }}" class="tc-btn tc-btn-sec">&larr; Back</a>
+    </div>
+
+    <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:18px;">
+        <div style="width:220px;border:1px solid #e2e8f0;border-radius:12px;padding:10px;background:#fff;text-align:center;">
+            <img src="{{ product.get_image_url }}" alt="{{ product.name }}" style="width:190px;height:190px;object-fit:contain;">
+        </div>
+        <div style="flex:1;min-width:250px;">
+            <div style="font-size:22px;font-weight:800;color:#15803d;">
+                ₹{{ product.price }}
+                {% if product.original_price and product.original_price > product.price %}
+                    <del style="font-size:15px;color:#94a3b8;font-weight:500;">₹{{ product.original_price }}</del>
+                    <span style="font-size:13px;color:#be185d;">({{ product.discount_percentage }}% OFF)</span>
+                {% endif %}
+            </div>
+            <div style="font-size:13.5px;color:#334155;margin-top:8px;">
+                Type: <strong>{{ product.get_product_type_display }}</strong> &bull;
+                Stock: <strong>{% if product.is_variable %}{{ product.total_stock }}{% else %}{{ product.stock }}{% endif %}</strong> &bull;
+                Availability: <strong>{% if product.is_available %}Available{% else %}Unavailable{% endif %}</strong>
+                {% if product.display_pack_label %} &bull; Pack: <strong>{{ product.display_pack_label }}</strong>{% endif %}
+            </div>
+            {% if product.description %}
+                <p style="margin:10px 0 0;font-size:13.5px;color:#475569;line-height:1.5;">{{ product.description }}</p>
+            {% endif %}
+            <div style="margin-top:12px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12.5px;color:#475569;">
+                Read-only verification mode: already-added catalog products cannot be edited or deleted from catalog search.
+            </div>
+        </div>
+    </div>
+
+    {% if all_images %}
+    <div style="margin-bottom:16px;">
+        <strong style="font-size:13px;color:#334155;">Product &amp; Variant Images</strong>
+        <div class="tc-img-strip">
+            {% for img in all_images %}
+                <div class="tc-img-chip">
+                    <img src="{{ img.url }}" alt="{{ product.name }}">
+                    <div style="font-size:10.5px;color:#64748b;">{{ img.source|title }}</div>
+                </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if variants %}
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Variant</th>
+                    <th>Colour</th>
+                    <th>Size / Option</th>
+                    <th>SKU</th>
+                    <th>MRP</th>
+                    <th>Price</th>
+                    <th>Stock</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for v in variants %}
+                <tr>
+                    <td>{{ v.get_title }}</td>
+                    <td>{{ v.colour.name|default:"—" }}</td>
+                    <td>{{ v.size.name|default:"—" }}</td>
+                    <td>{{ v.sku|default:"—" }}</td>
+                    <td>₹{{ v.original_price|default:v.price }}</td>
+                    <td><strong>₹{{ v.price }}</strong></td>
+                    <td>{{ v.stock }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</div>

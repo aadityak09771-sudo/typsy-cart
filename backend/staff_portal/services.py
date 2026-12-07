@@ -5,7 +5,9 @@ from orders.models import Order
 from products.models import Product
 from products.services.catalog_service import (
     CatalogServiceError,
+    create_submitted_category,
     create_submitted_product,
+    create_submitted_subcategory,
     serialize_product_submission,
     update_submitted_product,
 )
@@ -67,7 +69,7 @@ def serialize_staff_order(order: Order, include_support_fields: bool = False) ->
     return data
 
 
-def create_staff_product(profile, data: dict, uploaded_image=None, gallery_files=None) -> Product:
+def create_staff_product(profile, data: dict, uploaded_image=None, gallery_files=None, files=None) -> Product:
     if not profile.has_perm_flag("can_add_products"):
         raise StaffServiceError("You do not have permission to add products.", status=403)
 
@@ -77,13 +79,14 @@ def create_staff_product(profile, data: dict, uploaded_image=None, gallery_files
             data=data,
             uploaded_image=uploaded_image,
             gallery_files=gallery_files,
+            files=files,
             vendor=None,
         )
     except CatalogServiceError as exc:
         raise StaffServiceError(exc.message, status=exc.status)
 
 
-def update_staff_product(profile, product: Product, data: dict, uploaded_image=None, gallery_files=None) -> Product:
+def update_staff_product(profile, product: Product, data: dict, uploaded_image=None, gallery_files=None, files=None) -> Product:
     can_edit = profile.has_perm_flag("can_edit_products")
     can_inv = profile.has_perm_flag("can_manage_inventory")
     if not (can_edit or can_inv):
@@ -103,15 +106,51 @@ def update_staff_product(profile, product: Product, data: dict, uploaded_image=N
     try:
         with transaction.atomic():
             locked = Product.objects.select_for_update().get(pk=product.pk)
+            if can_edit and locked.vendor_id is not None:
+                raise StaffServiceError(
+                    "Vendor-owned products are view-only in Staff Portal and cannot be edited by Staff.",
+                    status=403,
+                )
             return update_submitted_product(
                 locked_product=locked,
                 data=data,
                 uploaded_image=uploaded_image,
                 gallery_files=gallery_files,
+                files=files,
+                submitted_by_user=profile.user,
                 allow_full_edit=can_edit,
                 resubmit_on_rejected=True,
                 force_pending_on_vendor_compliance=False,
+                force_pending_on_full_edit=can_edit,
             )
+    except CatalogServiceError as exc:
+        raise StaffServiceError(exc.message, status=exc.status)
+
+
+def create_staff_category(profile, data: dict, uploaded_image=None):
+    if not profile.has_perm_flag("can_create_categories"):
+        raise StaffServiceError("Admin has not enabled category creation permission for this account.", status=403)
+    try:
+        return create_submitted_category(
+            submitted_by_user=profile.user,
+            data=data,
+            uploaded_image=uploaded_image,
+            vendor=None,
+        )
+    except CatalogServiceError as exc:
+        raise StaffServiceError(exc.message, status=exc.status)
+
+
+def create_staff_subcategory(profile, data: dict, uploaded_image=None):
+    if not profile.has_perm_flag("can_create_categories"):
+        raise StaffServiceError("Admin has not enabled category/subcategory creation permission for this account.", status=403)
+    try:
+        return create_submitted_subcategory(
+            submitted_by_user=profile.user,
+            data=data,
+            uploaded_image=uploaded_image,
+            vendor=None,
+        )
     except CatalogServiceError as exc:
         raise StaffServiceError(exc.message, status=exc.status)
 

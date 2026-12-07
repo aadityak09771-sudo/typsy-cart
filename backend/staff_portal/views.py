@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.core.paginator import Paginator
 from django.db.models import Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -17,6 +18,12 @@ from accounts.services.portal_auth import (
 )
 from orders.models import Order
 from products.models import Category, Product, Subcategory
+from products.services.portal_catalog_ui import (
+    get_portal_taxonomy_context,
+    get_product_editor_json_payload,
+    get_submitted_taxonomy_history,
+    portal_catalog_search,
+)
 
 from .permissions import (
     clear_staff_login_failures,
@@ -28,7 +35,9 @@ from .permissions import (
 from .services import (
     ALLOWED_STAFF_ORDER_STATUSES,
     StaffServiceError,
+    create_staff_category,
     create_staff_product,
+    create_staff_subcategory,
     update_staff_order_status,
     update_staff_product,
 )
@@ -192,16 +201,17 @@ def staff_products_view(request):
 @staff_required("can_add_products")
 def staff_product_add_view(request):
     profile = request.staff_profile
-    categories = Category.objects.filter(is_active=True).order_by("display_order", "name")
-    subcategories = Subcategory.objects.filter(is_active=True).select_related("category").order_by("name")
+    tax_ctx = get_portal_taxonomy_context(user=profile.user)
 
     if request.method == "POST":
         try:
+            gallery = request.FILES.getlist("bulk_gallery_images") + request.FILES.getlist("gallery_images")
             product = create_staff_product(
                 profile,
-                request.POST.dict(),
+                request.POST,
                 uploaded_image=request.FILES.get("image"),
-                gallery_files=request.FILES.getlist("gallery_images"),
+                gallery_files=gallery,
+                files=request.FILES,
             )
             messages.success(request, f"Product '{product.name}' submitted for Admin approval.")
             return redirect("staff_portal:products")
@@ -212,10 +222,12 @@ def staff_product_add_view(request):
 
     return render(request, "staff_portal/product_form.html", {
         "staff_profile": profile,
-        "categories": categories,
-        "subcategories": subcategories,
+        **tax_ctx,
+        **get_product_editor_json_payload(None),
         "dietary_choices": Product.DIETARY_CHOICES,
         "unit_type_choices": Product.UNIT_TYPE_CHOICES,
+        "product_type_choices": Product.PRODUCT_TYPE_CHOICES,
+        "variant_display_choices": Product.VARIANT_DISPLAY_CHOICES,
         "mode": "add",
     })
 
@@ -224,17 +236,25 @@ def staff_product_add_view(request):
 def staff_product_edit_view(request, product_id):
     profile = request.staff_profile
     product = get_object_or_404(Product, pk=product_id)
-    categories = Category.objects.filter(is_active=True).order_by("display_order", "name")
-    subcategories = Subcategory.objects.filter(is_active=True).select_related("category").order_by("name")
+    if product.vendor_id is not None:
+        return render(
+            request,
+            "staff_portal/forbidden.html",
+            {"message": "Vendor-owned products are view-only in Staff Portal and cannot be modified by Staff."},
+            status=403,
+        )
+    tax_ctx = get_portal_taxonomy_context(user=profile.user)
 
     if request.method == "POST":
         try:
+            gallery = request.FILES.getlist("bulk_gallery_images") + request.FILES.getlist("gallery_images")
             updated = update_staff_product(
                 profile,
                 product,
-                request.POST.dict(),
+                request.POST,
                 uploaded_image=request.FILES.get("image"),
-                gallery_files=request.FILES.getlist("gallery_images"),
+                gallery_files=gallery,
+                files=request.FILES,
             )
             messages.success(request, f"Updated '{updated.name}' successfully.")
             return redirect("staff_portal:products")
@@ -246,13 +266,106 @@ def staff_product_edit_view(request, product_id):
     return render(request, "staff_portal/product_form.html", {
         "staff_profile": profile,
         "product": product,
-        "categories": categories,
-        "subcategories": subcategories,
+        **tax_ctx,
+        **get_product_editor_json_payload(product),
         "dietary_choices": Product.DIETARY_CHOICES,
         "unit_type_choices": Product.UNIT_TYPE_CHOICES,
+        "product_type_choices": Product.PRODUCT_TYPE_CHOICES,
+        "variant_display_choices": Product.VARIANT_DISPLAY_CHOICES,
         "mode": "edit",
         "inventory_only": not profile.has_perm_flag("can_edit_products"),
     })
+
+
+@staff_required("can_view_products", "can_add_products", "can_manage_inventory")
+def staff_catalog_search_api(request):
+    q = request.GET.get("q", "").strip()
+    return JsonResponse({"products": portal_catalog_search(q, limit=8)})
+
+
+@staff_required("can_view_products", "can_add_products", "can_manage_inventory")
+def staff_catalog_detail_view(request, product_id):
+    product = get_object_or_404(
+        Product.objects.select_related("category_ref", "subcategory_ref", "vendor__shop")
+        .prefetch_related("gallery_images", "colours__images", "sizes", "variants__images", "variants__colour", "variants__size"),
+        pk=product_id,
+    )
+    return render(request, "staff_portal/catalog_detail.html", {
+        "staff_profile": request.staff_profile,
+        "product": product,
+        "all_images": product.get_all_images(),
+        "variants": list(product.variants.all()),
+    })
+
+
+@staff_required("can_create_categories")
+def staff_category_add_view(request):
+    profile = request.staff_profile
+    if request.method == "POST":
+        try:
+            cat = create_staff_category(profile, request.POST, uploaded_image=request.FILES.get("image"))
+            messages.success(request, f"Category '{cat.name}' submitted for Admin approval.")
+            return redirect("staff_portal:category_add")
+        except StaffServiceError as exc:
+            messages.error(request, exc.message)
+    return render(request, "staff_portal/taxonomy_form.html", {
+        "staff_profile": profile,
+        "mode": "category",
+        **get_submitted_taxonomy_history(user=profile.user),
+    })
+
+
+@staff_required("can_create_categories")
+def staff_subcategory_add_view(request):
+    profile = request.staff_profile
+    tax_ctx = get_portal_taxonomy_context(user=profile.user)
+    if request.method == "POST":
+        try:
+            sub = create_staff_subcategory(profile, request.POST, uploaded_image=request.FILES.get("image"))
+            messages.success(request, f"Subcategory '{sub.name}' under '{sub.category.name}' submitted for Admin approval.")
+            return redirect("staff_portal:subcategory_add")
+        except StaffServiceError as exc:
+            messages.error(request, exc.message)
+    return render(request, "staff_portal/taxonomy_form.html", {
+        "staff_profile": profile,
+        "categories": tax_ctx["categories"],
+        "mode": "subcategory",
+        **get_submitted_taxonomy_history(user=profile.user),
+    })
+
+
+@require_POST
+@staff_required("can_create_categories")
+def staff_category_create_api(request):
+    try:
+        cat = create_staff_category(request.staff_profile, request.POST, uploaded_image=request.FILES.get("image"))
+        return JsonResponse({
+            "category": {
+                "id": cat.id,
+                "name": cat.name,
+                "approval_status": cat.approval_status,
+                "is_food_category": cat.is_food_category,
+            }
+        }, status=201)
+    except StaffServiceError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status)
+
+
+@require_POST
+@staff_required("can_create_categories")
+def staff_subcategory_create_api(request):
+    try:
+        sub = create_staff_subcategory(request.staff_profile, request.POST, uploaded_image=request.FILES.get("image"))
+        return JsonResponse({
+            "subcategory": {
+                "id": sub.id,
+                "name": sub.name,
+                "category_id": sub.category_id,
+                "approval_status": sub.approval_status,
+            }
+        }, status=201)
+    except StaffServiceError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status)
 
 
 @staff_required("can_view_orders", "can_process_orders")

@@ -48,6 +48,7 @@ class StaffProfileAdminForm(forms.ModelForm):
             "can_add_products",
             "can_edit_products",
             "can_manage_inventory",
+            "can_create_categories",
             "can_view_orders",
             "can_process_orders",
             "can_view_customer_support",
@@ -172,7 +173,7 @@ class StaffProfileAdmin(admin.ModelAdmin):
         "invited_at",
         "created_at",
     )
-    list_filter = ("role", "is_active", "can_view_products", "can_view_orders", "can_manage_inventory", "created_at")
+    list_filter = ("role", "is_active", "can_view_products", "can_create_categories", "can_view_orders", "can_manage_inventory", "created_at")
     search_fields = ("full_name", "email", "user__username", "phone")
     list_editable = ("is_active",)
     readonly_fields = ("last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at")
@@ -186,6 +187,12 @@ class StaffProfileAdmin(admin.ModelAdmin):
         }),
         ("Role & Granular Permissions", {
             "fields": ("role", "apply_role_preset", *PERMISSION_FIELDS),
+            "description": (
+                "Roles apply quick presets (e.g. Product Manager = View/Add/Edit Products; Inventory Manager = View + Stock only; "
+                "Order Manager = View/Process Orders; Customer Support = View Orders + Support). "
+                "Enable 'Can create categories' ONLY when this staff user should propose new Categories & Subcategories. "
+                "All Staff submissions require Admin approval before going live, and Staff can NEVER delete products."
+            ),
         }),
         ("Admin Notes & Audit", {
             "fields": ("notes", "last_login_display", "invited_at", "invite_accepted_at", "created_by", "created_at", "updated_at"),

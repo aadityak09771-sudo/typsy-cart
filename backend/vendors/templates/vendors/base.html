@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Vendor Portal | TipsyCart{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'products/portal_product_full.css' %}?v=1.1">
     <style>
         :root {
             --brand: #a51655;
@@ -164,14 +165,47 @@
     <header class="tc-portal-nav">
         <div class="tc-portal-nav-inner">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                <a href="{% url 'vendors:dashboard' %}" class="tc-brand">TipsyCart Seller</a>
+                <a href="{% url 'vendors:dashboard' %}" class="tc-portal-logo-wrap" aria-label="TipsyCart Seller Portal">
+                    <img src="{% static 'home/images/tipsycart-logo.png' %}" alt="TipsyCart" width="44" height="44" class="tc-portal-logo-img">
+                    <span class="tc-portal-brand-text">TipsyCart</span>
+                </a>
                 <span class="tc-shop-pill">{{ request.vendor_profile.shop.name }}</span>
             </div>
+
+            {% if request.vendor_profile.can_view_products or request.vendor_profile.can_add_products or request.vendor_profile.can_manage_inventory %}
+            <div class="tc-portal-search-box">
+                <form id="tc-portal-search-form" class="tc-portal-search-form" action="{% url 'vendors:catalog_search_page' %}" method="get" role="search">
+                    <input
+                        type="search"
+                        name="q"
+                        id="tc-portal-search-input"
+                        class="tc-portal-search-input"
+                        placeholder="Search TipsyCart store to check if added..."
+                        autocomplete="off"
+                        value="{{ query|default:'' }}"
+                        data-search-url="{% url 'vendors:catalog_search_api' %}"
+                        data-detail-prefix="/vendor/catalog/"
+                    >
+                    <button type="submit" class="tc-portal-search-btn">Search</button>
+                </form>
+                <div id="tc-portal-search-dropdown" class="tc-portal-search-dropdown" role="listbox"></div>
+            </div>
+            {% endif %}
+
             <nav class="tc-nav-links" aria-label="Vendor navigation">
                 <a href="{% url 'vendors:dashboard' %}" class="tc-nav-link">Dashboard</a>
-                <a href="{% url 'vendors:products' %}" class="tc-nav-link">My Products</a>
-                <a href="{% url 'vendors:product_add' %}" class="tc-nav-link">+ Add Product</a>
-                <a href="{% url 'vendors:orders' %}" class="tc-nav-link">My Orders</a>
+                {% if request.vendor_profile.can_view_products or request.vendor_profile.can_manage_inventory %}
+                    <a href="{% url 'vendors:products' %}" class="tc-nav-link">My Products</a>
+                {% endif %}
+                {% if request.vendor_profile.can_add_products %}
+                    <a href="{% url 'vendors:product_add' %}" class="tc-nav-link">+ Add Product</a>
+                {% endif %}
+                {% if request.vendor_profile.can_create_categories %}
+                    <a href="{% url 'vendors:category_add' %}" class="tc-nav-link">+ Category</a>
+                {% endif %}
+                {% if request.vendor_profile.can_view_orders %}
+                    <a href="{% url 'vendors:orders' %}" class="tc-nav-link">My Orders</a>
+                {% endif %}
                 <form method="post" action="{% url 'vendors:logout' %}" style="margin:0;">
                     {% csrf_token %}
                     <button type="submit" class="tc-logout-btn">Logout</button>
@@ -188,5 +222,6 @@
         {% block content %}{% endblock %}
     </main>
     <script src="{% static 'accounts/js/password_toggle.js' %}"></script>
+    <script src="{% static 'products/portal_product_full.js' %}?v=1.1"></script>
 </body>
 </html>

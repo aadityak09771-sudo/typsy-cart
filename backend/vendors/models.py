@@ -37,6 +37,17 @@ class Shop(models.Model):
         super().save(*args, **kwargs)
 
 
+VENDOR_PERMISSION_FIELDS = (
+    "can_view_products",
+    "can_add_products",
+    "can_edit_products",
+    "can_manage_inventory",
+    "can_create_categories",
+    "can_view_orders",
+    "can_publish_directly",
+)
+
+
 class VendorProfile(models.Model):
     """
     Shop-specific vendor account managed exclusively by Admin.
@@ -67,9 +78,33 @@ class VendorProfile(models.Model):
         default="active",
         db_index=True,
     )
+    can_view_products = models.BooleanField(
+        default=True,
+        help_text="View own products and search TipsyCart catalog (read-only store lookup; delete is never allowed).",
+    )
+    can_add_products = models.BooleanField(
+        default=True,
+        help_text="Add new Simple or Variable products with full options under this vendor shop.",
+    )
+    can_edit_products = models.BooleanField(
+        default=True,
+        help_text="Edit ONLY this shop's products (cannot edit other vendors/store products and cannot delete).",
+    )
+    can_manage_inventory = models.BooleanField(
+        default=True,
+        help_text="Update stock and availability for this shop's products.",
+    )
+    can_create_categories = models.BooleanField(
+        default=False,
+        help_text="Allow proposing new Categories & Subcategories (always requires Admin approval before appearing live).",
+    )
+    can_view_orders = models.BooleanField(
+        default=True,
+        help_text="View customer orders containing this shop's products.",
+    )
     can_publish_directly = models.BooleanField(
         default=False,
-        help_text="If checked, this vendor's new products publish directly without waiting for Admin approval.",
+        help_text="If checked, this vendor's non-food products publish directly without waiting for Admin approval (food & categories still require approval).",
     )
     notes = models.TextField(blank=True, default="")
     invited_at = models.DateTimeField(null=True, blank=True)
@@ -104,3 +139,13 @@ class VendorProfile(models.Model):
             and bool(self.user_id and self.user.is_active)
             and bool(self.shop_id and self.shop.is_active)
         )
+
+    def has_perm_flag(self, perm_name: str) -> bool:
+        if not self.is_account_active:
+            return False
+        if perm_name not in VENDOR_PERMISSION_FIELDS:
+            return False
+        return bool(getattr(self, perm_name, False))
+
+    def get_permissions_dict(self) -> dict[str, bool]:
+        return {field: bool(getattr(self, field, False)) for field in VENDOR_PERMISSION_FIELDS}

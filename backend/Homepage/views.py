@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.shortcuts import render, redirect
 from django.http import HttpResponse, JsonResponse
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q, F, Count
+from django.db.models import Prefetch, Q, F, Count
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.utils import timezone
@@ -271,16 +271,17 @@ def home(request):
         hero_banners = list(hero_banners_qs)
         hero_banner = hero_banners[0] if hero_banners else None
 
-        # Admin-controlled Categories: Fetch all active categories where show_on_homepage=True
+        # Admin-controlled Categories: Fetch all active approved categories where show_on_homepage=True
         # Ordered by homepage_display_order, display_order, name
         categories_qs = Category.objects.filter(
             is_active=True,
+            approval_status="approved",
             show_on_homepage=True
         ).order_by("homepage_display_order", "display_order", "name")
 
-        # Safe fallback: if show_on_homepage filter is empty, fallback to all active
+        # Safe fallback: if show_on_homepage filter is empty, fallback to all active approved
         if not categories_qs.exists():
-            categories_qs = Category.objects.filter(is_active=True).order_by("display_order", "name")
+            categories_qs = Category.objects.filter(is_active=True, approval_status="approved").order_by("display_order", "name")
 
         categories_list = list(categories_qs)
 
@@ -571,10 +572,14 @@ def categories(request):
     base_url = get_canonical_base_url()
     try:
         ensure_categories_exist()
+        approved_subs_prefetch = Prefetch(
+            "subcategories",
+            queryset=Subcategory.objects.filter(is_active=True, approval_status="approved").order_by("display_order", "name"),
+        )
         categories_list = list(
-            Category.objects.filter(is_active=True)
+            Category.objects.filter(is_active=True, approval_status="approved")
             .annotate(active_product_count=Count("products", filter=Q(products__is_active=True, products__approval_status="approved")))
-            .prefetch_related("subcategories")
+            .prefetch_related(approved_subs_prefetch)
             .order_by("display_order", "name")
         )
     except Exception as e:
@@ -643,9 +648,13 @@ def shop(request):
             except Exception as se:
                 logger.warning("Could not auto-seed initial products: %s", se)
 
+        approved_subs_prefetch = Prefetch(
+            "subcategories",
+            queryset=Subcategory.objects.filter(is_active=True, approval_status="approved").order_by("display_order", "name"),
+        )
         categories_list = list(
-            Category.objects.filter(is_active=True)
-            .prefetch_related("subcategories")
+            Category.objects.filter(is_active=True, approval_status="approved")
+            .prefetch_related(approved_subs_prefetch)
             .order_by("display_order", "name")
         )
 
@@ -653,9 +662,14 @@ def shop(request):
         selected_subcategory = None
         matching_subcategories = []
         if category_slug and category_slug != "all":
-            selected_category = Category.objects.filter(slug__iexact=category_slug, is_active=True).first()
+            selected_category = Category.objects.filter(slug__iexact=category_slug, is_active=True, approval_status="approved").first()
         if subcategory_slug and subcategory_slug != "all":
-            sub_qs = Subcategory.objects.filter(slug__iexact=subcategory_slug, is_active=True).select_related("category")
+            sub_qs = Subcategory.objects.filter(
+                slug__iexact=subcategory_slug,
+                is_active=True,
+                approval_status="approved",
+                category__approval_status="approved",
+            ).select_related("category")
             if selected_category:
                 matching_subcategories = list(sub_qs.filter(category=selected_category)) or list(sub_qs)
             else:
@@ -743,7 +757,7 @@ def shop(request):
             # Deduplicate subcategory pills case-insensitively by slug (keep order, prefer populated/described row)
             deduped_by_slug = {}
             for sub in selected_category.subcategories.all():
-                if not sub.is_active or not sub.slug:
+                if not sub.is_active or sub.approval_status != "approved" or not sub.slug:
                     continue
                 slug_key = sub.slug.lower()
                 sub.normalized_slug = slug_key
@@ -943,7 +957,9 @@ def search_view(request):
         sort=sort,
     )
     products_qs = search_out["queryset"]
-    categories_list = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order")
+    categories_list = Category.objects.filter(is_active=True, approval_status="approved").prefetch_related(
+        Prefetch("subcategories", queryset=Subcategory.objects.filter(is_active=True, approval_status="approved"))
+    ).order_by("display_order")
 
     return render(request, "home/search.html", {
         "products": products_qs,
@@ -1015,13 +1031,15 @@ def search_suggestions_api(request):
         })
 
     cat_results = []
-    for cat in Category.objects.filter(is_active=True, name__icontains=norm_q)[:3]:
+    for cat in Category.objects.filter(is_active=True, approval_status="approved", name__icontains=norm_q)[:3]:
         cat_results.append({
             "name": cat.name,
             "type": "Category",
             "url": f"/shop/?category={cat.slug}",
         })
-    for sub in Subcategory.objects.filter(is_active=True, name__icontains=norm_q).select_related("category")[:3]:
+    for sub in Subcategory.objects.filter(
+        is_active=True, approval_status="approved", category__approval_status="approved", name__icontains=norm_q
+    ).select_related("category")[:3]:
         cat_results.append({
             "name": sub.name,
             "type": f"In {sub.category.name}",
@@ -1043,9 +1061,9 @@ def about(request):
     base_url = get_canonical_base_url()
     try:
         categories_list = list(
-            Category.objects.filter(is_active=True).order_by("display_order", "name")
+            Category.objects.filter(is_active=True, approval_status="approved").order_by("display_order", "name")
         )
-        active_product_count = Product.objects.filter(is_active=True).count()
+        active_product_count = Product.objects.filter(is_active=True, approval_status="approved").count()
     except Exception as e:
         logger.warning("Error loading about page categories: %s", e)
         categories_list = []
@@ -1755,7 +1773,7 @@ def sitemap_xml(request):
     category_urls = []
     seen_urls = {item["loc"] for item in static_urls}
     try:
-        active_categories = Category.objects.filter(is_active=True).prefetch_related("subcategories").order_by("display_order", "id")
+        active_categories = Category.objects.filter(is_active=True, approval_status="approved").prefetch_related("subcategories").order_by("display_order", "id")
         # Tuple shape expected by _product_in_category: (cat_ref_id, cat_name, sub_ref_id, sub_name, prod_name, sub_name)
         prod_match_tuples = [(r[0], r[1], r[2], r[3], r[4], r[3]) for r in active_product_rows]
 
@@ -1774,7 +1792,7 @@ def sitemap_xml(request):
 
             # Group subcategories sharing the same case-insensitive slug under this category
             sub_groups = {}
-            for sub in cat.subcategories.filter(is_active=True).order_by("display_order", "name"):
+            for sub in cat.subcategories.filter(is_active=True, approval_status="approved").order_by("display_order", "name"):
                 if not sub.slug:
                     continue
                 sub_groups.setdefault(sub.slug.strip().lower(), []).append(sub)

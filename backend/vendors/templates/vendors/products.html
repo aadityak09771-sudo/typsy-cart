@@ -10,7 +10,9 @@
             <a href="?approval_status=approved" class="tc-btn tc-btn-sec">Approved</a>
             <a href="?approval_status=pending" class="tc-btn tc-btn-sec">Pending</a>
             <a href="?approval_status=rejected" class="tc-btn tc-btn-sec">Rejected</a>
-            <a href="{% url 'vendors:product_add' %}" class="tc-btn">+ Add Product</a>
+            {% if vendor.can_add_products %}
+                <a href="{% url 'vendors:product_add' %}" class="tc-btn">+ Add Product</a>
+            {% endif %}
         </div>
     </div>
 
@@ -41,8 +43,13 @@
                     <td>
                         <span class="tc-pill tc-pill-{{ p.approval_status }}">{{ p.get_approval_status_display }}</span>
                     </td>
-                    <td>
-                        <a href="{% url 'vendors:product_edit' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">Edit / Stock</a>
+                    <td style="white-space:nowrap;">
+                        <a href="{% url 'vendors:catalog_detail' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">View</a>
+                        {% if vendor.can_edit_products or vendor.can_manage_inventory %}
+                            <a href="{% url 'vendors:product_edit' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">
+                                {% if vendor.can_edit_products %}Edit / Stock{% else %}Update Stock{% endif %}
+                            </a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% empty %}

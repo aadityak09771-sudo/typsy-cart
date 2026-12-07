@@ -45,30 +45,54 @@ def get_active_vendor_profile(user) -> VendorProfile | None:
     return profile
 
 
-def vendor_required(view_func):
+def vendor_required(view_func=None, *required_perms: str):
     """
     Server-side gate for Vendor Portal session views.
-    Enforces authenticated active VendorProfile linked to an active Shop.
+    Supports both `@vendor_required` and `@vendor_required("can_add_products", ...)`.
+    Enforces authenticated active VendorProfile linked to an active Shop plus optional permission flags.
     """
-    @wraps(view_func)
-    def _wrapped(request, *args, **kwargs):
-        if not request.user.is_authenticated:
-            return redirect(f"/vendor/login/?next={request.path}")
+    perms_tuple: tuple[str, ...] = ()
+    actual_view = None
+    if callable(view_func):
+        actual_view = view_func
+    elif isinstance(view_func, str):
+        perms_tuple = (view_func, *required_perms)
+    else:
+        perms_tuple = tuple(required_perms)
 
-        vendor = get_active_vendor_profile(request.user)
-        if vendor is None:
-            return HttpResponseForbidden(
-                render(
-                    request,
-                    "vendors/forbidden.html",
-                    {"message": "Active Vendor account is required. Your vendor or shop account may be suspended or deactivated."},
-                ).content
-            )
+    def decorator(target_view):
+        @wraps(target_view)
+        def _wrapped(request, *args, **kwargs):
+            if not request.user.is_authenticated:
+                return redirect(f"/vendor/login/?next={request.path}")
 
-        request.vendor_profile = vendor
-        return view_func(request, *args, **kwargs)
+            vendor = get_active_vendor_profile(request.user)
+            if vendor is None:
+                return HttpResponseForbidden(
+                    render(
+                        request,
+                        "vendors/forbidden.html",
+                        {"message": "Active Vendor account is required. Your vendor or shop account may be suspended or deactivated."},
+                    ).content
+                )
 
-    return _wrapped
+            if perms_tuple and not any(vendor.has_perm_flag(p) for p in perms_tuple):
+                return HttpResponseForbidden(
+                    render(
+                        request,
+                        "vendors/forbidden.html",
+                        {"message": "Admin has not enabled permission to access this module for your vendor account."},
+                    ).content
+                )
+
+            request.vendor_profile = vendor
+            return target_view(request, *args, **kwargs)
+
+        return _wrapped
+
+    if actual_view is not None:
+        return decorator(actual_view)
+    return decorator
 
 
 class IsActiveVendorMember(BasePermission):

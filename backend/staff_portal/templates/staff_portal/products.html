@@ -27,9 +27,7 @@
                     <th>Price</th>
                     <th>Stock</th>
                     <th>Approval</th>
-                    {% if staff_profile.can_edit_products or staff_profile.can_manage_inventory %}
-                        <th>Action</th>
-                    {% endif %}
+                    <th>Action</th>
                 </tr>
             </thead>
             <tbody>
@@ -47,13 +45,16 @@
                     <td>₹{{ p.price }}</td>
                     <td>{{ p.stock }}</td>
                     <td>{{ p.get_approval_status_display }}</td>
-                    {% if staff_profile.can_edit_products or staff_profile.can_manage_inventory %}
-                        <td>
-                            <a href="{% url 'staff_portal:product_edit' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">
-                                {% if staff_profile.can_edit_products %}Edit{% else %}Update Stock{% endif %}
-                            </a>
-                        </td>
-                    {% endif %}
+                    <td style="white-space:nowrap;">
+                        <a href="{% url 'staff_portal:catalog_detail' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">View</a>
+                        {% if not p.vendor %}
+                            {% if staff_profile.can_edit_products or staff_profile.can_manage_inventory %}
+                                <a href="{% url 'staff_portal:product_edit' p.id %}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">
+                                    {% if staff_profile.can_edit_products %}Edit{% else %}Update Stock{% endif %}
+                                </a>
+                            {% endif %}
+                        {% endif %}
+                    </td>
                 </tr>
                 {% empty %}
                 <tr><td colspan="8">No products found.</td></tr>

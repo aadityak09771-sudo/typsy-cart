@@ -1,119 +1,348 @@
-<div class="tc-field">
-    <label for="id_name">Product Name</label>
-    <input id="id_name" type="text" name="name" value="{{ product.name|default:'' }}" required>
-</div>
+{% load static %}
 
-<div class="tc-grid">
-    <div class="tc-field">
-        <label for="id_brand">Brand</label>
-        <input id="id_brand" type="text" name="brand" value="{{ product.brand|default:'' }}" placeholder="e.g. Aashirvaad, TipsyCart">
-    </div>
-    <div class="tc-field">
-        <label for="id_product_number">SKU / Product Code (Optional)</label>
-        <input id="id_product_number" type="text" name="product_number" value="{{ product.product_number|default:'' }}">
-    </div>
-    <div class="tc-field">
-        <label for="id_barcode">Barcode / EAN (Optional)</label>
-        <input id="id_barcode" type="text" name="barcode" value="{{ product.barcode|default:'' }}">
-    </div>
-</div>
+{% if not inventory_only %}
+<input type="hidden" name="tc_colours_json" id="id_tc_colours_json" value="[]">
+<input type="hidden" name="tc_sizes_json" id="id_tc_sizes_json" value="[]">
+<input type="hidden" name="tc_variants_json" id="id_tc_variants_json" value="[]">
+<input type="hidden" name="tc_similar_submitted" value="1">
+<div id="tc-var-file-bin"></div>
+<div id="tc-portal-var-data"
+     data-master-colors='{{ colors_master_json|default:"[]"|escapejs }}'
+     data-colours='{{ colours_json|default:"[]"|escapejs }}'
+     data-sizes='{{ sizes_json|default:"[]"|escapejs }}'
+     data-variants='{{ variants_json|default:"[]"|escapejs }}'></div>
 
-<div class="tc-grid">
-    <div class="tc-field">
-        <label for="id_category">Category</label>
-        <select id="id_category" name="category_id" required>
-            <option value="">Select Category</option>
-            {% for cat in categories %}
-                <option value="{{ cat.id }}" data-food="{% if cat.is_food_category %}1{% else %}0{% endif %}" {% if product and product.category_ref_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>
-            {% endfor %}
-        </select>
+<!-- SECTION 1: BASIC INFORMATION -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">1. Basic Information</h3>
+            <div class="tc-sec-sub">Product name, SKU / product number, barcode, brand, and description.</div>
+        </div>
     </div>
     <div class="tc-field">
-        <label for="id_subcategory">Subcategory (Optional)</label>
-        <select id="id_subcategory" name="subcategory_id">
-            <option value="">None</option>
-            {% for sub in subcategories %}
-                <option value="{{ sub.id }}" data-cat-id="{{ sub.category_id }}" {% if product and product.subcategory_ref_id == sub.id %}selected{% endif %}>{{ sub.category.name }} &rarr; {{ sub.name }}</option>
-            {% endfor %}
-        </select>
+        <label for="id_name">Product Name *</label>
+        <input id="id_name" type="text" name="name" value="{{ product.name|default:'' }}" required>
     </div>
-</div>
-
-<div class="tc-grid">
-    <div class="tc-field">
-        <label for="id_price">Selling Price (₹)</label>
-        <input id="id_price" type="number" step="0.01" min="1" name="price" value="{{ product.price|default:'' }}" required>
+    <div class="tc-form-grid-3">
+        <div class="tc-field">
+            <label for="id_product_number">SKU / Product Number</label>
+            <input id="id_product_number" type="text" name="product_number" value="{{ product.product_number|default:'' }}" placeholder="Auto-generated if blank">
+        </div>
+        <div class="tc-field">
+            <label for="id_barcode">Barcode (EAN / UPC)</label>
+            <input id="id_barcode" type="text" name="barcode" value="{{ product.barcode|default:'' }}">
+        </div>
+        <div class="tc-field">
+            <label for="id_brand">Brand</label>
+            <input id="id_brand" type="text" name="brand" value="{{ product.brand|default:'' }}">
+        </div>
     </div>
-    <div class="tc-field">
-        <label for="id_original_price">MRP / Original Price (₹)</label>
-        <input id="id_original_price" type="number" step="0.01" min="1" name="original_price" value="{{ product.original_price|default:'' }}">
+    <div class="tc-field" style="margin-bottom:0;">
+        <label for="id_description">Description</label>
+        <textarea id="id_description" name="description" rows="3">{{ product.description|default:'' }}</textarea>
     </div>
 </div>
 
-<div class="tc-grid">
-    <div class="tc-field">
-        <label for="id_unit_type">Unit Type</label>
-        <select id="id_unit_type" name="unit_type">
-            {% for val, label in unit_type_choices %}
-                <option value="{{ val }}" {% if product and product.unit_type == val %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
+<!-- SECTION 2: CATEGORY & SUBCATEGORY -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">2. Category &amp; Subcategory</h3>
+            <div class="tc-sec-sub">Choose an approved store category &amp; subcategory{% if can_create_categories %}, or propose a new one for Admin approval{% endif %}.</div>
+        </div>
+        {% if can_create_categories and category_add_url %}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                {% if category_create_api_url %}
+                    <button type="button" class="tc-upload-pill-btn" data-open-tax-modal="category">+ Quick Category</button>
+                {% endif %}
+                {% if subcategory_create_api_url %}
+                    <button type="button" class="tc-upload-pill-btn" data-open-tax-modal="subcategory">+ Quick Subcategory</button>
+                {% endif %}
+                <a href="{{ category_add_url }}" class="tc-btn tc-btn-sec" style="padding:5px 10px;font-size:12px;">Manage Submitted Categories</a>
+            </div>
+        {% endif %}
     </div>
-    <div class="tc-field">
-        <label for="id_unit_value">Numeric Quantity (e.g. 500, 1)</label>
-        <input id="id_unit_value" type="number" step="0.01" min="0" name="unit_value" value="{{ product.unit_value|default:'' }}">
-    </div>
-    <div class="tc-field">
-        <label for="id_unit">Unit (g, kg, ml, L, pack, piece)</label>
-        <input id="id_unit" type="text" name="unit" value="{{ product.unit|default:'' }}">
+    <div class="tc-form-grid-2">
+        <div class="tc-field">
+            <label for="id_category_ref">Category *</label>
+            <select id="id_category_ref" name="category_ref" required>
+                <option value="">Select Category</option>
+                {% for cat in categories %}
+                    <option value="{{ cat.id }}"
+                        data-food="{% if cat.is_food_category %}true{% else %}false{% endif %}"
+                        {% if product and product.category_ref_id == cat.id %}selected{% endif %}>
+                        {{ cat.name }}{% if cat.approval_status != 'approved' %} [Pending Approval]{% endif %}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="tc-field">
+            <label for="id_subcategory_ref">Subcategory</label>
+            <select id="id_subcategory_ref" name="subcategory_ref">
+                <option value="">None</option>
+                {% for sub in subcategories %}
+                    <option value="{{ sub.id }}"
+                        data-category="{{ sub.category_id }}"
+                        {% if product and product.subcategory_ref_id == sub.id %}selected{% endif %}>
+                        {{ sub.name }}{% if sub.approval_status != 'approved' %} [Pending]{% endif %}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
     </div>
 </div>
 
-<div class="tc-grid">
-    <div class="tc-field">
-        <label for="id_pack_size">Pack Size Display (e.g. 500 g, 6 x 200 ml)</label>
-        <input id="id_pack_size" type="text" name="pack_size" value="{{ product.pack_size|default:'' }}">
+<!-- SECTION 3: PRODUCT TYPE & UNITS -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">3. Product Type &amp; Units</h3>
+            <div class="tc-sec-sub">Select Simple Product (single price &amp; stock) or Variable Product (Colours, Sizes, Packs &amp; independent prices).</div>
+        </div>
     </div>
-    <div class="tc-field">
-        <label for="id_pieces_count">Pieces / Units Count (Optional)</label>
-        <input id="id_pieces_count" type="number" min="1" name="pieces_count" value="{{ product.pieces_count|default:'' }}">
+    <div class="tc-form-grid-2">
+        <div class="tc-field">
+            <label for="id_product_type">Product Type *</label>
+            <select id="id_product_type" name="product_type">
+                {% for val, label in product_type_choices %}
+                    <option value="{{ val }}" {% if product and product.product_type == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="tc-field" id="tc-variant-display-wrap" style="display:none;">
+            <label for="id_variant_display_style">Variant Display Style</label>
+            <select id="id_variant_display_style" name="variant_display_style">
+                {% for val, label in variant_display_choices %}
+                    <option value="{{ val }}" {% if product and product.variant_display_style == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+    <div class="tc-form-grid-3">
+        <div class="tc-field">
+            <label for="id_unit_type">Unit Type</label>
+            <select id="id_unit_type" name="unit_type">
+                {% for val, label in unit_type_choices %}
+                    <option value="{{ val }}" {% if product and product.unit_type == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="tc-field">
+            <label for="id_unit">Unit (g, kg, ml, L, pack)</label>
+            <input id="id_unit" type="text" name="unit" value="{{ product.unit|default:'' }}">
+        </div>
+        <div class="tc-field">
+            <label for="id_unit_value">Unit Quantity</label>
+            <input id="id_unit_value" type="number" step="0.01" min="0" name="unit_value" value="{{ product.unit_value|default:'' }}">
+        </div>
+    </div>
+    <div class="tc-form-grid-2">
+        <div class="tc-field" style="margin-bottom:0;">
+            <label for="id_pack_size">Pack Size Label</label>
+            <input id="id_pack_size" type="text" name="pack_size" value="{{ product.pack_size|default:'' }}" placeholder="e.g. 500 g, 1 L, 6 x 200 ml">
+        </div>
+        <div class="tc-field" style="margin-bottom:0;">
+            <label for="id_pieces_count">Pieces Count</label>
+            <input id="id_pieces_count" type="number" min="1" name="pieces_count" value="{{ product.pieces_count|default:'' }}">
+        </div>
     </div>
 </div>
 
-<div class="tc-field">
-    <label for="id_description">Full Description</label>
-    <textarea id="id_description" name="description" rows="3">{{ product.description|default:'' }}</textarea>
-</div>
-
-<div class="tc-grid">
-    <div class="tc-field">
-        <label for="id_image">Upload Primary Image (Cloudinary)</label>
-        <input id="id_image" type="file" name="image" accept="image/*">
+<!-- SECTION 4: PRICING, DISCOUNTS, INVENTORY & LIVE PREVIEW -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">4. Pricing, Discounts, Inventory &amp; Card Preview</h3>
+            <div class="tc-sec-sub">Set MRP &amp; Discount (Selling Price auto-calculates) or enter Selling Price directly.</div>
+        </div>
+    </div>
+    <div class="tc-form-grid-3">
+        <div class="tc-field">
+            <label for="id_original_price">Original MRP (₹)</label>
+            <input id="id_original_price" type="number" step="0.01" min="0.01" name="original_price" value="{{ product.original_price|default:'' }}">
+        </div>
+        <div class="tc-field">
+            <label for="id_price">Selling Price (₹) *</label>
+            <input id="id_price" type="number" step="0.01" min="0.01" name="price" value="{{ product.price|default:'' }}" placeholder="Auto or manual">
+        </div>
+        <div class="tc-field">
+            <label for="id_stock">Base Stock Quantity *</label>
+            <input id="id_stock" type="number" min="0" name="stock" value="{{ product.stock|default:0 }}" required>
+        </div>
+    </div>
+    <div class="tc-form-grid-3" style="align-items:center;">
+        <div class="tc-field">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" id="id_discount_enabled" name="discount_enabled" value="1" {% if product and product.discount_enabled %}checked{% endif %} style="width:auto;">
+                <span>Enable Promotional Discount</span>
+            </label>
+        </div>
+        <div class="tc-field">
+            <label for="id_discount_type">Discount Type</label>
+            <select id="id_discount_type" name="discount_type">
+                <option value="percentage" {% if product and product.discount_type == 'percentage' %}selected{% endif %}>Percentage (%)</option>
+                <option value="fixed" {% if product and product.discount_type == 'fixed' %}selected{% endif %}>Fixed Amount (₹)</option>
+            </select>
+        </div>
+        <div class="tc-field">
+            <label for="id_discount_value">Discount Value</label>
+            <input id="id_discount_value" type="number" step="0.01" min="0" name="discount_value" value="{{ product.discount_value|default:'0.00' }}">
+        </div>
     </div>
     <div class="tc-field">
-        <label for="id_image_url">Or Direct Image URL</label>
-        <input id="id_image_url" type="url" name="image_url" value="{{ product.image_url|default:'' }}">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="id_is_available" name="is_available" value="1" {% if not product or product.is_available %}checked{% endif %} style="width:auto;">
+            <span>Available for Purchase (auto-disabled if stock = 0)</span>
+        </label>
+    </div>
+
+    <div class="tc-portal-preview-wrap">
+        <div class="tc-preview-card">
+            <div class="tc-preview-img-box">
+                <img id="tc-card-preview-img" src="{% if product %}{{ product.get_image_url }}{% else %}/static/home/images/tipsycart-logo.png{% endif %}" alt="Preview">
+                <span id="tc-card-preview-disc" class="tc-preview-disc-pill" style="display:none;"></span>
+            </div>
+            <div class="tc-preview-body">
+                <div id="tc-card-preview-brand" style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;">{{ product.brand|default:'TipsyCart' }}</div>
+                <div id="tc-card-preview-name" style="font-size:13.5px;font-weight:700;color:#0f172a;margin:2px 0;">{{ product.name|default:'Product Name' }}</div>
+                <div id="tc-card-preview-unit" style="font-size:11.5px;color:#475569;margin-bottom:4px;">{{ product.display_pack_label|default:'' }}</div>
+                <div>
+                    <strong id="tc-card-preview-price" style="font-size:15px;color:#0f172a;">₹{{ product.price|default:'0.00' }}</strong>
+                    <del id="tc-card-preview-mrp" style="font-size:12px;color:#94a3b8;display:none;"></del>
+                </div>
+                <div id="tc-card-preview-stock" style="font-size:11.5px;font-weight:700;margin-top:4px;color:#15803d;">In Stock</div>
+            </div>
+        </div>
+        <div style="flex:1;min-width:200px;font-size:13px;color:#334155;">
+            <strong>Live Product Card Preview</strong>
+            <p style="margin:6px 0 0;color:#64748b;">Shows how customers see your product card once approved by TipsyCart Admin.</p>
+        </div>
     </div>
 </div>
 
-<div class="tc-field">
-    <label for="id_gallery_images">Additional Gallery Photos (Optional, multiple)</label>
-    <input id="id_gallery_images" type="file" name="gallery_images" accept="image/*" multiple>
+<!-- SECTION 5: IMAGES & MULTI-IMAGE GALLERY -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">5. Product Images &amp; Gallery</h3>
+            <div class="tc-sec-sub">Upload primary image, optional direct image URL, and multiple gallery images together.</div>
+        </div>
+    </div>
+    <div class="tc-form-grid-2">
+        <div class="tc-field">
+            <label for="id_image">Primary Image Upload (JPG/PNG/WEBP)</label>
+            <input id="id_image" type="file" name="image" accept="image/*">
+            <label for="id_image_url" style="margin-top:10px;">Or Direct Image URL</label>
+            <input id="id_image_url" type="url" name="image_url" value="{{ product.image_url|default:'' }}" placeholder="https://...">
+        </div>
+        <div class="tc-field">
+            <label>Current / Selected Image Preview</label>
+            <div style="border:1px dashed #fbcfe8;background:#fdf2f8;border-radius:10px;padding:10px;text-align:center;min-height:110px;display:flex;align-items:center;justify-content:center;">
+                <img id="tc-section5-img-preview" src="{% if product %}{{ product.get_image_url }}{% else %}/static/home/images/tipsycart-logo.png{% endif %}" alt="Current Image" style="max-width:140px;max-height:110px;object-fit:contain;border-radius:8px;background:#fff;padding:4px;">
+            </div>
+        </div>
+    </div>
+    <div class="tc-field">
+        <label for="id_bulk_gallery_images">Bulk Upload Multiple Gallery Photos</label>
+        <input id="id_bulk_gallery_images" type="file" name="bulk_gallery_images" accept="image/*" multiple>
+        <div id="tc-bulk-gallery-pending-strip" class="tc-img-strip"></div>
+    </div>
+
+    {% if gallery_images %}
+        <div style="margin-top:8px;">
+            <strong style="font-size:12.5px;color:#334155;">Saved Gallery Photos (★ Primary / Order / Remove)</strong>
+            <div class="tc-img-strip">
+                {% for g in gallery_images %}
+                    <div class="tc-img-chip {% if g.is_primary %}is-primary{% endif %}">
+                        <img src="{{ g.get_image_url }}" alt="{{ g.alt_text }}">
+                        <div class="tc-img-chip-ctrls">
+                            <label title="Primary"><input type="radio" name="gallery_primary_id" value="{{ g.id }}" {% if g.is_primary %}checked{% endif %}> ★</label>
+                            <input type="number" name="gallery_order_{{ g.id }}" value="{{ g.display_order }}" min="0" style="width:34px;padding:1px;font-size:10px;" title="Order">
+                            <label title="Remove" style="color:#dc2626;"><input type="checkbox" name="gallery_delete_{{ g.id }}" value="1"> ✕</label>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </div>
+    {% endif %}
 </div>
 
-<div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin:12px 0;background:#f8fafc;">
-    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-weight:700;">
-        <input id="id_is_food_item" type="checkbox" name="is_food_item" style="width:auto;" {% if product and product.is_food_applicable %}checked{% endif %}>
-        <span>This product includes food / grocery label &amp; FSSAI details (optional — enable only when applicable)</span>
-    </label>
+<!-- SECTION 6: SIMILAR PRODUCTS & LINKED STYLES -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">6. Similar Products &amp; Linked Styles</h3>
+            <div class="tc-sec-sub">Link related designs/styles from the approved TipsyCart catalog.</div>
+        </div>
+    </div>
+    <input type="search" id="tc-similar-filter" placeholder="Filter catalog items..." style="width:100%;max-width:340px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px;">
+    <div id="tc-similar-list" style="max-height:170px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;">
+        {% for cand in similar_candidates %}
+            {% if not product or cand.id != product.id %}
+            <label class="tc-sim-item" style="display:flex;align-items:center;gap:8px;font-size:12.5px;padding:5px 8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;cursor:pointer;">
+                <input type="checkbox" name="similar_products" value="{{ cand.id }}" {% if cand.id in similar_ids %}checked{% endif %} style="width:auto;">
+                <img src="{{ cand.get_image_url }}" alt="{{ cand.name }}" style="width:28px;height:28px;object-fit:contain;border-radius:5px;background:#fff;border:1px solid #e2e8f0;flex-shrink:0;">
+                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ cand.name }} <small style="color:#64748b;">(₹{{ cand.price }})</small></span>
+            </label>
+            {% endif %}
+        {% endfor %}
+    </div>
+</div>
 
-    <div id="tc-food-fields-panel" style="margin-top:12px;{% if not product or not product.is_food_applicable %}display:none;{% endif %}">
-        <p style="font-size:12px;color:#475569;margin:0 0 10px;">
-            Enter only verified label data from packaging. Leave blank if not printed on the pack — never fabricate FSSAI or date information.
-        </p>
-        <div class="tc-grid">
+<!-- SECTION 7: VARIABLE PRODUCT BUILDER (COLOURS, SIZES, VARIANTS) -->
+<div class="tc-sec-card" id="tc-variable-builder-section" style="display:none;">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">7. Variable Product Options (Colours, Sizes &amp; Variants)</h3>
+            <div class="tc-sec-sub">Add Colours (+ multi photos), Sizes / Weights, then auto-generate or manually add Variants with independent pricing &amp; images.</div>
+        </div>
+        <button type="button" id="tc-btn-generate-variants" class="tc-btn">⚡ Generate Colour × Size Combinations</button>
+    </div>
+
+    <div class="tc-var-subbox">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <strong>A. Product Colours (with Multi-Photo Galleries)</strong>
+            <button type="button" id="tc-btn-add-colour" class="tc-upload-pill-btn">+ Add Colour</button>
+        </div>
+        <div id="tc-var-colours-list"></div>
+    </div>
+
+    <div class="tc-var-subbox">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <strong>B. Product Sizes / Weight Options (250g, 500g, S, M, L...)</strong>
+            <button type="button" id="tc-btn-add-size" class="tc-upload-pill-btn">+ Add Size / Pack</button>
+        </div>
+        <div id="tc-var-sizes-list"></div>
+    </div>
+
+    <div class="tc-var-subbox" style="margin-bottom:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <strong>C. Product Variants (Independent MRP, Price, Stock, SKU &amp; Multi Photos)</strong>
+            <button type="button" id="tc-btn-add-variant" class="tc-upload-pill-btn">+ Add Custom Variant</button>
+        </div>
+        <div id="tc-var-variants-list"></div>
+    </div>
+</div>
+
+<!-- SECTION 8: FOOD & LABEL COMPLIANCE -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">8. Food Information &amp; Label Compliance (Food Items Only)</h3>
+            <div class="tc-sec-sub">Appears automatically for food categories using real label details.</div>
+        </div>
+    </div>
+    <div class="tc-field">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="id_is_food_item" name="is_food_item" value="1" {% if product and product.is_food_item %}checked{% endif %} style="width:auto;">
+            <span>This is a Food / Beverage / Edible Product</span>
+        </label>
+    </div>
+    <div id="tc-food-fields-wrap" style="display:none;">
+        <div class="tc-form-grid-2">
             <div class="tc-field">
-                <label for="id_dietary_preference">Veg / Non-Veg Mark</label>
+                <label for="id_dietary_preference">Dietary Preference</label>
                 <select id="id_dietary_preference" name="dietary_preference">
                     {% for val, label in dietary_choices %}
                         <option value="{{ val }}" {% if product and product.dietary_preference == val %}selected{% endif %}>{{ label }}</option>
@@ -121,72 +350,104 @@
                 </select>
             </div>
             <div class="tc-field">
-                <label for="id_fssai_license_number">FSSAI Licence Number (If printed on pack)</label>
+                <label for="id_fssai_license_number">FSSAI License Number</label>
                 <input id="id_fssai_license_number" type="text" name="fssai_license_number" value="{{ product.fssai_license_number|default:'' }}">
-            </div>
-        </div>
-        <div class="tc-grid">
-            <div class="tc-field">
-                <label for="id_manufacture_date">Manufacture / Packing Date (If applicable)</label>
-                <input id="id_manufacture_date" type="date" name="manufacture_date" value="{% if product and product.manufacture_date %}{{ product.manufacture_date|date:'Y-m-d' }}{% endif %}">
-            </div>
-            <div class="tc-field">
-                <label for="id_best_before_info">Best Before / Expiry Info</label>
-                <input id="id_best_before_info" type="text" name="best_before_info" value="{{ product.best_before_info|default:'' }}" placeholder="e.g. Best before 6 months from packaging">
             </div>
         </div>
         <div class="tc-field">
             <label for="id_ingredients">Ingredients</label>
             <textarea id="id_ingredients" name="ingredients" rows="2">{{ product.ingredients|default:'' }}</textarea>
         </div>
-        <div class="tc-field">
-            <label for="id_allergen_info">Allergen Information</label>
-            <textarea id="id_allergen_info" name="allergen_info" rows="2">{{ product.allergen_info|default:'' }}</textarea>
+        <div class="tc-form-grid-2">
+            <div class="tc-field">
+                <label for="id_allergen_info">Allergen Info</label>
+                <textarea id="id_allergen_info" name="allergen_info" rows="2">{{ product.allergen_info|default:'' }}</textarea>
+            </div>
+            <div class="tc-field">
+                <label for="id_storage_instructions">Storage Instructions</label>
+                <textarea id="id_storage_instructions" name="storage_instructions" rows="2">{{ product.storage_instructions|default:'' }}</textarea>
+            </div>
         </div>
-        <div class="tc-field">
-            <label for="id_storage_instructions">Storage Instructions</label>
-            <textarea id="id_storage_instructions" name="storage_instructions" rows="2">{{ product.storage_instructions|default:'' }}</textarea>
-        </div>
-        <div class="tc-field">
-            <label for="id_manufacturer_packer_details">Manufacturer / Packer Details</label>
-            <textarea id="id_manufacturer_packer_details" name="manufacturer_packer_details" rows="2">{{ product.manufacturer_packer_details|default:'' }}</textarea>
+        <div class="tc-form-grid-3">
+            <div class="tc-field">
+                <label for="id_manufacture_date">Manufacture Date</label>
+                <input id="id_manufacture_date" type="date" name="manufacture_date" value="{% if product and product.manufacture_date %}{{ product.manufacture_date|date:'Y-m-d' }}{% endif %}">
+            </div>
+            <div class="tc-field">
+                <label for="id_best_before_info">Best Before / Expiry</label>
+                <input id="id_best_before_info" type="text" name="best_before_info" value="{{ product.best_before_info|default:'' }}">
+            </div>
+            <div class="tc-field">
+                <label for="id_manufacturer_packer_details">Manufacturer / Packer Details</label>
+                <input id="id_manufacturer_packer_details" type="text" name="manufacturer_packer_details" value="{{ product.manufacturer_packer_details|default:'' }}">
+            </div>
         </div>
     </div>
 </div>
 
-<script>
-(function(){
-    var catSel = document.getElementById("id_category");
-    var subSel = document.getElementById("id_subcategory");
-    var foodToggle = document.getElementById("id_is_food_item");
-    var foodPanel = document.getElementById("tc-food-fields-panel");
-    function syncFoodPanel(){
-        if (!foodPanel || !foodToggle) return;
-        foodPanel.style.display = foodToggle.checked ? "block" : "none";
-    }
-    if (foodToggle) {
-        foodToggle.addEventListener("change", syncFoodPanel);
-    }
-    if (catSel) {
-        catSel.addEventListener("change", function(){
-            var opt = catSel.options[catSel.selectedIndex];
-            if (opt && opt.getAttribute("data-food") === "1" && foodToggle && !foodToggle.checked) {
-                foodToggle.checked = true;
-                syncFoodPanel();
-            }
-            if (subSel) {
-                var catId = catSel.value;
-                Array.prototype.forEach.call(subSel.options, function(so){
-                    var sCat = so.getAttribute("data-cat-id");
-                    if (!sCat || !catId || sCat === catId) {
-                        so.hidden = false;
-                    } else {
-                        so.hidden = true;
-                        if (so.selected) so.selected = false;
-                    }
-                });
-            }
-        });
-    }
-})();
-</script>
+{% if can_create_categories and category_create_api_url %}
+<div id="tc-inline-tax-modal" class="tc-inline-modal-backdrop"
+     data-cat-api="{{ category_create_api_url }}"
+     data-sub-api="{{ subcategory_create_api_url }}">
+    <div class="tc-inline-modal" role="dialog" aria-modal="true">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 id="tc-tax-modal-title" style="margin:0;color:#9d174d;font-size:17px;">Propose Category</h3>
+            <button type="button" id="tc-tax-modal-close" class="tc-btn tc-btn-sec" style="padding:4px 10px;">✕</button>
+        </div>
+        <p style="margin:0 0 12px;font-size:12.5px;color:#64748b;">
+            Saved as <strong>Pending Approval</strong> and usable immediately for this product (hidden from store until Admin approves).
+        </p>
+        <div id="tc-tax-modal-err" style="display:none;background:#fee2e2;color:#991b1b;padding:8px 10px;border-radius:8px;font-size:12.5px;margin-bottom:10px;"></div>
+        <div id="tc-tax-parent-wrap" class="tc-field" style="display:none;">
+            <label for="tc-tax-parent-cat">Parent Category *</label>
+            <select id="tc-tax-parent-cat"></select>
+        </div>
+        <div class="tc-field">
+            <label for="tc-tax-modal-name">Name *</label>
+            <input id="tc-tax-modal-name" type="text" placeholder="Enter name">
+        </div>
+        <div class="tc-field">
+            <label for="tc-tax-modal-desc">Description</label>
+            <textarea id="tc-tax-modal-desc" rows="2"></textarea>
+        </div>
+        <div class="tc-field">
+            <label for="tc-tax-modal-img">Upload Image (Optional)</label>
+            <input id="tc-tax-modal-img" type="file" accept="image/*">
+        </div>
+        <div class="tc-field" id="tc-tax-food-wrap">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input id="tc-tax-modal-food" type="checkbox" style="width:auto;">
+                <span>Food Category (shows dietary &amp; FSSAI fields)</span>
+            </label>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="tc-tax-modal-cancel" class="tc-btn tc-btn-sec">Cancel</button>
+            <button type="button" id="tc-tax-modal-submit" class="tc-btn">Submit &amp; Select</button>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% else %}
+<!-- INVENTORY MANAGER RESTRICTED STOCK FORM -->
+<div class="tc-sec-card">
+    <div class="tc-sec-head">
+        <div>
+            <h3 class="tc-sec-title">Stock &amp; Availability Update Only</h3>
+            <div class="tc-sec-sub">Your role restricts editing to inventory quantity &amp; availability.</div>
+        </div>
+    </div>
+    <div class="tc-form-grid-2">
+        <div class="tc-field">
+            <label for="id_stock">Stock Quantity *</label>
+            <input id="id_stock" type="number" min="0" name="stock" value="{{ product.stock|default:0 }}" required>
+        </div>
+        <div class="tc-field" style="display:flex;align-items:center;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" id="id_is_available" name="is_available" value="1" {% if not product or product.is_available %}checked{% endif %} style="width:auto;">
+                <span>Available for Sale</span>
+            </label>
+        </div>
+    </div>
+</div>
+{% endif %}

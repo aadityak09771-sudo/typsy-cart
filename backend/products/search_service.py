@@ -253,11 +253,11 @@ def execute_smart_search(
                 for tok in normalize_query_text(field_val).split():
                     if len(tok) >= 3:
                         vocab_tokens.add(tok)
-    for cname in Category.objects.filter(is_active=True).values_list("name", flat=True):
+    for cname in Category.objects.filter(is_active=True, approval_status="approved").values_list("name", flat=True):
         for tok in normalize_query_text(cname).split():
             if len(tok) >= 3:
                 vocab_tokens.add(tok)
-    for sname in Subcategory.objects.filter(is_active=True).values_list("name", flat=True):
+    for sname in Subcategory.objects.filter(is_active=True, approval_status="approved").values_list("name", flat=True):
         for tok in normalize_query_text(sname).split():
             if len(tok) >= 3:
                 vocab_tokens.add(tok)

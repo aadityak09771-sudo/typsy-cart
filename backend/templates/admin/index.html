@@ -203,6 +203,9 @@
   <!-- TOP MODULE NAVIGATION BAR -->
   <nav class="tc-admin-nav-bar" aria-label="TipsyCart Admin Navigation">
     <a href="{% url 'admin:index' %}" class="tc-nav-item active">📊 Overview</a>
+    <a href="{% url 'admin_approval_queue' %}" class="tc-nav-item" style="{% if ecom_metrics.total_pending_approvals %}background:#fef3c7;color:#92400e !important;font-weight:700;{% endif %}">
+      ✅ Approvals{% if ecom_metrics.total_pending_approvals %} ({{ ecom_metrics.total_pending_approvals }}){% endif %}
+    </a>
     <a href="{% url 'admin:products_product_changelist' %}" class="tc-nav-item">🛍️ Products</a>
     <a href="{% url 'admin_product_analytics' %}" class="tc-nav-item">📈 Product Analytics</a>
     <a href="{% url 'admin:products_category_changelist' %}" class="tc-nav-item">📁 Categories</a>

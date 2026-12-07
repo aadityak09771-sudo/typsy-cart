@@ -57,6 +57,12 @@ def _resolve_media_or_url(image_field, image_url_str=""):
 
 
 class Category(models.Model):
+    APPROVAL_STATUS_CHOICES = [
+        ("approved", "Approved"),
+        ("pending", "Pending Approval"),
+        ("rejected", "Rejected"),
+    ]
+
     name = models.CharField(max_length=100, unique=True, db_index=True)
     slug = models.SlugField(max_length=120, unique=True, blank=True)
     description = models.TextField(blank=True, default="")
@@ -64,6 +70,36 @@ class Category(models.Model):
     image_url = models.CharField(max_length=500, blank=True, default="")
     display_order = models.PositiveIntegerField(default=0, help_text="Lower numbers appear first")
     is_active = models.BooleanField(default=True)
+    approval_status = models.CharField(
+        max_length=20,
+        choices=APPROVAL_STATUS_CHOICES,
+        default="approved",
+        db_index=True,
+        help_text="Portal-submitted categories stay pending until approved by Admin.",
+    )
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_categories",
+    )
+    submitted_by_vendor = models.ForeignKey(
+        "vendors.VendorProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_categories",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_categories",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     # Homepage-specific display controls
@@ -199,6 +235,12 @@ class Category(models.Model):
 
 
 class Subcategory(models.Model):
+    APPROVAL_STATUS_CHOICES = [
+        ("approved", "Approved"),
+        ("pending", "Pending Approval"),
+        ("rejected", "Rejected"),
+    ]
+
     category = models.ForeignKey(
         Category,
         on_delete=models.CASCADE,
@@ -211,6 +253,36 @@ class Subcategory(models.Model):
     image_url = models.CharField(max_length=500, blank=True, default="")
     display_order = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)
+    approval_status = models.CharField(
+        max_length=20,
+        choices=APPROVAL_STATUS_CHOICES,
+        default="approved",
+        db_index=True,
+        help_text="Portal-submitted subcategories stay pending until approved by Admin.",
+    )
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_subcategories",
+    )
+    submitted_by_vendor = models.ForeignKey(
+        "vendors.VendorProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_subcategories",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_subcategories",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

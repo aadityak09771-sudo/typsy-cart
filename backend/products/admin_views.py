@@ -54,6 +54,12 @@ def get_admin_dashboard_metrics():
     # Low Stock Alert Products
     low_stock_products = Product.objects.filter(stock__lte=10).order_by("stock")[:10]
 
+    # Pending Approvals Queue counts
+    pending_products_count = Product.objects.filter(approval_status="pending").count()
+    pending_categories_count = Category.objects.filter(approval_status="pending").count()
+    pending_subcategories_count = Subcategory.objects.filter(approval_status="pending").count()
+    total_pending_approvals = pending_products_count + pending_categories_count + pending_subcategories_count
+
     return {
         "total_products": total_products,
         "active_products": active_products,
@@ -69,6 +75,10 @@ def get_admin_dashboard_metrics():
         "total_sales": total_sales,
         "recent_orders": recent_orders,
         "low_stock_products": low_stock_products,
+        "pending_products_count": pending_products_count,
+        "pending_categories_count": pending_categories_count,
+        "pending_subcategories_count": pending_subcategories_count,
+        "total_pending_approvals": total_pending_approvals,
     }
 
 
@@ -472,5 +482,182 @@ def product_analytics_view(request):
         "end_date": request.GET.get("end_date", ""),
     }
     return render(request, "admin/product_analytics.html", context)
+
+
+def approval_queue_view(request):
+    """
+    Visual Admin Approval Hub for reviewing portal-submitted Products, Categories,
+    Subcategories, Variants, and all uploaded Images grouped by Category & Subcategory.
+    """
+    from products.services.catalog_service import (
+        CatalogServiceError,
+        approve_category_submission,
+        approve_product_submission,
+        approve_subcategory_submission,
+        reject_category_submission,
+        reject_product_submission,
+        reject_subcategory_submission,
+    )
+
+    if request.method == "POST":
+        action = (request.POST.get("action") or "").strip()
+        item_id = request.POST.get("item_id")
+        reason = (request.POST.get("rejection_reason") or "").strip()
+        try:
+            if action == "approve_product":
+                prod = get_object_or_404(Product, pk=item_id)
+                approve_tax = request.POST.get("approve_taxonomy") == "1"
+                approve_product_submission(request.user, prod, approve_taxonomy=approve_tax)
+                messages.success(request, f"Product '{prod.name}' approved and published live.")
+            elif action == "reject_product":
+                prod = get_object_or_404(Product, pk=item_id)
+                reject_product_submission(request.user, prod, reason)
+                messages.warning(request, f"Product '{prod.name}' rejected.")
+            elif action == "approve_category":
+                cat = get_object_or_404(Category, pk=item_id)
+                approve_category_submission(request.user, cat)
+                messages.success(request, f"Category '{cat.name}' approved and published live.")
+            elif action == "reject_category":
+                cat = get_object_or_404(Category, pk=item_id)
+                reject_category_submission(request.user, cat, reason)
+                messages.warning(request, f"Category '{cat.name}' rejected.")
+            elif action == "approve_subcategory":
+                sub = get_object_or_404(Subcategory, pk=item_id)
+                approve_subcategory_submission(request.user, sub, approve_parent_category=True)
+                messages.success(request, f"Subcategory '{sub.name}' approved and published live.")
+            elif action == "reject_subcategory":
+                sub = get_object_or_404(Subcategory, pk=item_id)
+                reject_subcategory_submission(request.user, sub, reason)
+                messages.warning(request, f"Subcategory '{sub.name}' rejected.")
+        except CatalogServiceError as exc:
+            messages.error(request, exc.message)
+        return redirect(request.get_full_path())
+
+    filter_status = (request.GET.get("status") or "pending").strip().lower()
+    if filter_status not in ("pending", "rejected", "all"):
+        filter_status = "pending"
+    filter_source = (request.GET.get("source") or "all").strip().lower()
+    filter_cat_id = (request.GET.get("category_id") or "").strip()
+
+    status_q = Q(approval_status__in=["pending", "rejected"]) if filter_status == "all" else Q(approval_status=filter_status)
+
+    cat_qs = Category.objects.filter(status_q).select_related("submitted_by", "submitted_by_vendor", "submitted_by_vendor__shop").order_by("-created_at")
+    sub_qs = Subcategory.objects.filter(status_q).select_related("category", "submitted_by", "submitted_by_vendor", "submitted_by_vendor__shop").order_by("-created_at")
+    prod_qs = (
+        Product.objects.filter(status_q)
+        .select_related("category_ref", "subcategory_ref", "vendor", "vendor__shop", "submitted_by")
+        .prefetch_related("gallery_images", "colours__images", "sizes", "variants__images", "variants__colour", "variants__size")
+        .order_by("-created_at")
+    )
+
+    if filter_source == "staff":
+        cat_qs = cat_qs.filter(submitted_by_vendor__isnull=True, submitted_by__isnull=False)
+        sub_qs = sub_qs.filter(submitted_by_vendor__isnull=True, submitted_by__isnull=False)
+        prod_qs = prod_qs.filter(vendor__isnull=True, submitted_by__isnull=False)
+    elif filter_source == "vendor":
+        cat_qs = cat_qs.filter(submitted_by_vendor__isnull=False)
+        sub_qs = sub_qs.filter(submitted_by_vendor__isnull=False)
+        prod_qs = prod_qs.filter(vendor__isnull=False)
+
+    if filter_cat_id.isdigit():
+        prod_qs = prod_qs.filter(category_ref_id=int(filter_cat_id))
+        sub_qs = sub_qs.filter(category_id=int(filter_cat_id))
+
+    # Pending breakdown by Category -> Subcategory (always shows all pending products for clear overview)
+    pending_all_prods = Product.objects.filter(approval_status="pending").select_related("category_ref", "subcategory_ref")
+    breakdown_map: dict[str, dict] = {}
+    for p in pending_all_prods:
+        c_name = p.category_ref.name if p.category_ref else (p.category or "Uncategorized")
+        c_status = p.category_ref.approval_status if p.category_ref else "approved"
+        s_name = p.subcategory_ref.name if p.subcategory_ref else (p.subcategory or "No Subcategory")
+        s_status = p.subcategory_ref.approval_status if p.subcategory_ref else "approved"
+        c_entry = breakdown_map.setdefault(
+            c_name,
+            {"category_name": c_name, "category_status": c_status, "count": 0, "_subs": {}},
+        )
+        c_entry["count"] += 1
+        s_entry = c_entry["_subs"].setdefault(
+            s_name,
+            {"name": s_name, "status": s_status, "count": 0},
+        )
+        s_entry["count"] += 1
+    category_breakdown = []
+    for entry in sorted(breakdown_map.values(), key=lambda x: (-x["count"], x["category_name"])):
+        entry["subcategories"] = sorted(entry.pop("_subs").values(), key=lambda s: (-s["count"], s["name"]))
+        category_breakdown.append(entry)
+
+    product_cards = []
+    for prod in prod_qs[:60]:
+        imgs = []
+        seen_urls = set()
+
+        def _push_img(url, label):
+            if url and url not in seen_urls and "tipsycart-logo.png" not in url:
+                imgs.append({"url": url, "label": label})
+                seen_urls.add(url)
+
+        _push_img(prod.get_image_url(), "Primary")
+        for g in prod.gallery_images.all():
+            _push_img(g.get_image_url(), "Gallery")
+        for col in prod.colours.all():
+            for ci in col.images.all():
+                _push_img(ci.get_image_url(), f"Colour: {col.name}")
+        variants_rows = []
+        for v in prod.variants.all():
+            v_imgs = v.get_all_images()
+            for vi in v_imgs:
+                _push_img(vi["url"], f"Variant: {v.get_title()}")
+            v_thumb = v_imgs[0]["url"] if v_imgs else prod.get_image_url()
+            variants_rows.append({
+                "title": v.get_title(),
+                "colour": v.colour.name if v.colour else "—",
+                "size": v.size.name if v.size else "—",
+                "sku": v.sku,
+                "original_price": v.original_price,
+                "price": v.price,
+                "stock": v.stock,
+                "image_url": v_thumb,
+            })
+
+        submitter_label = (
+            f"Vendor: {prod.vendor.shop.name} ({prod.vendor.vendor_id})"
+            if prod.vendor_id
+            else (f"Staff/User: {prod.submitted_by.username}" if prod.submitted_by_id else "TipsyCart Store")
+        )
+        cat_pending = bool(prod.category_ref and prod.category_ref.approval_status != "approved")
+        sub_pending = bool(prod.subcategory_ref and prod.subcategory_ref.approval_status != "approved")
+        product_cards.append({
+            "product": prod,
+            "category_name": prod.category_ref.name if prod.category_ref else prod.category,
+            "subcategory_name": prod.subcategory_ref.name if prod.subcategory_ref else prod.subcategory,
+            "has_pending_taxonomy": cat_pending or sub_pending,
+            "submitter_label": submitter_label,
+            "images": imgs or [{"url": prod.get_image_url(), "label": "Cover"}],
+            "variants": variants_rows,
+        })
+
+    pending_products_count = Product.objects.filter(approval_status="pending").count()
+    pending_categories_count = Category.objects.filter(approval_status="pending").count()
+    pending_subcategories_count = Subcategory.objects.filter(approval_status="pending").count()
+
+    return render(
+        request,
+        "admin/approval_queue.html",
+        {
+            "title": "Admin Approval Queue & Visual Review",
+            "pending_products_count": pending_products_count,
+            "pending_categories_count": pending_categories_count,
+            "pending_subcategories_count": pending_subcategories_count,
+            "total_pending": pending_products_count + pending_categories_count + pending_subcategories_count,
+            "category_breakdown": category_breakdown,
+            "categories_list": list(cat_qs[:40]),
+            "subcategories_list": list(sub_qs[:40]),
+            "product_cards": product_cards,
+            "all_categories": Category.objects.order_by("name"),
+            "filter_status": filter_status,
+            "filter_source": filter_source,
+            "filter_category_id": filter_cat_id,
+        },
+    )
 
 

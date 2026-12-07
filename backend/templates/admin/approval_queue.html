@@ -1,0 +1,404 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block title %}Admin Approval Queue | TipsyCart{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<style>
+  .tc-aq-wrap {
+    --body-fg: #0f172a;
+    --body-quiet-color: #475569;
+    --body-loud-color: #0f172a;
+    --body-bg: #ffffff;
+    --darkened-bg: #f8fafc;
+    --border-color: #cbd5e1;
+    --link-fg: #a51655;
+    max-width: 1280px; margin: 0 auto; color: #0f172a;
+  }
+  .tc-aq-wrap h1, .tc-aq-wrap h2, .tc-aq-wrap h3, .tc-aq-wrap strong { color: #0f172a !important; font-weight: 800; }
+  .tc-aq-wrap label { color: #334155 !important; }
+  .tc-aq-wrap select, .tc-aq-wrap input[type="text"] {
+    background-color: #ffffff !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important;
+  }
+  .tc-aq-wrap a:not(.tc-aq-btn) { color: #a51655 !important; font-weight: 600; }
+  .tc-aq-head {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;
+    background: #ffffff; color: #0f172a; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 22px; margin-bottom: 18px;
+  }
+  .tc-aq-stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 18px;
+  }
+  .tc-aq-stat {
+    background: #ffffff; color: #0f172a; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 18px;
+    border-left: 4px solid #a51655;
+  }
+  .tc-aq-stat h3 { margin: 4px 0 2px; font-size: 24px; font-weight: 800; color: #0f172a; }
+  .tc-aq-stat small { color: #475569; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+  .tc-aq-card {
+    background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px; margin-bottom: 18px;
+    box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+  }
+  .tc-aq-card h2 { color: #0f172a !important; }
+  .tc-aq-card p, .tc-aq-card td { color: #1e293b; }
+  .tc-aq-breakdown { display: flex; flex-wrap: wrap; gap: 10px; }
+  .tc-aq-cat-box {
+    background: #fdf2f8; border: 1px solid #fbcfe8; border-radius: 10px; padding: 10px 14px; min-width: 220px;
+  }
+  .tc-aq-sub-pill {
+    display: inline-block; background: #fff; border: 1px solid #f9a8d4; color: #831843;
+    border-radius: 999px; padding: 2px 9px; font-size: 11.5px; font-weight: 700; margin: 4px 4px 0 0;
+  }
+  .tc-aq-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tc-aq-btn {
+    display: inline-flex; align-items: center; gap: 5px; padding: 7px 14px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 700; text-decoration: none; border: 1px solid #cbd5e1;
+    background: #ffffff; color: #334155 !important; cursor: pointer;
+  }
+  .tc-aq-btn.active { background: #a51655; color: #ffffff !important; border-color: #a51655; }
+  .tc-aq-btn.approve { background: #15803d; color: #ffffff !important; border-color: #15803d; }
+  .tc-aq-btn.reject { background: #dc2626; color: #ffffff !important; border-color: #dc2626; }
+  .tc-aq-gallery {
+    display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0;
+  }
+  .tc-aq-thumb-card {
+    border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; background: #f8fafc; width: 88px; text-align: center;
+    cursor: pointer;
+  }
+  .tc-aq-thumb-card img { width: 76px; height: 76px; object-fit: contain; display: block; margin: 0 auto; border-radius: 6px; background: #fff; }
+  .tc-aq-thumb-card span { display: block; font-size: 10px; color: #475569; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tc-aq-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .tc-aq-badge.pending { background: #fef9c3; color: #854d0e; }
+  .tc-aq-badge.approved { background: #dcfce7; color: #166534; }
+  .tc-aq-badge.rejected { background: #fee2e2; color: #991b1b; }
+  .tc-aq-badge.tax { background: #fdf2f8; color: #a51655; border: 1px solid #fbcfe8; }
+  .tc-aq-var-table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+  .tc-aq-var-table th, .tc-aq-var-table td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
+  .tc-aq-var-table th { background: #f8fafc; font-weight: 700; color: #475569; }
+  .tc-aq-actions-row {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0;
+  }
+  .tc-aq-reason {
+    padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 8px; min-width: 240px; font-size: 12.5px;
+    background: #ffffff; color: #0f172a;
+  }
+  #tc-lightbox {
+    display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.8); z-index: 99999;
+    align-items: center; justify-content: center; padding: 24px;
+  }
+  #tc-lightbox img { max-width: 90vw; max-height: 86vh; border-radius: 12px; background: #fff; padding: 8px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="tc-aq-wrap">
+  <div class="tc-aq-head">
+    <div>
+      <h1 style="margin:0;font-size:22px;color:#0f172a;">Admin Approval Queue &amp; Visual Inspector</h1>
+      <p style="margin:4px 0 0;color:#64748b;font-size:13px;">
+        Inspect Staff &amp; Vendor submitted Categories, Subcategories, Products, Variants, and all uploaded Images before publishing live.
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{% url 'admin:index' %}" class="tc-aq-btn">← Admin Dashboard</a>
+      <a href="{% url 'admin:products_product_changelist' %}" class="tc-aq-btn">All Products</a>
+      <a href="{% url 'admin:products_category_changelist' %}" class="tc-aq-btn">Categories</a>
+      <a href="{% url 'admin:products_subcategory_changelist' %}" class="tc-aq-btn">Subcategories</a>
+    </div>
+  </div>
+
+  <div class="tc-aq-stats">
+    <div class="tc-aq-stat">
+      <small>Pending Products</small>
+      <h3>{{ pending_products_count }}</h3>
+    </div>
+    <div class="tc-aq-stat">
+      <small>Pending Categories</small>
+      <h3>{{ pending_categories_count }}</h3>
+    </div>
+    <div class="tc-aq-stat">
+      <small>Pending Subcategories</small>
+      <h3>{{ pending_subcategories_count }}</h3>
+    </div>
+    <div class="tc-aq-stat">
+      <small>Total Pending Review</small>
+      <h3>{{ total_pending }}</h3>
+    </div>
+  </div>
+
+  <!-- Category & Subcategory Breakdown -->
+  <div class="tc-aq-card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Pending Products by Category &amp; Subcategory</h2>
+    {% if category_breakdown %}
+      <div class="tc-aq-breakdown">
+        {% for row in category_breakdown %}
+          <div class="tc-aq-cat-box">
+            <div style="font-weight:800;color:#831843;font-size:13.5px;">
+              {{ row.category_name }} ({{ row.count }})
+              {% if row.category_status != 'approved' %}
+                <span class="tc-aq-badge pending">Category {{ row.category_status|title }}</span>
+              {% endif %}
+            </div>
+            {% if row.subcategories %}
+              <div style="margin-top:4px;">
+                {% for sub in row.subcategories %}
+                  <span class="tc-aq-sub-pill">
+                    {{ sub.name }}: {{ sub.count }}{% if sub.status != 'approved' %} ({{ sub.status }}){% endif %}
+                  </span>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p style="margin:0;color:#64748b;font-size:13px;">No pending products across categories right now.</p>
+    {% endif %}
+  </div>
+
+  <!-- Filters -->
+  <div class="tc-aq-card">
+    <form method="get" class="tc-aq-filters">
+      <label style="font-size:12px;font-weight:700;">Status:</label>
+      <select name="status" class="tc-aq-reason" style="min-width:140px;">
+        <option value="pending" {% if filter_status == 'pending' %}selected{% endif %}>Pending Approval</option>
+        <option value="rejected" {% if filter_status == 'rejected' %}selected{% endif %}>Rejected</option>
+        <option value="all" {% if filter_status == 'all' %}selected{% endif %}>All Submissions</option>
+      </select>
+      <label style="font-size:12px;font-weight:700;">Source:</label>
+      <select name="source" class="tc-aq-reason" style="min-width:130px;">
+        <option value="all" {% if filter_source == 'all' %}selected{% endif %}>Staff + Vendors</option>
+        <option value="staff" {% if filter_source == 'staff' %}selected{% endif %}>Staff Only</option>
+        <option value="vendor" {% if filter_source == 'vendor' %}selected{% endif %}>Vendors Only</option>
+      </select>
+      <label style="font-size:12px;font-weight:700;">Category:</label>
+      <select name="category_id" class="tc-aq-reason" style="min-width:180px;">
+        <option value="">All Categories</option>
+        {% for c in all_categories %}
+          <option value="{{ c.id }}" {% if filter_category_id == c.id|stringformat:'s' %}selected{% endif %}>{{ c.name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="tc-aq-btn active">Apply Filters</button>
+    </form>
+  </div>
+
+  <!-- Submitted Categories -->
+  {% if categories_list %}
+  <div class="tc-aq-card">
+    <h2 style="margin:0 0 12px;font-size:17px;">Submitted Categories ({{ categories_list|length }})</h2>
+    {% for c in categories_list %}
+      <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;">
+        <img src="{{ c.get_image_url }}" alt="{{ c.name }}" style="width:92px;height:92px;object-fit:contain;border-radius:10px;border:1px solid #e2e8f0;background:#fff;cursor:pointer;" onclick="openAqLightbox(this.src)">
+        <div style="flex:1;min-width:240px;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <strong style="font-size:16px;">{{ c.name }}</strong>
+            <span class="tc-aq-badge {{ c.approval_status }}">{{ c.get_approval_status_display }}</span>
+            {% if c.is_food_category %}<span class="tc-aq-badge tax">Food Category</span>{% endif %}
+          </div>
+          <div style="font-size:12.5px;color:#475569;margin-top:4px;">
+            Submitted by:
+            <strong>{% if c.submitted_by_vendor %}{{ c.submitted_by_vendor.shop.name }} ({{ c.submitted_by_vendor.vendor_id }}){% elif c.submitted_by %}{{ c.submitted_by.username }}{% else %}Admin{% endif %}</strong>
+            • {{ c.created_at|date:"d M Y, h:i A" }}
+          </div>
+          {% if c.description %}
+            <p style="margin:6px 0 0;font-size:13px;color:#334155;">{{ c.description }}</p>
+          {% endif %}
+          {% if c.rejection_reason %}
+            <div style="margin-top:6px;font-size:12px;color:#991b1b;">Rejection Reason: {{ c.rejection_reason }}</div>
+          {% endif %}
+          <div class="tc-aq-actions-row">
+            <form method="post" style="margin:0;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="approve_category">
+              <input type="hidden" name="item_id" value="{{ c.id }}">
+              <button type="submit" class="tc-aq-btn approve">✓ Approve Category</button>
+            </form>
+            <form method="post" style="margin:0;display:flex;gap:6px;flex-wrap:wrap;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="reject_category">
+              <input type="hidden" name="item_id" value="{{ c.id }}">
+              <input type="text" name="rejection_reason" class="tc-aq-reason" placeholder="Reason for rejecting category..." required>
+              <button type="submit" class="tc-aq-btn reject">✗ Reject</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Submitted Subcategories -->
+  {% if subcategories_list %}
+  <div class="tc-aq-card">
+    <h2 style="margin:0 0 12px;font-size:17px;">Submitted Subcategories ({{ subcategories_list|length }})</h2>
+    {% for s in subcategories_list %}
+      <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;">
+        <img src="{{ s.get_image_url }}" alt="{{ s.name }}" style="width:92px;height:92px;object-fit:contain;border-radius:10px;border:1px solid #e2e8f0;background:#fff;cursor:pointer;" onclick="openAqLightbox(this.src)">
+        <div style="flex:1;min-width:240px;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <strong style="font-size:16px;">{{ s.category.name }} → {{ s.name }}</strong>
+            <span class="tc-aq-badge {{ s.approval_status }}">{{ s.get_approval_status_display }}</span>
+            {% if s.category.approval_status != 'approved' %}
+              <span class="tc-aq-badge pending">Parent Category Also {{ s.category.get_approval_status_display }}</span>
+            {% endif %}
+          </div>
+          <div style="font-size:12.5px;color:#475569;margin-top:4px;">
+            Submitted by:
+            <strong>{% if s.submitted_by_vendor %}{{ s.submitted_by_vendor.shop.name }} ({{ s.submitted_by_vendor.vendor_id }}){% elif s.submitted_by %}{{ s.submitted_by.username }}{% else %}Admin{% endif %}</strong>
+            • {{ s.created_at|date:"d M Y, h:i A" }}
+          </div>
+          {% if s.description %}
+            <p style="margin:6px 0 0;font-size:13px;color:#334155;">{{ s.description }}</p>
+          {% endif %}
+          <div class="tc-aq-actions-row">
+            <form method="post" style="margin:0;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="approve_subcategory">
+              <input type="hidden" name="item_id" value="{{ s.id }}">
+              <button type="submit" class="tc-aq-btn approve">✓ Approve Subcategory{% if s.category.approval_status != 'approved' %} (+ Parent Category){% endif %}</button>
+            </form>
+            <form method="post" style="margin:0;display:flex;gap:6px;flex-wrap:wrap;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="reject_subcategory">
+              <input type="hidden" name="item_id" value="{{ s.id }}">
+              <input type="text" name="rejection_reason" class="tc-aq-reason" placeholder="Reason for rejecting subcategory..." required>
+              <button type="submit" class="tc-aq-btn reject">✗ Reject</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Submitted Products -->
+  <div class="tc-aq-card">
+    <h2 style="margin:0 0 14px;font-size:17px;">Submitted Products ({{ product_cards|length }})</h2>
+    {% for card in product_cards %}
+      <div style="border:1px solid #e2e8f0;border-radius:14px;padding:16px;margin-bottom:16px;background:#ffffff;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+          <div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <strong style="font-size:17px;color:#0f172a;">#{{ card.product.id }} — {{ card.product.name }}</strong>
+              <span class="tc-aq-badge {{ card.product.approval_status }}">{{ card.product.get_approval_status_display }}</span>
+              <span class="tc-aq-badge tax">{{ card.category_name }}{% if card.subcategory_name %} → {{ card.subcategory_name }}{% endif %}</span>
+              {% if card.has_pending_taxonomy %}
+                <span class="tc-aq-badge pending">Includes Pending Category/Subcategory</span>
+              {% endif %}
+            </div>
+            <div style="font-size:12.5px;color:#475569;margin-top:5px;">
+              Submitted by: <strong>{{ card.submitter_label }}</strong> •
+              Type: <strong>{{ card.product.get_product_type_display }}</strong> •
+              Brand: <strong>{{ card.product.brand|default:"TipsyCart" }}</strong> •
+              SKU: <strong>{{ card.product.product_number|default:"Auto" }}</strong>
+              {% if card.product.display_pack_label %} • Pack: <strong>{{ card.product.display_pack_label }}</strong>{% endif %}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:18px;font-weight:800;color:#15803d;">
+              ₹{{ card.product.price }}
+              {% if card.product.original_price and card.product.original_price > card.product.price %}
+                <del style="color:#94a3b8;font-size:13px;font-weight:500;">₹{{ card.product.original_price }}</del>
+                <span style="color:#b91c1c;font-size:12px;">({{ card.product.discount_percentage }}% OFF)</span>
+              {% endif %}
+            </div>
+            <div style="font-size:12px;color:#475569;">Base Stock: <strong>{{ card.product.stock }}</strong> • <a href="{% url 'admin:products_product_change' card.product.id %}">Open Full Admin Editor →</a></div>
+          </div>
+        </div>
+
+        {% if card.images %}
+          <div class="tc-aq-gallery">
+            {% for im in card.images %}
+              <div class="tc-aq-thumb-card" onclick="openAqLightbox('{{ im.url }}')">
+                <img src="{{ im.url }}" alt="{{ im.label }}" onerror="this.src='/static/home/images/tipsycart-logo.png';">
+                <span title="{{ im.label }}">{{ im.label }}</span>
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% if card.product.description %}
+          <p style="margin:6px 0;font-size:13px;color:#334155;">{{ card.product.description|truncatechars:260 }}</p>
+        {% endif %}
+
+        {% if card.variants %}
+          <table class="tc-aq-var-table">
+            <thead>
+              <tr>
+                <th>Image</th>
+                <th>Colour</th>
+                <th>Size / Option</th>
+                <th>Variant Title</th>
+                <th>SKU</th>
+                <th>MRP</th>
+                <th>Selling Price</th>
+                <th>Stock</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for v in card.variants %}
+                <tr>
+                  <td><img src="{{ v.image_url }}" style="width:36px;height:36px;object-fit:contain;border-radius:6px;cursor:pointer;" onclick="openAqLightbox(this.src)"></td>
+                  <td>{{ v.colour }}</td>
+                  <td>{{ v.size }}</td>
+                  <td>{{ v.title }}</td>
+                  <td>{{ v.sku|default:"—" }}</td>
+                  <td>₹{{ v.original_price|default:v.price }}</td>
+                  <td><strong>₹{{ v.price }}</strong></td>
+                  <td>{{ v.stock }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+
+        {% if card.product.is_food_applicable %}
+          <div style="margin-top:8px;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;">
+            <strong>Food Compliance:</strong> Diet: {{ card.product.get_dietary_preference_display|default:"Not Set" }}
+            {% if card.product.fssai_license_number %} • FSSAI: {{ card.product.fssai_license_number }}{% endif %}
+            {% if card.product.best_before_info %} • Best Before: {{ card.product.best_before_info }}{% endif %}
+            {% if card.product.ingredients %} • Ingredients: {{ card.product.ingredients|truncatechars:120 }}{% endif %}
+          </div>
+        {% endif %}
+
+        {% if card.product.rejection_reason %}
+          <div style="margin-top:8px;font-size:12.5px;color:#991b1b;">Previous Rejection Reason: {{ card.product.rejection_reason }}</div>
+        {% endif %}
+
+        <div class="tc-aq-actions-row">
+          <form method="post" style="margin:0;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="approve_product">
+            <input type="hidden" name="item_id" value="{{ card.product.id }}">
+            <input type="hidden" name="approve_taxonomy" value="1">
+            <button type="submit" class="tc-aq-btn approve">
+              ✓ Approve &amp; Publish Live{% if card.has_pending_taxonomy %} (+ Category/Subcategory){% endif %}
+            </button>
+          </form>
+          <form method="post" style="margin:0;display:flex;gap:6px;flex-wrap:wrap;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="reject_product">
+            <input type="hidden" name="item_id" value="{{ card.product.id }}">
+            <input type="text" name="rejection_reason" class="tc-aq-reason" placeholder="Reason for rejecting product..." required>
+            <button type="submit" class="tc-aq-btn reject">✗ Reject Product</button>
+          </form>
+        </div>
+      </div>
+    {% empty %}
+      <p style="margin:0;color:#64748b;">No products matching the selected approval filters.</p>
+    {% endfor %}
+  </div>
+</div>
+
+<div id="tc-lightbox" onclick="this.style.display='none'">
+  <img id="tc-lightbox-img" src="" alt="Preview">
+</div>
+<script>
+function openAqLightbox(src) {
+  var box = document.getElementById("tc-lightbox");
+  var img = document.getElementById("tc-lightbox-img");
+  img.src = src;
+  box.style.display = "flex";
+}
+</script>
+{% endblock %}

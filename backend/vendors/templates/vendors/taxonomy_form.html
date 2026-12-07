@@ -1,0 +1,6 @@
+{% extends "vendors/base.html" %}
+{% block title %}{% if mode == 'subcategory' %}New Subcategory{% else %}New Category{% endif %} | Vendor Portal{% endblock %}
+{% block content %}
+{% url 'vendors:dashboard' as back_url %}
+{% include "products/partials/portal_taxonomy_form.html" with back_url=back_url %}
+{% endblock %}

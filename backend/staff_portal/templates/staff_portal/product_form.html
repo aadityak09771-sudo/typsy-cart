@@ -2,43 +2,30 @@
 {% block title %}{% if mode == 'add' %}Add Product{% else %}Edit Product{% endif %} | Staff Portal{% endblock %}
 
 {% block content %}
-<div class="tc-card" style="max-width:740px;margin:0 auto;">
+<div class="tc-card" style="max-width:1040px;margin:0 auto;">
     <h1 style="margin:0 0 8px;font-size:21px;">
-        {% if mode == 'add' %}Submit Product (Admin Review Required){% elif inventory_only %}Update Stock: {{ product.name }}{% else %}Edit Product: {{ product.name }}{% endif %}
+        {% if mode == 'add' %}Submit Product (Admin Parity — Review Required){% elif inventory_only %}Update Stock: {{ product.name }}{% else %}Edit Product: {{ product.name }}{% endif %}
     </h1>
     {% if mode == 'add' %}
         <p style="margin:0 0 14px;font-size:13px;color:#64748b;">
             New staff submissions enter <strong>Pending Approval</strong> and require Admin verification before appearing on the live store.
         </p>
     {% elif product and product.rejection_reason %}
-        <div class="tc-alert tc-alert-error">
+        <div class="tc-msg error">
             <strong>Previous Rejection Reason:</strong> {{ product.rejection_reason }}
         </div>
     {% endif %}
 
-    <form method="post" enctype="multipart/form-data">
+    <form id="tc-portal-product-form" method="post" enctype="multipart/form-data">
         {% csrf_token %}
-        {% if not inventory_only %}
-            {% include "products/partials/portal_product_fields.html" %}
-        {% endif %}
+        {% url 'staff_portal:category_add' as category_add_url %}
+        {% url 'staff_portal:subcategory_add' as subcategory_add_url %}
+        {% url 'staff_portal:category_create_api' as category_create_api_url %}
+        {% url 'staff_portal:subcategory_create_api' as subcategory_create_api_url %}
+        {% include "products/partials/portal_product_fields.html" with can_create_categories=staff_profile.can_create_categories category_add_url=category_add_url subcategory_add_url=subcategory_add_url category_create_api_url=category_create_api_url subcategory_create_api_url=subcategory_create_api_url %}
 
-        <div class="tc-grid">
-            <div class="tc-field">
-                <label for="id_stock">Stock Quantity</label>
-                <input id="id_stock" type="number" min="0" name="stock" value="{{ product.stock|default:0 }}" required>
-            </div>
-            {% if product %}
-            <div class="tc-field" style="display:flex;align-items:center;padding-top:22px;">
-                <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;">
-                    <input id="id_is_available" type="checkbox" name="is_available" style="width:auto;" {% if product.is_available %}checked{% endif %}>
-                    <span>Available for Sale (when stock &gt; 0)</span>
-                </label>
-            </div>
-            {% endif %}
-        </div>
-
-        <div style="display:flex;gap:10px;">
-            <button type="submit" class="tc-btn">{% if mode == 'add' %}Submit for Review{% else %}Save Changes{% endif %}</button>
+        <div style="display:flex;gap:10px;margin-top:12px;">
+            <button type="submit" class="tc-btn">{% if mode == 'add' %}Submit for Admin Review{% else %}Save Changes{% endif %}</button>
             <a href="{% url 'staff_portal:products' %}" class="tc-btn tc-btn-sec">Cancel</a>
         </div>
     </form>

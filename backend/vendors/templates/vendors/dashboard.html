@@ -11,7 +11,15 @@
             Publishing: <strong>{% if vendor.can_publish_directly %}Direct Publish{% else %}Admin Approval Required{% endif %}</strong>
         </p>
     </div>
-    <a href="{% url 'vendors:product_add' %}" class="tc-btn">+ Add New Product</a>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        {% if vendor.can_add_products %}
+            <a href="{% url 'vendors:product_add' %}" class="tc-btn">+ Add New Product</a>
+        {% endif %}
+        {% if vendor.can_create_categories %}
+            <a href="{% url 'vendors:category_add' %}" class="tc-btn tc-btn-sec">+ New Category</a>
+            <a href="{% url 'vendors:subcategory_add' %}" class="tc-btn tc-btn-sec">+ New Subcategory</a>
+        {% endif %}
+    </div>
 </div>
 
 <div class="tc-grid">

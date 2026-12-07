@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.core.paginator import Paginator
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -15,6 +16,12 @@ from accounts.services.portal_auth import (
     verify_portal_invitation_token,
 )
 from products.models import Category, Product, Subcategory
+from products.services.portal_catalog_ui import (
+    get_portal_taxonomy_context,
+    get_product_editor_json_payload,
+    get_submitted_taxonomy_history,
+    portal_catalog_search,
+)
 
 from .permissions import (
     clear_vendor_login_failures,
@@ -25,7 +32,9 @@ from .permissions import (
 )
 from .services import (
     VendorServiceError,
+    create_vendor_category,
     create_vendor_product,
+    create_vendor_subcategory,
     get_vendor_orders_summary,
     update_vendor_product,
 )
@@ -170,7 +179,7 @@ def vendor_dashboard_view(request):
     })
 
 
-@vendor_required
+@vendor_required("can_view_products", "can_manage_inventory")
 def vendor_products_view(request):
     vendor = request.vendor_profile
     status_filter = request.GET.get("approval_status", "").strip()
@@ -188,19 +197,20 @@ def vendor_products_view(request):
     })
 
 
-@vendor_required
+@vendor_required("can_add_products")
 def vendor_product_add_view(request):
     vendor = request.vendor_profile
-    categories = Category.objects.filter(is_active=True).order_by("display_order", "name")
-    subcategories = Subcategory.objects.filter(is_active=True).select_related("category").order_by("name")
+    tax_ctx = get_portal_taxonomy_context(user=vendor.user, vendor=vendor)
 
     if request.method == "POST":
         try:
+            gallery = request.FILES.getlist("bulk_gallery_images") + request.FILES.getlist("gallery_images")
             product = create_vendor_product(
                 vendor,
-                request.POST.dict(),
+                request.POST,
                 uploaded_image=request.FILES.get("image"),
-                gallery_files=request.FILES.getlist("gallery_images"),
+                gallery_files=gallery,
+                files=request.FILES,
             )
             if product.approval_status == "pending":
                 messages.success(request, f"Product '{product.name}' submitted and is now Pending Approval.")
@@ -214,30 +224,33 @@ def vendor_product_add_view(request):
 
     return render(request, "vendors/product_form.html", {
         "vendor": vendor,
-        "categories": categories,
-        "subcategories": subcategories,
+        **tax_ctx,
+        **get_product_editor_json_payload(None),
         "dietary_choices": Product.DIETARY_CHOICES,
         "unit_type_choices": Product.UNIT_TYPE_CHOICES,
+        "product_type_choices": Product.PRODUCT_TYPE_CHOICES,
+        "variant_display_choices": Product.VARIANT_DISPLAY_CHOICES,
         "mode": "add",
     })
 
 
-@vendor_required
+@vendor_required("can_edit_products", "can_manage_inventory")
 def vendor_product_edit_view(request, product_id):
     vendor = request.vendor_profile
     # Object-level ownership enforcement (returns 404 for another vendor's or Admin product)
     product = get_object_or_404(Product, pk=product_id, vendor=vendor)
-    categories = Category.objects.filter(is_active=True).order_by("display_order", "name")
-    subcategories = Subcategory.objects.filter(is_active=True).select_related("category").order_by("name")
+    tax_ctx = get_portal_taxonomy_context(user=vendor.user, vendor=vendor)
 
     if request.method == "POST":
         try:
+            gallery = request.FILES.getlist("bulk_gallery_images") + request.FILES.getlist("gallery_images")
             updated = update_vendor_product(
                 vendor,
                 product,
-                request.POST.dict(),
+                request.POST,
                 uploaded_image=request.FILES.get("image"),
-                gallery_files=request.FILES.getlist("gallery_images"),
+                gallery_files=gallery,
+                files=request.FILES,
             )
             messages.success(request, f"Product '{updated.name}' updated ({updated.get_approval_status_display()}).")
             return redirect("vendors:products")
@@ -249,15 +262,18 @@ def vendor_product_edit_view(request, product_id):
     return render(request, "vendors/product_form.html", {
         "vendor": vendor,
         "product": product,
-        "categories": categories,
-        "subcategories": subcategories,
+        **tax_ctx,
+        **get_product_editor_json_payload(product),
         "dietary_choices": Product.DIETARY_CHOICES,
         "unit_type_choices": Product.UNIT_TYPE_CHOICES,
+        "product_type_choices": Product.PRODUCT_TYPE_CHOICES,
+        "variant_display_choices": Product.VARIANT_DISPLAY_CHOICES,
         "mode": "edit",
+        "inventory_only": not vendor.has_perm_flag("can_edit_products"),
     })
 
 
-@vendor_required
+@vendor_required("can_view_orders")
 def vendor_orders_view(request):
     vendor = request.vendor_profile
     vendor_orders = get_vendor_orders_summary(vendor, limit=50)
@@ -265,3 +281,105 @@ def vendor_orders_view(request):
         "vendor": vendor,
         "vendor_orders": vendor_orders,
     })
+
+
+@vendor_required("can_view_products", "can_add_products", "can_manage_inventory")
+def vendor_catalog_search_api(request):
+    q = request.GET.get("q", "").strip()
+    return JsonResponse({"products": portal_catalog_search(q, limit=8)})
+
+
+@vendor_required("can_view_products", "can_add_products", "can_manage_inventory")
+def vendor_catalog_search_page_view(request):
+    q = request.GET.get("q", "").strip()
+    results = portal_catalog_search(q, limit=24) if len(q) >= 2 else []
+    return render(request, "vendors/catalog_search.html", {
+        "vendor": request.vendor_profile,
+        "query": q,
+        "results": results,
+    })
+
+
+@vendor_required("can_view_products", "can_add_products", "can_manage_inventory")
+def vendor_catalog_detail_view(request, product_id):
+    product = get_object_or_404(
+        Product.objects.select_related("category_ref", "subcategory_ref", "vendor__shop")
+        .prefetch_related("gallery_images", "colours__images", "sizes", "variants__images", "variants__colour", "variants__size"),
+        pk=product_id,
+    )
+    return render(request, "vendors/catalog_detail.html", {
+        "vendor": request.vendor_profile,
+        "product": product,
+        "all_images": product.get_all_images(),
+        "variants": list(product.variants.all()),
+    })
+
+
+@vendor_required("can_create_categories")
+def vendor_category_add_view(request):
+    vendor = request.vendor_profile
+    if request.method == "POST":
+        try:
+            cat = create_vendor_category(vendor, request.POST, uploaded_image=request.FILES.get("image"))
+            messages.success(request, f"Category '{cat.name}' submitted for Admin approval.")
+            return redirect("vendors:category_add")
+        except VendorServiceError as exc:
+            messages.error(request, exc.message)
+    return render(request, "vendors/taxonomy_form.html", {
+        "vendor": vendor,
+        "mode": "category",
+        **get_submitted_taxonomy_history(user=vendor.user, vendor=vendor),
+    })
+
+
+@vendor_required("can_create_categories")
+def vendor_subcategory_add_view(request):
+    vendor = request.vendor_profile
+    tax_ctx = get_portal_taxonomy_context(user=vendor.user, vendor=vendor)
+    if request.method == "POST":
+        try:
+            sub = create_vendor_subcategory(vendor, request.POST, uploaded_image=request.FILES.get("image"))
+            messages.success(request, f"Subcategory '{sub.name}' under '{sub.category.name}' submitted for Admin approval.")
+            return redirect("vendors:subcategory_add")
+        except VendorServiceError as exc:
+            messages.error(request, exc.message)
+    return render(request, "vendors/taxonomy_form.html", {
+        "vendor": vendor,
+        "categories": tax_ctx["categories"],
+        "mode": "subcategory",
+        **get_submitted_taxonomy_history(user=vendor.user, vendor=vendor),
+    })
+
+
+@require_POST
+@vendor_required("can_create_categories")
+def vendor_category_create_api(request):
+    try:
+        cat = create_vendor_category(request.vendor_profile, request.POST, uploaded_image=request.FILES.get("image"))
+        return JsonResponse({
+            "category": {
+                "id": cat.id,
+                "name": cat.name,
+                "approval_status": cat.approval_status,
+                "is_food_category": cat.is_food_category,
+            }
+        }, status=201)
+    except VendorServiceError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status)
+
+
+@require_POST
+@vendor_required("can_create_categories")
+def vendor_subcategory_create_api(request):
+    try:
+        sub = create_vendor_subcategory(request.vendor_profile, request.POST, uploaded_image=request.FILES.get("image"))
+        return JsonResponse({
+            "subcategory": {
+                "id": sub.id,
+                "name": sub.name,
+                "category_id": sub.category_id,
+                "approval_status": sub.approval_status,
+            }
+        }, status=201)
+    except VendorServiceError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status)

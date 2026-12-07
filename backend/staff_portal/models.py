@@ -8,6 +8,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_add_products": True,
         "can_edit_products": True,
         "can_manage_inventory": False,
+        "can_create_categories": False,
         "can_view_orders": False,
         "can_process_orders": False,
         "can_view_customer_support": False,
@@ -17,6 +18,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_add_products": False,
         "can_edit_products": False,
         "can_manage_inventory": False,
+        "can_create_categories": False,
         "can_view_orders": True,
         "can_process_orders": True,
         "can_view_customer_support": False,
@@ -26,6 +28,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_add_products": False,
         "can_edit_products": False,
         "can_manage_inventory": True,
+        "can_create_categories": False,
         "can_view_orders": False,
         "can_process_orders": False,
         "can_view_customer_support": False,
@@ -35,6 +38,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_add_products": False,
         "can_edit_products": False,
         "can_manage_inventory": False,
+        "can_create_categories": False,
         "can_view_orders": True,
         "can_process_orders": False,
         "can_view_customer_support": True,
@@ -46,6 +50,7 @@ PERMISSION_FIELDS = (
     "can_add_products",
     "can_edit_products",
     "can_manage_inventory",
+    "can_create_categories",
     "can_view_orders",
     "can_process_orders",
     "can_view_customer_support",
@@ -82,10 +87,26 @@ class StaffProfile(models.Model):
     )
 
     # Granular module permissions enforced server-side
-    can_view_products = models.BooleanField(default=False)
-    can_add_products = models.BooleanField(default=False)
-    can_edit_products = models.BooleanField(default=False)
-    can_manage_inventory = models.BooleanField(default=False)
+    can_view_products = models.BooleanField(
+        default=False,
+        help_text="Search and view TipsyCart catalog products (read-only on store/other items; delete is never allowed).",
+    )
+    can_add_products = models.BooleanField(
+        default=False,
+        help_text="Submit new Simple or Variable products with full details and images (always awaits Admin approval).",
+    )
+    can_edit_products = models.BooleanField(
+        default=False,
+        help_text="Edit permitted product submissions or drafts (cannot delete any added product).",
+    )
+    can_manage_inventory = models.BooleanField(
+        default=False,
+        help_text="Update product stock count and availability only.",
+    )
+    can_create_categories = models.BooleanField(
+        default=False,
+        help_text="Allow creating new Categories & Subcategories (submitted as Pending until Admin approves).",
+    )
     can_view_orders = models.BooleanField(default=False)
     can_process_orders = models.BooleanField(default=False)
     can_view_customer_support = models.BooleanField(default=False)

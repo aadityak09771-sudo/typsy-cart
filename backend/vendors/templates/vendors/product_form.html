@@ -2,34 +2,33 @@
 {% block title %}{% if mode == 'add' %}Add Product{% else %}Edit Product{% endif %} — {{ vendor.shop.name }}{% endblock %}
 
 {% block content %}
-<div class="tc-card" style="max-width:740px;margin:0 auto;">
+<div class="tc-card" style="max-width:1040px;margin:0 auto;">
     <h1 style="margin:0 0 6px;font-size:21px;">
-        {% if mode == 'add' %}Add Product to {{ vendor.shop.name }}{% else %}Edit Product: {{ product.name }}{% endif %}
+        {% if mode == 'add' %}Add Product to {{ vendor.shop.name }}{% elif inventory_only %}Update Stock: {{ product.name }}{% else %}Edit Product: {{ product.name }}{% endif %}
     </h1>
     <p style="margin:0 0 14px;font-size:13px;color:#64748b;">
         {% if vendor.can_publish_directly %}
-            Direct publish is enabled for non-compliance items; food/compliance submissions always enter Admin review.
+            Direct publish is enabled for non-food items; food/compliance submissions &amp; new Categories always enter Admin review.
         {% else %}
             New or rejected products stay in <strong>Pending Approval</strong> until reviewed by TipsyCart Admin.
         {% endif %}
     </p>
     {% if product and product.rejection_reason %}
-        <div class="tc-alert tc-alert-error">
+        <div class="tc-msg error">
             <strong>Rejection Feedback:</strong> {{ product.rejection_reason }} (Saving corrections will resubmit for review.)
         </div>
     {% endif %}
 
-    <form method="post" enctype="multipart/form-data">
+    <form id="tc-portal-product-form" method="post" enctype="multipart/form-data">
         {% csrf_token %}
-        {% include "products/partials/portal_product_fields.html" %}
+        {% url 'vendors:category_add' as category_add_url %}
+        {% url 'vendors:subcategory_add' as subcategory_add_url %}
+        {% url 'vendors:category_create_api' as category_create_api_url %}
+        {% url 'vendors:subcategory_create_api' as subcategory_create_api_url %}
+        {% include "products/partials/portal_product_fields.html" with can_create_categories=vendor.can_create_categories category_add_url=category_add_url subcategory_add_url=subcategory_add_url category_create_api_url=category_create_api_url subcategory_create_api_url=subcategory_create_api_url %}
 
-        <div class="tc-field">
-            <label for="id_stock">Stock Quantity</label>
-            <input id="id_stock" type="number" min="0" name="stock" value="{{ product.stock|default:0 }}" required>
-        </div>
-
-        <div style="display:flex;gap:10px;">
-            <button type="submit" class="tc-btn">{% if mode == 'add' %}Submit Product{% else %}Save &amp; Resubmit{% endif %}</button>
+        <div style="display:flex;gap:10px;margin-top:12px;">
+            <button type="submit" class="tc-btn">{% if mode == 'add' %}Submit Product{% else %}Save Changes{% endif %}</button>
             <a href="{% url 'vendors:products' %}" class="tc-btn tc-btn-sec">Cancel</a>
         </div>
     </form>

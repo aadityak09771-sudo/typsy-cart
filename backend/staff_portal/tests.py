@@ -1,16 +1,31 @@
+from contextlib import ExitStack
 from decimal import Decimal
+import io
+import json
+import tempfile
+from unittest import mock
 
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.files.storage import FileSystemStorage
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
+from PIL import Image
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
 from delivery.models import OrderStatusHistory
 from orders.models import Order
-from products.models import Category, Product
+from products.models import (
+    Category,
+    Product,
+    ProductColourImage,
+    ProductImage,
+    ProductVariantImage,
+    Subcategory,
+)
 from staff_portal.admin import StaffProfileAdmin, StaffProfileAdminForm
 from staff_portal.models import StaffProfile
 from vendors.models import Shop, VendorProfile
@@ -384,3 +399,192 @@ class StaffPortalSecurityAndRoleTests(TestCase):
         staff_admin.deactivate_staff_accounts(req, StaffProfile.objects.filter(pk=invited.pk))
 
         self.assertEqual(web.get(reverse("staff_portal:dashboard"), follow=False).status_code, 302)
+
+    def test_staff_category_toggle_catalog_search_admin_parity_and_approval_queue(self):
+        def _png(fname):
+            buf = io.BytesIO()
+            Image.new("RGB", (24, 24), color=(165, 22, 85)).save(buf, format="PNG")
+            return SimpleUploadedFile(fname, buf.getvalue(), content_type="image/png")
+
+        # 1. Staff without can_create_categories is blocked with 403
+        no_cat_staff = self._create_staff("pm_nocat", "product_manager")
+        self.assertFalse(no_cat_staff.can_create_categories)
+        web = Client()
+        web.post(reverse("staff_portal:login"), {"username": "pm_nocat", "password": "StaffPass!234"})
+        self.assertEqual(web.get(reverse("staff_portal:category_add")).status_code, 403)
+        self.assertEqual(web.get(reverse("staff_portal:subcategory_add")).status_code, 403)
+
+        # Homepage logo & live catalog search work (View Only lookup on existing catalog)
+        dash_html = web.get(reverse("staff_portal:dashboard")).content.decode()
+        self.assertIn("tipsycart-logo.png", dash_html)
+        search_resp = web.get(reverse("staff_portal:catalog_search_api"), {"q": "Rice"})
+        self.assertEqual(search_resp.status_code, 200)
+        self.assertIn("Staff Test Rice 5kg", [p["name"] for p in search_resp.json()["products"]])
+        detail_resp = web.get(reverse("staff_portal:catalog_detail", args=[self.product.id]))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, "View Only")
+        self.assertNotContains(detail_resp, "Delete Product")
+
+        # 2. Staff WITH can_create_categories can submit Category + Subcategory -> hidden until Admin approves
+        cat_staff = self._create_staff(
+            "pm_withcat",
+            "custom",
+            can_view_products=True,
+            can_add_products=True,
+            can_edit_products=True,
+            can_create_categories=True,
+        )
+        web2 = Client()
+        web2.post(reverse("staff_portal:login"), {"username": "pm_withcat", "password": "StaffPass!234"})
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            temp_storage = FileSystemStorage(location=tmp_media)
+            with ExitStack() as stack:
+                for cls in (Category, Subcategory, Product, ProductImage, ProductColourImage, ProductVariantImage):
+                    stack.enter_context(mock.patch.object(cls._meta.get_field("image"), "storage", temp_storage))
+                c_resp = web2.post(
+                    reverse("staff_portal:category_add"),
+                    {"name": "Organic HoneyHub", "description": "Pure natural honey", "image": _png("cat.png")},
+                )
+                self.assertEqual(c_resp.status_code, 302)
+                pending_cat = Category.objects.get(name="Organic HoneyHub")
+                self.assertEqual(pending_cat.approval_status, "pending")
+                self.assertFalse(pending_cat.is_active)
+
+                s_resp = web2.post(
+                    reverse("staff_portal:subcategory_add"),
+                    {"category": pending_cat.id, "name": "Wild Forest Honey", "description": "Raw jar"},
+                )
+                self.assertEqual(s_resp.status_code, 302)
+                pending_sub = Subcategory.objects.get(name="Wild Forest Honey", category=pending_cat)
+                self.assertEqual(pending_sub.approval_status, "pending")
+
+                # Public storefront MUST hide pending Category & Subcategory
+                pub = Client()
+                self.assertNotContains(pub.get("/categories/"), "Organic HoneyHub")
+                self.assertEqual(pub.get(f"/shop/?category={pending_cat.slug}").status_code, 200)
+                self.assertNotContains(pub.get("/api/search/suggestions/?q=Honey"), "Organic HoneyHub")
+
+                # 3. Full Admin-parity Variable Product submission (discount auto-calc + colours/sizes/variants + multi-images)
+                colours_payload = json.dumps([{"client_key": "c1", "name": "Amber Gold", "color_code": "#D97706"}])
+                sizes_payload = json.dumps([{"client_key": "s1", "name": "500g"}])
+                variants_payload = json.dumps([{
+                    "client_key": "v1",
+                    "colour_key": "c1",
+                    "size_key": "s1",
+                    "variant_name": "Amber Gold / 500g",
+                    "sku": "HNY-AMB-500",
+                    "original_price": "500.00",
+                    "discount_enabled": True,
+                    "discount_type": "percentage",
+                    "discount_value": "20.00",
+                    "stock": 14,
+                    "is_active": True,
+                }])
+                add_resp = web2.post(
+                    reverse("staff_portal:product_add"),
+                    {
+                        "name": "Kashmiri Forest Honey",
+                        "brand": "PureValley",
+                        "category_ref": pending_cat.id,
+                        "subcategory_ref": pending_sub.id,
+                        "product_type": "variable",
+                        "variant_display_style": "both",
+                        "original_price": "500.00",
+                        "discount_enabled": "1",
+                        "discount_type": "percentage",
+                        "discount_value": "20",
+                        "stock": "14",
+                        "is_available": "1",
+                        "image": _png("prod_main.png"),
+                        "bulk_gallery_images": [_png("gal_1.png"), _png("gal_2.png")],
+                        "tc_colours_json": colours_payload,
+                        "tc_sizes_json": sizes_payload,
+                        "tc_variants_json": variants_payload,
+                        "colour_files_c1": [_png("col_1.png")],
+                        "variant_files_v1": [_png("var_1.png"), _png("var_2.png")],
+                    },
+                )
+                self.assertEqual(add_resp.status_code, 302)
+                prod = Product.objects.get(name="Kashmiri Forest Honey")
+                self.assertEqual(prod.approval_status, "pending")
+                self.assertEqual(prod.price, Decimal("400.00"))
+                self.assertEqual(prod.gallery_images.count(), 2)
+                self.assertEqual(prod.colours.count(), 1)
+                self.assertEqual(prod.colours.first().images.count(), 1)
+                self.assertEqual(prod.variants.count(), 1)
+                var_obj = prod.variants.first()
+                self.assertEqual(var_obj.price, Decimal("400.00"))
+                self.assertEqual(var_obj.images.count(), 2)
+
+                # 4. Visual Admin Approval Queue shows category/subcategory counts, all images, and approves together
+                admin_client = Client()
+                admin_client.force_login(self.admin_user)
+                aq_resp = admin_client.get(reverse("admin_approval_queue"))
+                self.assertEqual(aq_resp.status_code, 200)
+                self.assertContains(aq_resp, "Organic HoneyHub")
+                self.assertContains(aq_resp, "Wild Forest Honey")
+                self.assertContains(aq_resp, "Kashmiri Forest Honey")
+
+                approve_resp = admin_client.post(
+                    reverse("admin_approval_queue"),
+                    {"action": "approve_product", "item_id": prod.id, "approve_taxonomy": "1"},
+                )
+                self.assertEqual(approve_resp.status_code, 302)
+
+                pending_cat.refresh_from_db()
+                pending_sub.refresh_from_db()
+                prod.refresh_from_db()
+                self.assertEqual(pending_cat.approval_status, "approved")
+                self.assertEqual(pending_sub.approval_status, "approved")
+                self.assertEqual(prod.approval_status, "approved")
+                self.assertTrue(prod.is_active)
+                self.assertContains(pub.get("/categories/"), "Organic HoneyHub")
+                self.assertEqual(pub.get(f"/product/{prod.id}/").status_code, 200)
+
+                # 5. Editing an already-approved store product by Staff puts it back to Pending Approval
+                re_edit = web2.post(
+                    reverse("staff_portal:product_edit", args=[prod.id]),
+                    {
+                        "name": "Kashmiri Forest Honey Updated",
+                        "category_ref": pending_cat.id,
+                        "subcategory_ref": pending_sub.id,
+                        "product_type": "variable",
+                        "original_price": "520.00",
+                        "price": "410.00",
+                        "stock": "14",
+                        "is_available": "1",
+                    },
+                )
+                self.assertEqual(re_edit.status_code, 302)
+                prod.refresh_from_db()
+                self.assertEqual(prod.approval_status, "pending")
+                self.assertFalse(prod.is_active)
+                self.assertEqual(pub.get(f"/product/{prod.id}/").status_code, 404)
+
+                # 6. Staff cannot edit Vendor-owned products (strictly view-only in Staff portal)
+                vnd_user = User.objects.create_user(username="vnd_own_chk", password="VendorPass!234")
+                vnd_shop = Shop.objects.create(name="OwnChk Shop", city="Kanpur")
+                vnd_prof = VendorProfile.objects.create(user=vnd_user, shop=vnd_shop, full_name="Owner", phone="9000112233")
+                vnd_prod = Product.objects.create(
+                    name="Vendor Private Pickle",
+                    category=pending_cat.name,
+                    category_ref=pending_cat,
+                    price=Decimal("120.00"),
+                    original_price=Decimal("120.00"),
+                    stock=5,
+                    vendor=vnd_prof,
+                    approval_status="approved",
+                    is_active=True,
+                )
+                self.assertEqual(web2.get(reverse("staff_portal:product_edit", args=[vnd_prod.id])).status_code, 403)
+
+                # 7. Inline API category create gated by can_create_categories
+                self.assertEqual(
+                    web.post(reverse("staff_portal:category_create_api"), {"name": "Blocked Inline Cat"}).status_code,
+                    403,
+                )
+                ok_inline = web2.post(reverse("staff_portal:category_create_api"), {"name": "Staff Inline Herbs"})
+                self.assertEqual(ok_inline.status_code, 201)
+                self.assertEqual(ok_inline.json()["category"]["approval_status"], "pending")
+                self.assertContains(web2.get(reverse("staff_portal:category_add")), "Staff Inline Herbs")

@@ -19,10 +19,23 @@
             Low Stock (&le;10): <strong>{{ metrics.low_stock_products|default:0 }}</strong>
         </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a href="{% url 'staff_portal:products' %}" class="tc-btn">Manage Products</a>
+            <a href="{% url 'staff_portal:products' %}" class="tc-btn">Browse Catalog</a>
             {% if staff_profile.can_add_products %}
                 <a href="{% url 'staff_portal:product_add' %}" class="tc-btn tc-btn-sec">+ Add Product</a>
             {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if staff_profile.can_create_categories %}
+    <div class="tc-card">
+        <h2 style="margin:0 0 8px;font-size:17px;">Categories &amp; Subcategories</h2>
+        <p style="margin:0 0 12px;color:#475569;font-size:13.5px;">
+            Admin has enabled category creation for your account. Submissions await Admin approval.
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="{% url 'staff_portal:category_add' %}" class="tc-btn">+ Add Category</a>
+            <a href="{% url 'staff_portal:subcategory_add' %}" class="tc-btn tc-btn-sec">+ Add Subcategory</a>
         </div>
     </div>
     {% endif %}

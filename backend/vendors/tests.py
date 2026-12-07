@@ -1,5 +1,7 @@
+from contextlib import ExitStack
 from decimal import Decimal
 import io
+import json
 import tempfile
 from unittest import mock
 
@@ -16,7 +18,7 @@ from rest_framework.test import APIClient
 
 from orders.models import Order, OrderItem
 from products.admin import ProductAdmin
-from products.models import Category, Product
+from products.models import Category, Product, Subcategory
 from vendors.admin import VendorProfileAdmin, VendorProfileAdminForm
 from vendors.models import Shop, VendorProfile
 
@@ -386,3 +388,147 @@ class VendorPortalAndOwnershipTests(TestCase):
         web = Client()
         web.post(reverse("vendors:login"), {"username": "invited_vendor_user", "password": "StrongVendor!2026"})
         self.assertEqual(web.get(reverse("vendors:dashboard")).status_code, 200)
+
+    def test_vendor_permissions_catalog_search_and_category_approval_flow(self):
+        # 1. Existing store product lookup is View Only across catalog (never editable or deletable)
+        store_prod = Product.objects.create(
+            name="TipsyCart Store Basmati 10kg",
+            category=self.category.name,
+            category_ref=self.category,
+            price=Decimal("799.00"),
+            original_price=Decimal("950.00"),
+            stock=30,
+            approval_status="approved",
+            is_active=True,
+        )
+
+        # Vendor A lacks can_create_categories by default -> 403 on category add, can still search store catalog View-Only
+        web = Client()
+        web.post(reverse("vendors:login"), {"username": "vendor_alpha", "password": "VendorPass!234"})
+        self.assertIn("tipsycart-logo.png", web.get(reverse("vendors:dashboard")).content.decode())
+        self.assertEqual(web.get(reverse("vendors:category_add")).status_code, 403)
+
+        sr = web.get(reverse("vendors:catalog_search_api"), {"q": "Basmati"})
+        self.assertEqual(sr.status_code, 200)
+        self.assertIn("TipsyCart Store Basmati 10kg", [p["name"] for p in sr.json()["products"]])
+        self.assertEqual(web.get(reverse("vendors:catalog_detail", args=[store_prod.id])).status_code, 200)
+        self.assertEqual(web.get(reverse("vendors:product_edit", args=[store_prod.id])).status_code, 404)
+
+        # 2. Admin-configured Vendor with explicit category creation enabled + disabled add_products test
+        cat_vendor_form = VendorProfileAdminForm(
+            data={
+                "username": "vendor_cat_maker",
+                "password": "VendorPass!234",
+                "full_name": "Category Maker Vendor",
+                "phone": "9811122233",
+                "email": "vendor_cat_maker@tipsycart.in",
+                "shop": self.shop_b.id,
+                "status": "active",
+                "can_view_products": True,
+                "can_add_products": True,
+                "can_edit_products": True,
+                "can_manage_inventory": True,
+                "can_create_categories": True,
+                "can_view_orders": True,
+                "permissions_explicit": True,
+            }
+        )
+        self.assertTrue(cat_vendor_form.is_valid(), cat_vendor_form.errors)
+        cat_vendor_form.save()
+
+        web2 = Client()
+        web2.post(reverse("vendors:login"), {"username": "vendor_cat_maker", "password": "VendorPass!234"})
+        with tempfile.TemporaryDirectory() as tmp_media:
+            temp_storage = FileSystemStorage(location=tmp_media)
+            with ExitStack() as stack:
+                for cls in (Category, Subcategory, Product):
+                    stack.enter_context(mock.patch.object(cls._meta.get_field("image"), "storage", temp_storage))
+                cr = web2.post(
+                    reverse("vendors:category_add"),
+                    {"name": "Vendor Artisan Sweets", "description": "Homemade mithai", "image": _make_png_file("vcat.png")},
+                )
+                self.assertEqual(cr.status_code, 302)
+                v_cat = Category.objects.get(name="Vendor Artisan Sweets")
+                self.assertEqual(v_cat.approval_status, "pending")
+                self.assertFalse(v_cat.is_active)
+
+                # Product with MRP + fixed discount submitted via full Admin-parity portal form
+                pr = web2.post(
+                    reverse("vendors:product_add"),
+                    {
+                        "name": "Kaju Katli Gift Box",
+                        "category_ref": v_cat.id,
+                        "product_type": "simple",
+                        "original_price": "600.00",
+                        "discount_enabled": "1",
+                        "discount_type": "fixed",
+                        "discount_value": "100.00",
+                        "stock": "10",
+                        "is_available": "1",
+                        "image": _make_png_file("kk.png"),
+                    },
+                )
+                self.assertEqual(pr.status_code, 302)
+                v_prod = Product.objects.get(name="Kaju Katli Gift Box")
+                self.assertEqual(v_prod.price, Decimal("500.00"))
+                self.assertEqual(v_prod.approval_status, "pending")
+                self.assertNotContains(Client().get("/categories/"), "Vendor Artisan Sweets")
+
+                # Restricted Vendor with can_add_products=False gets 403 on product_add
+                no_add_form = VendorProfileAdminForm(
+                    data={
+                        "username": "vendor_no_add",
+                        "password": "VendorPass!234",
+                        "full_name": "Restricted Vendor",
+                        "phone": "9811199900",
+                        "email": "vendor_no_add@tipsycart.in",
+                        "shop": self.shop_b.id,
+                        "status": "active",
+                        "can_view_products": True,
+                        "can_add_products": False,
+                        "can_edit_products": False,
+                        "can_manage_inventory": True,
+                        "can_create_categories": False,
+                        "can_view_orders": True,
+                        "permissions_explicit": True,
+                    }
+                )
+                self.assertTrue(no_add_form.is_valid(), no_add_form.errors)
+                no_add_form.save()
+                web3 = Client()
+                web3.post(reverse("vendors:login"), {"username": "vendor_no_add", "password": "VendorPass!234"})
+                self.assertEqual(web3.get(reverse("vendors:product_add")).status_code, 403)
+
+                # Inline API category creation gated by can_create_categories
+                self.assertEqual(
+                    web3.post(reverse("vendors:category_create_api"), {"name": "Blocked Vendor Cat"}).status_code,
+                    403,
+                )
+                ok_inline = web2.post(reverse("vendors:category_create_api"), {"name": "Vendor Inline Spices"})
+                self.assertEqual(ok_inline.status_code, 201)
+                self.assertEqual(ok_inline.json()["category"]["approval_status"], "pending")
+                self.assertContains(web2.get(reverse("vendors:category_add")), "Vendor Inline Spices")
+
+                # Non-direct vendor editing an already-approved own product resets to Pending Approval
+                v_prod.approval_status = "approved"
+                v_prod.is_active = True
+                v_prod.save(update_fields=["approval_status", "is_active"])
+                v_cat.approval_status = "approved"
+                v_cat.is_active = True
+                v_cat.save(update_fields=["approval_status", "is_active"])
+                re_edit = web2.post(
+                    reverse("vendors:product_edit", args=[v_prod.id]),
+                    {
+                        "name": "Kaju Katli Gift Box Deluxe",
+                        "category_ref": v_cat.id,
+                        "product_type": "simple",
+                        "original_price": "650.00",
+                        "price": "550.00",
+                        "stock": "8",
+                        "is_available": "1",
+                    },
+                )
+                self.assertEqual(re_edit.status_code, 302)
+                v_prod.refresh_from_db()
+                self.assertEqual(v_prod.approval_status, "pending")
+                self.assertFalse(v_prod.is_active)

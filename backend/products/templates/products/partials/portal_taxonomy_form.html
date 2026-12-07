@@ -1,0 +1,124 @@
+<div class="tc-card" style="max-width:740px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <h1 style="margin:0;font-size:21px;">
+            {% if mode == 'subcategory' %}Propose New Subcategory{% else %}Propose New Category{% endif %}
+        </h1>
+        <a href="{{ back_url }}" class="tc-btn tc-btn-sec">&larr; Back</a>
+    </div>
+    <p style="margin:0 0 16px;font-size:13px;color:#64748b;">
+        Submitted Categories and Subcategories enter <strong>Pending Approval</strong> and stay hidden from the public storefront until approved by TipsyCart Admin.
+    </p>
+
+    <form method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        {% if mode == 'subcategory' %}
+        <div class="tc-field">
+            <label for="id_tax_category">Parent Category *</label>
+            <select id="id_tax_category" name="category" required>
+                <option value="">Select Parent Category</option>
+                {% for cat in categories %}
+                    <option value="{{ cat.id }}">{{ cat.name }}{% if cat.approval_status != 'approved' %} [Pending Approval]{% endif %}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+
+        <div class="tc-field">
+            <label for="id_tax_name">{% if mode == 'subcategory' %}Subcategory Name *{% else %}Category Name *{% endif %}</label>
+            <input id="id_tax_name" type="text" name="name" required>
+        </div>
+
+        <div class="tc-field">
+            <label for="id_tax_desc">Description</label>
+            <textarea id="id_tax_desc" name="description" rows="3"></textarea>
+        </div>
+
+        <div class="tc-form-grid-2">
+            <div class="tc-field">
+                <label for="id_tax_image">Upload Image</label>
+                <input id="id_tax_image" type="file" name="image" accept="image/*">
+            </div>
+            <div class="tc-field">
+                <label for="id_tax_image_url">Or Direct Image URL</label>
+                <input id="id_tax_image_url" type="url" name="image_url" placeholder="https://...">
+            </div>
+        </div>
+
+        {% if mode != 'subcategory' %}
+        <div class="tc-field">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" name="is_food_category" value="1" style="width:auto;">
+                <span>Food Category (unlocks dietary / FSSAI fields for items added under this category)</span>
+            </label>
+        </div>
+        {% endif %}
+
+        <div style="display:flex;gap:10px;">
+            <button type="submit" class="tc-btn">Submit for Admin Approval</button>
+            <a href="{{ back_url }}" class="tc-btn tc-btn-sec">Cancel</a>
+        </div>
+    </form>
+</div>
+
+{% if submitted_categories or submitted_subcategories %}
+<div class="tc-card" style="max-width:740px;margin:18px auto 0;">
+    <h2 style="margin:0 0 12px;font-size:17px;">My Submitted Categories &amp; Subcategories</h2>
+    {% if submitted_categories %}
+    <div class="tc-table-wrap" style="margin-bottom:14px;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Image</th>
+                    <th>Category</th>
+                    <th>Status</th>
+                    <th>Admin Feedback</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for c in submitted_categories %}
+                <tr>
+                    <td><img src="{{ c.get_image_url }}" style="width:36px;height:36px;object-fit:contain;border-radius:6px;border:1px solid #e2e8f0;"></td>
+                    <td><strong>{{ c.name }}</strong></td>
+                    <td>
+                        <span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:{% if c.approval_status == 'approved' %}#dcfce7;color:#166534{% elif c.approval_status == 'pending' %}#fef9c3;color:#854d0e{% else %}#fee2e2;color:#991b1b{% endif %};">
+                            {{ c.get_approval_status_display }}
+                        </span>
+                    </td>
+                    <td>{{ c.rejection_reason|default:"—" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if submitted_subcategories %}
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Image</th>
+                    <th>Parent &rarr; Subcategory</th>
+                    <th>Status</th>
+                    <th>Admin Feedback</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in submitted_subcategories %}
+                <tr>
+                    <td><img src="{{ s.get_image_url }}" style="width:36px;height:36px;object-fit:contain;border-radius:6px;border:1px solid #e2e8f0;"></td>
+                    <td>{{ s.category.name }} &rarr; <strong>{{ s.name }}</strong></td>
+                    <td>
+                        <span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:{% if s.approval_status == 'approved' %}#dcfce7;color:#166534{% elif s.approval_status == 'pending' %}#fef9c3;color:#854d0e{% else %}#fee2e2;color:#991b1b{% endif %};">
+                            {{ s.get_approval_status_display }}
+                        </span>
+                    </td>
+                    <td>{{ s.rejection_reason|default:"—" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
