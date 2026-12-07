@@ -275,13 +275,44 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   // Called when user edits Selling Price manually: auto-calculates Discount %
+  // When user clears Selling Price, keep Discount checkbox & value intact so MRP + Discount% drives price!
+  function computeDiscountPreview(orig, isDiscount, dType, dVal) {
+    if (!isDiscount || dVal <= 0 || orig <= 0) {
+      return { finalPrice: orig, savings: 0, discountPct: 0, hasDiscount: false };
+    }
+    let finalPrice = orig;
+    let savings = 0;
+    let discountPct = 0;
+    if (dType === "percentage") {
+      const pct = Math.min(99, Math.max(0, dVal));
+      savings = orig * (pct / 100);
+      finalPrice = Math.max(1, orig - savings);
+      discountPct = Math.round(pct);
+    } else {
+      savings = Math.min(orig - 1, Math.max(0, dVal));
+      finalPrice = Math.max(1, orig - savings);
+      discountPct = Math.round((savings / orig) * 100);
+    }
+    return { finalPrice, savings, discountPct, hasDiscount: savings > 0 && discountPct > 0 };
+  }
+
   function onSellingPriceManualInput() {
     if (isUpdatingPrice || !origPriceInput || !sellingPriceInput) return;
     isUpdatingPrice = true;
     try {
+      const rawSell = (sellingPriceInput.value || "").trim();
       const orig = parseFloat(origPriceInput.value) || 0;
-      const sellPrice = parseFloat(sellingPriceInput.value) || 0;
 
+      if (rawSell === "") {
+        const isDiscount = discountEnabledCheck ? discountEnabledCheck.checked : false;
+        const dType = discountTypeSelect ? discountTypeSelect.value : "percentage";
+        const dVal = discountValInput ? parseFloat(discountValInput.value) || 0 : 0;
+        const calc = computeDiscountPreview(orig, isDiscount, dType, dVal);
+        updatePricingBadge(orig, calc.finalPrice, calc.savings, calc.discountPct);
+        return;
+      }
+
+      const sellPrice = parseFloat(rawSell) || 0;
       if (orig > 0 && sellPrice > 0 && orig > sellPrice) {
         const savings = orig - sellPrice;
         const discountPct = Math.round((savings / orig) * 100);
@@ -300,15 +331,18 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
-  // Called when user edits Discount % or MRP: auto-calculates Selling Price
-  function onDiscountOrMrpInput() {
+  // Called when user edits Discount %, Discount Type, Discount Enabled, or MRP: auto-calculates Selling Price
+  function onDiscountOrMrpInput(evtOrInit) {
     if (isUpdatingPrice || !origPriceInput || !sellingPriceInput) return;
+    const isInit = evtOrInit === true;
+    const isCheckboxChange = Boolean(evtOrInit && evtOrInit.target === discountEnabledCheck);
     isUpdatingPrice = true;
     try {
       const orig = parseFloat(origPriceInput.value) || 0;
       const isDiscount = discountEnabledCheck ? discountEnabledCheck.checked : false;
       const dType = discountTypeSelect ? discountTypeSelect.value : "percentage";
       const dVal = discountValInput ? parseFloat(discountValInput.value) || 0 : 0;
+      const rawSell = (sellingPriceInput.value || "").trim();
 
       if (orig <= 0) {
         updatePricingBadge(0, 0, 0, 0);
@@ -316,36 +350,23 @@ document.addEventListener("DOMContentLoaded", function () {
       }
 
       if (!isDiscount || dVal <= 0) {
-        // If discount is not enabled, but sellingPrice is already set and lower than MRP, keep it!
-        const currentSell = parseFloat(sellingPriceInput.value) || 0;
-        if (currentSell > 0 && currentSell < orig) {
+        const currentSell = parseFloat(rawSell) || 0;
+        if (currentSell > 0 && currentSell < orig && !isCheckboxChange) {
           const savings = orig - currentSell;
           const discountPct = Math.round((savings / orig) * 100);
           if (discountEnabledCheck) discountEnabledCheck.checked = true;
           if (discountValInput) discountValInput.value = discountPct;
           updatePricingBadge(orig, currentSell, savings, discountPct);
         } else {
-          sellingPriceInput.value = orig.toFixed(2);
-          updatePricingBadge(orig, orig, 0, 0);
+          if (isCheckboxChange || (!isInit && rawSell !== "")) {
+            sellingPriceInput.value = orig.toFixed(2);
+          }
+          updatePricingBadge(orig, currentSell || orig, 0, 0);
         }
       } else {
-        let finalPrice = orig;
-        let savings = 0;
-        let discountPct = 0;
-
-        if (dType === "percentage") {
-          const pct = Math.min(99, Math.max(0, dVal));
-          savings = orig * (pct / 100);
-          finalPrice = Math.max(1, orig - savings);
-          discountPct = Math.round(pct);
-        } else {
-          savings = Math.min(orig - 1, Math.max(0, dVal));
-          finalPrice = Math.max(1, orig - savings);
-          discountPct = Math.round((savings / orig) * 100);
-        }
-
-        sellingPriceInput.value = finalPrice.toFixed(2);
-        updatePricingBadge(orig, finalPrice, savings, discountPct);
+        const calc = computeDiscountPreview(orig, isDiscount, dType, dVal);
+        sellingPriceInput.value = calc.finalPrice.toFixed(2);
+        updatePricingBadge(orig, calc.finalPrice, calc.savings, calc.discountPct);
       }
     } finally {
       isUpdatingPrice = false;
@@ -354,6 +375,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   if (origPriceInput && sellingPriceInput) {
+    sellingPriceInput.removeAttribute("required");
     const priceRow = sellingPriceInput.closest(".form-row, .field-price") || sellingPriceInput.parentElement;
     if (priceRow && !document.getElementById("tc-pricing-preview-badge")) {
       const badgeContainer = document.createElement("div");
@@ -368,11 +390,19 @@ document.addEventListener("DOMContentLoaded", function () {
       if (el) el.addEventListener("input", onDiscountOrMrpInput);
     });
 
+    if (discountValInput) {
+      discountValInput.addEventListener("focus", function () {
+        if ((discountValInput.value || "").trim() === "0.00" || (discountValInput.value || "").trim() === "0") {
+          discountValInput.select();
+        }
+      });
+    }
+
     [discountEnabledCheck, discountTypeSelect].forEach(function (el) {
       if (el) el.addEventListener("change", onDiscountOrMrpInput);
     });
 
-    onDiscountOrMrpInput();
+    onDiscountOrMrpInput(true);
   }
 
   // -------------------------------------------------------------
@@ -1001,4 +1031,50 @@ window.tcHandleColourDeleteToggle = function (checkbox, imgId) {
   const card = document.getElementById(`tc-cim-card-${imgId}`);
   if (!card) return;
   card.classList.toggle("marked-for-delete", checkbox.checked);
+};
+
+// -------------------------------------------------------------
+// GLOBAL HANDLERS FOR VARIANT MULTI-IMAGE WIDGET (Section 7)
+// -------------------------------------------------------------
+window.tcHandleVariantFilesPicked = function (input) {
+  const wrap = input && input.closest ? input.closest(".tc-vim-wrap") : null;
+  const strip = wrap ? wrap.querySelector(".tc-vim-pending-strip") : null;
+  if (!strip) return;
+  strip.innerHTML = "";
+  if (!input.files || input.files.length === 0) return;
+
+  Array.from(input.files).forEach((file) => {
+    const badge = document.createElement("div");
+    badge.className = "tc-vim-pending-thumb";
+    const img = document.createElement("img");
+    img.alt = file.name || "Variant photo preview";
+    const label = document.createElement("span");
+    label.textContent = `${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
+    badge.appendChild(img);
+    badge.appendChild(label);
+    strip.appendChild(badge);
+
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+};
+
+window.tcHandleVariantPrimaryChange = function (radio) {
+  const wrap = radio && radio.closest ? radio.closest(".tc-vim-wrap") : null;
+  if (!wrap) return;
+  wrap.querySelectorAll(".tc-vim-card").forEach((c) => c.classList.remove("is-primary"));
+  const card = radio.closest(".tc-vim-card");
+  if (card && radio.checked) {
+    card.classList.add("is-primary");
+  }
+};
+
+window.tcHandleVariantDeleteToggle = function (checkbox) {
+  const card = checkbox && checkbox.closest ? checkbox.closest(".tc-vim-card") : null;
+  if (card) {
+    card.classList.toggle("marked-for-delete", checkbox.checked);
+  }
 };

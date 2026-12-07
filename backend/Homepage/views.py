@@ -92,6 +92,10 @@ def serialize_homepage_product(p):
     if is_var and active_variants:
         for v in active_variants:
             v_title = v.size.name if v.size else (v.variant_name or v.get_title())
+            v_imgs = [img["url"] for img in v.get_all_images()]
+            v_primary = v_imgs[0] if v_imgs else (
+                (v.colour.get_primary_image_url() if v.colour else "") or main_img_url
+            )
             variants_list.append({
                 "id": v.id,
                 "title": v_title,
@@ -99,7 +103,8 @@ def serialize_homepage_product(p):
                 "original_price": clean_curr(v.original_price or v.price),
                 "discount": v.discount_percentage,
                 "stock": v.stock,
-                "image": v.get_image_url(),
+                "image": v_primary,
+                "images": v_imgs,
             })
 
     # Build prefetched colour swatches & gallery image list without extra SQL queries
@@ -359,7 +364,7 @@ def home(request):
                     linked_ids = [p.id for p in linked_products]
                     linked_qs = Product.objects.filter(id__in=linked_ids, is_active=True, approval_status="approved").select_related(
                         "category_ref", "subcategory_ref"
-                    ).prefetch_related("gallery_images", "variants__size", "colours__images", "sizes")
+                    ).prefetch_related("gallery_images", "variants__size", "variants__colour", "variants__images", "colours__images", "sizes")
                     for p in linked_qs:
                         if p.id not in picked_ids:
                             prioritized_deals.append(serialize_homepage_product(p))
@@ -376,7 +381,7 @@ def home(request):
                     ).exclude(
                         id__in=picked_ids
                     ).select_related("category_ref", "subcategory_ref").prefetch_related(
-                        "gallery_images", "variants__size", "colours__images", "sizes"
+                        "gallery_images", "variants__size", "variants__colour", "variants__images", "colours__images", "sizes"
                     ).order_by("-is_deal_of_the_day", "-discount_value", "-created_at")[:(10 - len(prioritized_deals))]
                     for p in cat_deals_qs:
                         prioritized_deals.append(serialize_homepage_product(p))
@@ -391,7 +396,7 @@ def home(request):
                 ).exclude(
                     id__in=picked_ids
                 ).select_related("category_ref", "subcategory_ref").prefetch_related(
-                    "gallery_images", "variants__size", "colours__images", "sizes"
+                    "gallery_images", "variants__size", "variants__colour", "variants__images", "colours__images", "sizes"
                 ).order_by("-is_deal_of_the_day", "-discount_value", "-created_at")[:(10 - len(prioritized_deals))]
 
                 for p in deals_qs:
@@ -409,7 +414,7 @@ def home(request):
                 ).exclude(
                     id__in=existing_ids
                 ).select_related("category_ref", "subcategory_ref").prefetch_related(
-                    "gallery_images", "variants__size", "colours__images", "sizes"
+                    "gallery_images", "variants__size", "variants__colour", "variants__images", "colours__images", "sizes"
                 ).order_by("-is_featured", "-created_at")[:(8 - len(todays_deals))]
                 for p in pad_qs:
                     todays_deals.append(serialize_homepage_product(p))
@@ -423,7 +428,7 @@ def home(request):
             ).filter(
                 Q(category_ref=cat) | Q(category__iexact=cat.name)
             ).select_related("category_ref", "subcategory_ref").prefetch_related(
-                "gallery_images", "variants__size", "colours__images", "sizes"
+                "gallery_images", "variants__size", "variants__colour", "variants__images", "colours__images", "sizes"
             ).order_by("-is_featured", "-created_at")[:8]
 
             if cat_products_qs.exists():
@@ -672,6 +677,7 @@ def shop(request):
                 "variants",
                 "variants__size",
                 "variants__colour",
+                "variants__images",
                 "colours",
                 "colours__images",
                 "sizes",
@@ -1425,6 +1431,7 @@ def product_detail(request, pk):
             "variants",
             "variants__colour",
             "variants__size",
+            "variants__images",
         ),
         pk=pk,
         is_active=True,
@@ -1531,8 +1538,10 @@ def product_detail(request, pk):
             for c in colours
         ]
 
-        variants_data = [
-            {
+        variants_data = []
+        for v in variants:
+            v_all_imgs = [img["url"] for img in v.get_all_images()]
+            variants_data.append({
                 "id": v.id,
                 "colour_id": v.colour_id,
                 "colour_name": v.colour.name if v.colour else "",
@@ -1550,10 +1559,9 @@ def product_detail(request, pk):
                 "stock": v.stock,
                 "is_in_stock": v.is_in_stock,
                 "image_url": v.get_image_url(),
-                "has_custom_image": bool(v.image or v.image_url),
-            }
-            for v in variants
-        ]
+                "images": v_all_imgs,
+                "has_custom_image": bool(v_all_imgs),
+            })
 
         context.update({
             "colours": colours,

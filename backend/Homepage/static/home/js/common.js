@@ -21,8 +21,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const closeBtn = document.getElementById("close-drawer-btn");
     const floatingBtn = document.getElementById("floating-side-cart");
     const navCartBtn = document.getElementById("nav-cart-btn");
+    const mobileBottomCartBtn = document.getElementById("mobile-bottom-cart-btn");
     const navBadge = document.getElementById("nav-cart-badge");
     const sideBadge = document.getElementById("side-cart-badge");
+    const mobileBottomBadge = document.getElementById("mobile-bottom-cart-badge");
     const drawerCount = document.getElementById("drawer-items-count");
     const itemsContainer = document.getElementById("drawer-items-container");
     const drawerFooter = document.getElementById("drawer-footer");
@@ -146,6 +148,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const count = calculateTotalCount(cart);
 
         if (navBadge) navBadge.textContent = count;
+        if (mobileBottomBadge) mobileBottomBadge.textContent = count;
         if (sideBadge) {
             sideBadge.textContent = count;
             sideBadge.classList.add("bump");
@@ -294,6 +297,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // Event Listeners for drawer controls
     if (floatingBtn) floatingBtn.addEventListener("click", openCartDrawer);
     if (navCartBtn) navCartBtn.addEventListener("click", openCartDrawer);
+    if (mobileBottomCartBtn) mobileBottomCartBtn.addEventListener("click", openCartDrawer);
     if (closeBtn) closeBtn.addEventListener("click", closeCartDrawer);
     if (overlay) overlay.addEventListener("click", closeCartDrawer);
     if (continueBtn) continueBtn.addEventListener("click", closeCartDrawer);

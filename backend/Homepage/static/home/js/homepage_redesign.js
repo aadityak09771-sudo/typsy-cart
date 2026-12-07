@@ -234,7 +234,53 @@ document.addEventListener("DOMContentLoaded", () => {
         autoAdvanceMs: 3600
     });
 
-    // Explore Top Categories active-tab rail controls (shares queued target scrolling)
+    // Independent category-wise Explore Our Top Categories carousels
+    document.querySelectorAll(".tc-explore-row-carousel").forEach((rowWrap) => {
+        const rail = rowWrap.querySelector(".tc-explore-rail");
+        const rowPrev = rowWrap.querySelector(".tc-explore-row-prev");
+        const rowNext = rowWrap.querySelector(".tc-explore-row-next");
+        if (!rail) return;
+
+        const scroller = createRailScroller(rail, ".tc-product-card-wrap", 180);
+
+        const syncEdgeStates = () => {
+            const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
+            if (rowPrev) rowPrev.classList.toggle("is-at-edge", rail.scrollLeft <= 4 || maxScroll <= 4);
+            if (rowNext) rowNext.classList.toggle("is-at-edge", maxScroll <= 4 || rail.scrollLeft >= maxScroll - 4);
+        };
+
+        const onManualScroll = () => scroller.cancelProgrammatic();
+        const onPrevClick = (e) => {
+            e.preventDefault();
+            scroller.step(-1);
+        };
+        const onNextClick = (e) => {
+            e.preventDefault();
+            scroller.step(1);
+        };
+
+        rowPrev?.addEventListener("click", onPrevClick);
+        rowNext?.addEventListener("click", onNextClick);
+        rail.addEventListener("scroll", syncEdgeStates, { passive: true });
+        rail.addEventListener("touchstart", onManualScroll, { passive: true });
+        rail.addEventListener("pointerdown", onManualScroll, { passive: true });
+        rail.addEventListener("wheel", onManualScroll, { passive: true });
+        window.addEventListener("resize", syncEdgeStates);
+        syncEdgeStates();
+
+        teardowns.push(() => {
+            scroller.teardown();
+            rowPrev?.removeEventListener("click", onPrevClick);
+            rowNext?.removeEventListener("click", onNextClick);
+            rail.removeEventListener("scroll", syncEdgeStates);
+            rail.removeEventListener("touchstart", onManualScroll);
+            rail.removeEventListener("pointerdown", onManualScroll);
+            rail.removeEventListener("wheel", onManualScroll);
+            window.removeEventListener("resize", syncEdgeStates);
+        });
+    });
+
+    // Explore Top Categories active-tab rail controls (shares queued target scrolling on mobile/tablet)
     const explorePrevBtn = document.querySelector("#tc-explore-prev");
     const exploreNextBtn = document.querySelector("#tc-explore-next");
     const exploreScrollers = new WeakMap();

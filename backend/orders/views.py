@@ -197,6 +197,7 @@ def products_json(request):
             "variants",
             "variants__colour",
             "variants__size",
+            "variants__images",
         ).order_by("id")
 
         items = []
@@ -290,6 +291,7 @@ def products_json(request):
                         "stock": v.stock,
                         "is_available": v.is_in_stock,
                         "image_url": v.get_image_url(),
+                        "images": [img["url"] for img in v.get_all_images()],
                     }
                     for v in active_variants
                 ] if is_var else [],

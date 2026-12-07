@@ -504,7 +504,7 @@ class StageBSEOAndGEOTests(TestCase):
             resp1 = self.client.get("/shop/", HTTP_HOST="tipsycart.in")
         self.assertEqual(resp1.status_code, 200)
         count1 = len(ctx1)
-        self.assertLessEqual(count1, 22, f"Unexpectedly high query count on /shop/: {count1}")
+        self.assertLessEqual(count1, 23, f"Unexpectedly high query count on /shop/: {count1}")
 
         # Adding 5 more products must not grow the SQL query count on /shop/
         for i in range(5):
@@ -1073,6 +1073,22 @@ class HomepageUIRedesignTests(TestCase):
         self.assertNotIn("tipsycart-logo.png", cat_section_html)
         self.assertNotIn("tc-cat-toggle-more", cat_section_html)
 
+        # Mobile 4-column category grid CSS + complete mobile homepage redesign keeps desktop rail intact on >=1024px
+        from django.conf import settings
+        css_src = (settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "homepage_redesign.css").read_text(encoding="utf-8")
+        common_css_src = (settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "common.css").read_text(encoding="utf-8")
+        self.assertIn("grid-template-columns: repeat(6, minmax(0, 1fr));", css_src)
+        self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", css_src)
+        self.assertIn(".tc-section-category .tc-rail-controls", css_src)
+        self.assertIn("object-fit: contain;", css_src)
+        self.assertIn("homepage_redesign.css?v=2.5", home_html)
+        self.assertIn("common.css?v=5.5", home_html)
+        self.assertIn("All Categories", home_html)
+        self.assertIn('class="tc-mobile-bottom-nav"', home_html)
+        self.assertIn('id="mobile-bottom-cart-btn"', home_html)
+        self.assertIn('id="mobile-bottom-cart-badge"', home_html)
+        self.assertIn(".tc-mobile-bottom-nav", common_css_src)
+
     def test_homepage_product_cards_render_cleanly_in_deals_and_explore_and_auth_navbar_preserved(self):
         home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
         self.assertIn("Deal Serum UI", home_html)
@@ -1081,6 +1097,10 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn('class="tc-card-add-btn"', home_html)
         # Explore rails share class without duplicate id="tc-explore-rail"
         self.assertNotIn('id="tc-explore-rail"', home_html)
+        self.assertIn('class="tc-explore-row-cat"', home_html)
+        self.assertIn('class="tc-rail-btn tc-explore-row-prev"', home_html)
+        self.assertIn('class="tc-rail-btn tc-explore-row-next"', home_html)
+        self.assertIn('class="tc-explore-row-view-all"', home_html)
 
         from django.conf import settings
         js_src = (settings.BASE_DIR / "Homepage" / "static" / "home" / "js" / "homepage_redesign.js").read_text(encoding="utf-8")

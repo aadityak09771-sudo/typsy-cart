@@ -1809,22 +1809,26 @@ document.addEventListener("DOMContentLoaded", function () {
             savingsDisplay.style.display = "none";
         }
 
-        // Update gallery photo if this specific weight/variant has a custom image
-        if (match.has_custom_image && match.image_url && galleryCtrl) {
-            const track = document.getElementById("tc-detail-slider-track");
-            const slides = track ? track.querySelectorAll(".tc-detail-slide img") : [];
-            let existingIdx = -1;
-            slides.forEach((img, idx) => {
-                if (img.src === match.image_url || img.getAttribute("src") === match.image_url) {
-                    existingIdx = idx;
-                }
-            });
-
-            if (existingIdx >= 0) {
-                galleryCtrl.scrollToIndex(existingIdx);
-            } else if (typeof galleryCtrl.rebuildGallery === "function") {
-                const combined = [match.image_url, ...baseGalleryUrls.filter(u => u !== match.image_url)];
+        // Update gallery photos when this specific variant has one or multiple custom images
+        const variantImgs = (Array.isArray(match.images) && match.images.length)
+            ? match.images
+            : (match.image_url ? [match.image_url] : []);
+        if (match.has_custom_image && variantImgs.length && galleryCtrl) {
+            if (typeof galleryCtrl.rebuildGallery === "function") {
+                const combined = [...variantImgs, ...baseGalleryUrls.filter(u => !variantImgs.includes(u))];
                 galleryCtrl.rebuildGallery(combined);
+            } else {
+                const track = document.getElementById("tc-detail-slider-track");
+                const slides = track ? track.querySelectorAll(".tc-detail-slide img") : [];
+                let existingIdx = -1;
+                slides.forEach((img, idx) => {
+                    if (img.src === variantImgs[0] || img.getAttribute("src") === variantImgs[0]) {
+                        existingIdx = idx;
+                    }
+                });
+                if (existingIdx >= 0) {
+                    galleryCtrl.scrollToIndex(existingIdx);
+                }
             }
         }
 

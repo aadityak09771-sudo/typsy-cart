@@ -17,6 +17,45 @@ def optimize_image_url(url):
     return url
 
 
+def _resolve_media_or_url(image_field, image_url_str=""):
+    """Resolve uploaded ImageField or direct URL/static path cleanly without duplicating media fallbacks."""
+    if image_field:
+        try:
+            url = image_field.url
+            if url and (url.startswith("http://") or url.startswith("https://")):
+                return optimize_image_url(url)
+            if hasattr(image_field, "path"):
+                try:
+                    if os.path.exists(image_field.path):
+                        return optimize_image_url(url)
+                except (NotImplementedError, Exception):
+                    return optimize_image_url(url)
+            else:
+                return optimize_image_url(url)
+        except Exception:
+            pass
+        fname = os.path.basename(getattr(image_field, "name", "") or "")
+        if fname and os.path.exists(os.path.join(settings.BASE_DIR, "Homepage/static/home/images/products", fname)):
+            return f"/static/home/images/products/{fname}"
+
+    if image_url_str and image_url_str.strip():
+        url = image_url_str.strip()
+        if url.startswith("http://") or url.startswith("https://"):
+            return optimize_image_url(url)
+        if url.startswith("/media/"):
+            rel_path = url.replace("/media/", "").lstrip("/")
+            full_path = os.path.join(settings.MEDIA_ROOT, rel_path)
+            if os.path.exists(full_path):
+                return url
+            fname = os.path.basename(rel_path)
+            if fname and os.path.exists(os.path.join(settings.BASE_DIR, "Homepage/static/home/images/products", fname)):
+                return f"/static/home/images/products/{fname}"
+        else:
+            return optimize_image_url(url)
+
+    return ""
+
+
 class Category(models.Model):
     name = models.CharField(max_length=100, unique=True, db_index=True)
     slug = models.SlugField(max_length=120, unique=True, blank=True)
@@ -546,28 +585,48 @@ class Product(models.Model):
         if self.image and self.image_url and self.image_url.startswith("/media/"):
             self.image_url = ""
 
-        # 2. Original price fallback
+        # 2. Original price / auto-price from discount fallback
+        if self.price is None and self.original_price is not None and self.original_price > 0:
+            orig = Decimal(str(self.original_price))
+            if self.discount_enabled and self.discount_value and self.discount_value > 0:
+                if self.discount_type == "percentage":
+                    pct = min(Decimal("99.00"), max(Decimal("0.00"), Decimal(str(self.discount_value))))
+                    calc_price = orig * (Decimal("100.00") - pct) / Decimal("100.00")
+                    self.price = max(Decimal("1.00"), round(calc_price, 2))
+                else:
+                    calc_price = orig - Decimal(str(self.discount_value))
+                    self.price = max(Decimal("1.00"), round(calc_price, 2))
+            else:
+                self.price = orig
+
         if self.original_price is None or self.original_price <= 0:
             self.original_price = self.price
 
-        # 4. Smart discount sync (Manual Selling Price is KING):
-        # If both original_price (MRP) and price (Selling Price) are provided:
+        # 4. Smart discount sync (Manual Selling Price is KING; preserve fixed discount if exact match):
         if self.original_price and self.price is not None:
-            if self.original_price > self.price:
+            orig = Decimal(str(self.original_price))
+            cur = Decimal(str(self.price))
+            if orig > cur:
                 self.discount_enabled = True
-                self.discount_type = "percentage"
-                orig = Decimal(str(self.original_price))
-                cur = Decimal(str(self.price))
-                diff = orig - cur
-                self.discount_value = round((diff / orig) * Decimal("100.00"), 2)
+                if (
+                    self.discount_type == "fixed"
+                    and self.discount_value
+                    and self.discount_value > 0
+                    and max(Decimal("1.00"), round(orig - Decimal(str(self.discount_value)), 2)) == cur
+                ):
+                    pass
+                else:
+                    self.discount_type = "percentage"
+                    diff = orig - cur
+                    self.discount_value = round((diff / orig) * Decimal("100.00"), 2)
             elif self.discount_enabled and self.discount_value and self.discount_value > 0:
                 # If price was not manually changed and discount is explicitly configured
                 if self.discount_type == "percentage":
-                    pct = min(Decimal("99.00"), max(Decimal("0.00"), self.discount_value))
-                    calc_price = self.original_price * (Decimal("100.00") - pct) / Decimal("100.00")
+                    pct = min(Decimal("99.00"), max(Decimal("0.00"), Decimal(str(self.discount_value))))
+                    calc_price = orig * (Decimal("100.00") - pct) / Decimal("100.00")
                     self.price = max(Decimal("1.00"), round(calc_price, 2))
                 else:
-                    calc_price = self.original_price - self.discount_value
+                    calc_price = orig - Decimal(str(self.discount_value))
                     self.price = max(Decimal("1.00"), round(calc_price, 2))
             else:
                 self.discount_enabled = False
@@ -1312,16 +1371,65 @@ class ProductVariant(models.Model):
             return Decimal("0.00")
         return round(self.original_price - self.price, 2)
 
-    def get_image_url(self):
-        if self.image:
+    def get_all_images(self):
+        """
+        Return ordered list of custom gallery images attached specifically to this variant
+        (prioritizing ProductVariantImage primary -> gallery order -> legacy single image/image_url).
+        """
+        imgs = []
+        seen = set()
+
+        if self.pk:
             try:
-                url = self.image.url
-                if url:
-                    return optimize_image_url(url)
+                raw_imgs = sorted(
+                    list(self.images.all()),
+                    key=lambda item: (not bool(item.is_primary), item.display_order, item.id),
+                )
+                for vimg in raw_imgs:
+                    url = vimg.get_image_url()
+                    if url and url not in seen:
+                        imgs.append({
+                            "url": url,
+                            "is_primary": vimg.is_primary,
+                            "id": vimg.id,
+                            "source": "variant_gallery",
+                        })
+                        seen.add(url)
             except Exception:
                 pass
-        if self.image_url:
-            return optimize_image_url(self.image_url)
+
+        own_url = _resolve_media_or_url(self.image, self.image_url)
+        if own_url and own_url not in seen:
+            has_primary = any(i["is_primary"] for i in imgs)
+            entry = {
+                "url": own_url,
+                "is_primary": not has_primary,
+                "id": 0,
+                "source": "variant_cover",
+            }
+            if not has_primary:
+                imgs.insert(0, entry)
+            else:
+                imgs.append(entry)
+            seen.add(own_url)
+
+        return imgs
+
+    @property
+    def has_custom_images(self):
+        if self.image or self.image_url:
+            return True
+        if self.pk:
+            try:
+                return len(list(self.images.all())) > 0
+            except Exception:
+                return False
+        return False
+
+    def get_image_url(self):
+        variant_imgs = self.get_all_images()
+        if variant_imgs:
+            return variant_imgs[0]["url"]
         if self.colour:
             c_url = self.colour.get_primary_image_url()
             if c_url:
@@ -1354,7 +1462,16 @@ class ProductVariant(models.Model):
                 raise ValidationError({"discount_value": "Fixed discount cannot equal or exceed original price."})
 
     def save(self, *args, **kwargs):
-        # 0. Fallback for price from product if not provided
+        # 0. Auto-calculate variant price from variant MRP + discount if price omitted
+        if self.price is None and self.original_price and self.original_price > 0 and self.discount_enabled and self.discount_value and self.discount_value > 0:
+            orig = Decimal(str(self.original_price))
+            if self.discount_type == "percentage":
+                pct = min(Decimal("99.00"), max(Decimal("0.00"), Decimal(str(self.discount_value))))
+                self.price = max(Decimal("1.00"), round(orig * (Decimal("100.00") - pct) / Decimal("100.00"), 2))
+            else:
+                self.price = max(Decimal("1.00"), round(orig - Decimal(str(self.discount_value)), 2))
+
+        # 0b. Fallback for price from product if not provided
         if self.price is None:
             if hasattr(self, "product") and self.product and getattr(self.product, "price", None) is not None:
                 self.price = self.product.price
@@ -1411,6 +1528,55 @@ class ProductVariant(models.Model):
 
         super().save(*args, **kwargs)
 
+
+class ProductVariantImage(models.Model):
+    """Multiple gallery images attached directly to an individual ProductVariant (pack/size/colour)."""
+
+    variant = models.ForeignKey(
+        ProductVariant,
+        on_delete=models.CASCADE,
+        related_name="images",
+    )
+    image = models.ImageField(
+        upload_to="products/variants/gallery/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Upload variant image directly from computer (Cloudinary in production)",
+    )
+    image_url = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Optional direct external image URL",
+    )
+    is_primary = models.BooleanField(
+        default=False,
+        help_text="Primary thumbnail for this variant",
+    )
+    display_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Variant Image"
+        verbose_name_plural = "Variant Images"
+        ordering = ["-is_primary", "display_order", "id"]
+
+    def __str__(self):
+        return f"{self.variant.get_title()} Image #{self.id}"
+
+    def save(self, *args, **kwargs):
+        if self.is_primary and self.variant_id:
+            ProductVariantImage.objects.filter(variant=self.variant).exclude(pk=self.pk).update(is_primary=False)
+        super().save(*args, **kwargs)
+
+    def get_image_url(self):
+        resolved = _resolve_media_or_url(self.image, self.image_url)
+        if resolved:
+            return resolved
+        if self.variant_id and self.variant.product_id:
+            return self.variant.product.get_image_url()
+        return "/static/home/images/tipsycart-logo.png"
 
 
 class SearchSynonym(models.Model):

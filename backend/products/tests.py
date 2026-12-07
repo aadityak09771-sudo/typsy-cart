@@ -366,4 +366,245 @@ class Stage4Migration0024SafetyTests(TransactionTestCase):
             self.assertGreaterEqual(SearchSynonym.objects.count(), 13)
         finally:
             executor.loader.build_graph()
-            executor.migrate([("products", "0024_seed_multilingual_synonyms")])
+            executor.migrate([("products", "0025_productvariantimage")])
+
+
+class AdminAutoPriceFromDiscountTests(TestCase):
+    """Verify leaving Selling Price blank in Admin auto-calculates Price from MRP + Discount."""
+
+    def setUp(self):
+        self.cat = Category.objects.create(name="Discount Auto Test", slug="discount-auto-test", is_active=True)
+
+    def test_admin_form_calculates_price_from_original_price_and_percentage_when_price_left_blank(self):
+        from products.admin import ProductAdminForm
+
+        form = ProductAdminForm(
+            data={
+                "name": "Auto Discount Tea 500g",
+                "category": "Groceries",
+                "category_ref": str(self.cat.id),
+                "product_type": "simple",
+                "variant_display_style": "colour",
+                "unit_type": "weight",
+                "unit": "g",
+                "original_price": "500.00",
+                "price": "",
+                "discount_enabled": "on",
+                "discount_type": "percentage",
+                "discount_value": "20.00",
+                "stock": "15",
+                "is_available": "on",
+                "is_active": "on",
+                "approval_status": "approved",
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors.as_json())
+        self.assertEqual(form.cleaned_data["price"], Decimal("400.00"))
+        saved = form.save()
+        saved.refresh_from_db()
+        self.assertEqual(saved.price, Decimal("400.00"))
+        self.assertEqual(saved.original_price, Decimal("500.00"))
+        self.assertTrue(saved.discount_enabled)
+        self.assertEqual(saved.discount_percentage, 20)
+
+    def test_admin_form_calculates_price_from_fixed_discount_when_price_left_blank(self):
+        from products.admin import ProductAdminForm
+
+        form = ProductAdminForm(
+            data={
+                "name": "Auto Fixed Discount Honey",
+                "category": "Groceries",
+                "category_ref": str(self.cat.id),
+                "product_type": "simple",
+                "variant_display_style": "colour",
+                "unit_type": "weight",
+                "unit": "g",
+                "original_price": "500.00",
+                "price": "",
+                "discount_enabled": "on",
+                "discount_type": "fixed",
+                "discount_value": "75.00",
+                "stock": "10",
+                "is_available": "on",
+                "is_active": "on",
+                "approval_status": "approved",
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors.as_json())
+        saved = form.save()
+        saved.refresh_from_db()
+        self.assertEqual(saved.price, Decimal("425.00"))
+        self.assertEqual(saved.discount_type, "fixed")
+
+    def test_product_model_save_auto_calculates_price_when_omitted(self):
+        prod = Product.objects.create(
+            name="Model Auto Price Pack",
+            category=self.cat.name,
+            category_ref=self.cat,
+            original_price=Decimal("200.00"),
+            price=None,
+            discount_enabled=True,
+            discount_type="percentage",
+            discount_value=Decimal("25.00"),
+            stock=5,
+            is_active=True,
+            approval_status="approved",
+        )
+        prod.refresh_from_db()
+        self.assertEqual(prod.price, Decimal("150.00"))
+
+
+class VariantMultiImageTests(TestCase):
+    """Verify multiple images per ProductVariant in models, Admin widget, and product detail storefront."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from products.models import ProductSize, ProductVariant, ProductVariantImage
+
+        User = get_user_model()
+        self.admin_user = User.objects.create_superuser("var_admin", "var_admin@tipsycart.in", "StrongPass!2026A")
+        self.cat = Category.objects.create(name="Variant Gallery Test", slug="variant-gallery-test", is_active=True)
+        self.product = Product.objects.create(
+            name="Organic Trail Mix",
+            category=self.cat.name,
+            category_ref=self.cat,
+            product_type="variable",
+            unit_type="weight",
+            price=Decimal("250.00"),
+            original_price=Decimal("300.00"),
+            stock=20,
+            is_active=True,
+            approval_status="approved",
+        )
+        self.size = ProductSize.objects.create(product=self.product, name="500 g", display_order=1)
+        self.variant = ProductVariant.objects.create(
+            product=self.product,
+            size=self.size,
+            variant_name="500 g Pack",
+            price=Decimal("250.00"),
+            original_price=Decimal("300.00"),
+            stock=12,
+            is_active=True,
+        )
+        self.ProductVariantImage = ProductVariantImage
+
+    def test_variant_multiple_images_ordering_and_product_detail_serialization(self):
+        img1 = self.ProductVariantImage.objects.create(
+            variant=self.variant,
+            image_url="https://res.cloudinary.com/demo/image/upload/pack-side.jpg",
+            display_order=2,
+            is_primary=False,
+        )
+        img2 = self.ProductVariantImage.objects.create(
+            variant=self.variant,
+            image_url="https://res.cloudinary.com/demo/image/upload/pack-front.jpg",
+            display_order=1,
+            is_primary=True,
+        )
+        img3 = self.ProductVariantImage.objects.create(
+            variant=self.variant,
+            image_url="https://res.cloudinary.com/demo/image/upload/pack-back.jpg",
+            display_order=3,
+            is_primary=False,
+        )
+
+        all_imgs = self.variant.get_all_images()
+        self.assertEqual(len(all_imgs), 3)
+        self.assertEqual(all_imgs[0]["id"], img2.id)
+        self.assertIn("pack-front.jpg", self.variant.get_image_url())
+        self.assertTrue(all("f_auto,q_auto" in i["url"] for i in all_imgs))
+        self.assertEqual([i["id"] for i in all_imgs], [img2.id, img1.id, img3.id])
+
+        resp = Client().get(f"/product/{self.product.id}/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn("pack-front.jpg", html)
+        self.assertIn("pack-side.jpg", html)
+        self.assertIn("pack-back.jpg", html)
+
+    def test_admin_renders_variant_multi_image_widget_and_uploads_multiple_files(self):
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00"
+            b"\x00\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        client = Client()
+        client.force_login(self.admin_user)
+        sess = client.session
+        sess["admin_mfa_verified_uid"] = self.admin_user.pk
+        sess.save()
+
+        change_url = f"/admin/products/product/{self.product.id}/change/"
+        get_resp = client.get(change_url, HTTP_HOST="tipsycart.in")
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, "tc-vim-upload-btn")
+
+        f1 = SimpleUploadedFile("var_one.png", tiny_png, content_type="image/png")
+        f2 = SimpleUploadedFile("var_two.png", tiny_png, content_type="image/png")
+        post_data = {
+            "name": self.product.name,
+            "category": self.cat.name,
+            "category_ref": str(self.cat.id),
+            "product_type": "variable",
+            "unit_type": "weight",
+            "original_price": "300.00",
+            "price": "",
+            "discount_enabled": "on",
+            "discount_type": "percentage",
+            "discount_value": "10.00",
+            "stock": "20",
+            "is_available": "on",
+            "is_active": "on",
+            "approval_status": "approved",
+            "variant_display_style": "colour",
+            "gallery_images-TOTAL_FORMS": "0",
+            "gallery_images-INITIAL_FORMS": "0",
+            "gallery_images-MIN_NUM_FORMS": "0",
+            "gallery_images-MAX_NUM_FORMS": "1000",
+            "colours-TOTAL_FORMS": "0",
+            "colours-INITIAL_FORMS": "0",
+            "colours-MIN_NUM_FORMS": "0",
+            "colours-MAX_NUM_FORMS": "1000",
+            "sizes-TOTAL_FORMS": "1",
+            "sizes-INITIAL_FORMS": "1",
+            "sizes-MIN_NUM_FORMS": "0",
+            "sizes-MAX_NUM_FORMS": "1000",
+            "sizes-0-id": str(self.size.id),
+            "sizes-0-product": str(self.product.id),
+            "sizes-0-name": self.size.name,
+            "sizes-0-display_order": "1",
+            "sizes-0-is_active": "on",
+            "variants-TOTAL_FORMS": "1",
+            "variants-INITIAL_FORMS": "1",
+            "variants-MIN_NUM_FORMS": "0",
+            "variants-MAX_NUM_FORMS": "1000",
+            "variants-0-id": str(self.variant.id),
+            "variants-0-product": str(self.product.id),
+            "variants-0-size": str(self.size.id),
+            "variants-0-variant_name": self.variant.variant_name,
+            "variants-0-original_price": "300.00",
+            "variants-0-price": "250.00",
+            "variants-0-stock": "12",
+            "variants-0-sku": self.variant.sku,
+            "variants-0-is_active": "on",
+            "variant_bulk_files_variants-0": [f1, f2],
+        }
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(
+                MEDIA_ROOT=tmp_media,
+                STORAGES={
+                    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+                },
+            ):
+                post_resp = client.post(change_url, data=post_data, HTTP_HOST="tipsycart.in")
+                self.assertEqual(post_resp.status_code, 302)
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("270.00"))
+        self.assertEqual(self.variant.images.count(), 2)
+        self.assertEqual(self.variant.images.filter(is_primary=True).count(), 1)

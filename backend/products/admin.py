@@ -34,6 +34,7 @@ from .models import (
     ProductColourImage,
     ProductSize,
     ProductVariant,
+    ProductVariantImage,
     SearchSynonym,
 )
 from .services.zip_importer import ZipProductImporter, sanitize_zip_path
@@ -532,6 +533,15 @@ class ProductAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if "price" in self.fields:
+            self.fields["price"].required = False
+            self.fields["price"].help_text = (
+                "Final selling price in INR (used in cart and checkout). "
+                "Leave blank and enable Discount below to auto-calculate from Original price & Discount."
+            )
+            self.fields["price"].widget.attrs.update({
+                "placeholder": "Auto from discount or enter manually",
+            })
         if "discount_value" in self.fields:
             self.fields["discount_value"].required = False
             if self.fields["discount_value"].initial is None:
@@ -568,21 +578,45 @@ class ProductAdminForm(forms.ModelForm):
                     f"Subcategory '{subcategory_ref.name}' belongs to category '{subcategory_ref.category.name}', not '{category_ref.name}'. Please choose a matching subcategory."
                 )
 
+        if discount_enabled and discount_val and discount_val > 0:
+            if discount_type == "percentage" and discount_val > 99:
+                self.add_error("discount_value", "Percentage discount cannot exceed 99%.")
+            elif discount_type == "fixed" and orig_price and discount_val >= orig_price:
+                self.add_error("discount_value", "Fixed discount cannot equal or exceed original price.")
+
+        if price is None:
+            if orig_price is not None and orig_price > 0:
+                if discount_enabled and discount_val and discount_val > 0:
+                    if discount_type == "percentage":
+                        pct = min(Decimal("99.00"), max(Decimal("0.00"), Decimal(str(discount_val))))
+                        price = max(Decimal("1.00"), round(Decimal(str(orig_price)) * (Decimal("100.00") - pct) / Decimal("100.00"), 2))
+                    else:
+                        price = max(Decimal("1.00"), round(Decimal(str(orig_price)) - Decimal(str(discount_val)), 2))
+                else:
+                    price = orig_price
+                cleaned_data["price"] = price
+            else:
+                self.add_error("price", "Please enter a Selling Price or provide an Original Price.")
+
         if orig_price is None or orig_price <= 0:
             if price and price > 0:
                 cleaned_data["original_price"] = price
                 orig_price = price
 
-        if orig_price and price and orig_price > price:
+        if orig_price and price is not None and orig_price > price:
             cleaned_data["discount_enabled"] = True
-            cleaned_data["discount_type"] = "percentage"
-            diff = orig_price - price
-            cleaned_data["discount_value"] = round((diff / orig_price) * Decimal("100.00"), 2)
-        elif discount_enabled and discount_val and discount_val > 0:
-            if discount_type == "percentage" and discount_val > 99:
-                self.add_error("discount_value", "Percentage discount cannot exceed 99%.")
-            elif discount_type == "fixed" and orig_price and discount_val >= orig_price:
-                self.add_error("discount_value", "Fixed discount cannot equal or exceed original price.")
+            if (
+                discount_enabled
+                and discount_type == "fixed"
+                and discount_val
+                and discount_val > 0
+                and max(Decimal("1.00"), round(Decimal(str(orig_price)) - Decimal(str(discount_val)), 2)) == Decimal(str(price))
+            ):
+                cleaned_data["discount_type"] = "fixed"
+            else:
+                cleaned_data["discount_type"] = "percentage"
+                diff = Decimal(str(orig_price)) - Decimal(str(price))
+                cleaned_data["discount_value"] = round((diff / Decimal(str(orig_price))) * Decimal("100.00"), 2)
 
         if cleaned_data.get("discount_value") is None:
             cleaned_data["discount_value"] = Decimal("0.00")
@@ -1042,13 +1076,97 @@ class ProductSizeInline(admin.TabularInline):
     verbose_name_plural = "6. Product Sizes & Weight Options (e.g. 250g, 500g, 1kg, S, M, L) — Enter units/weights ONLY, do NOT enter product names"
 
 
+class VariantImagesWidget(forms.Widget):
+    """
+    Inline multi-image gallery widget for each ProductVariant row in Section 7:
+    - Shows saved ProductVariantImage thumbnails with primary radio, display order, and remove checkbox.
+    - Supports selecting multiple images at once + instant FileReader preview strip before save.
+    """
+    def __init__(self, instance=None, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instance = instance
+
+    def render(self, name, value, attrs=None, renderer=None):
+        from django.utils.html import escape
+
+        prefix = name.replace("-variant_images_manager", "")
+        variant = self.instance
+
+        html = [f'<div class="tc-vim-wrap" data-prefix="{escape(prefix)}">']
+
+        if variant and variant.pk:
+            images = list(variant.images.all().order_by("-is_primary", "display_order", "id"))
+            if images:
+                html.append('  <div class="tc-vim-grid">')
+                for img in images:
+                    img_url = escape(img.get_image_url())
+                    is_prim = img.is_primary
+                    checked_attr = "checked" if is_prim else ""
+                    prim_cls = "is-primary" if is_prim else ""
+                    html.append(f'''
+                    <div class="tc-vim-card {prim_cls}" id="tc-vim-card-{img.id}">
+                      <div class="tc-vim-thumb">
+                        <img src="{img_url}" alt="Variant image" onerror="this.src='/static/home/images/tipsycart-logo.png';" />
+                      </div>
+                      <div class="tc-vim-meta">
+                        <label class="tc-vim-prim" title="Set as main photo for this variant">
+                          <input type="radio" name="variant_primary_{escape(prefix)}" value="{img.id}" {checked_attr} onchange="window.tcHandleVariantPrimaryChange(this)" />
+                          <span>★</span>
+                        </label>
+                        <input type="number" name="variant_img_order_{img.id}" value="{img.display_order}" min="0" class="tc-vim-order" title="Display order" />
+                        <label class="tc-vim-del" title="Remove on save">
+                          <input type="checkbox" name="variant_delete_img_{img.id}" value="1" onchange="window.tcHandleVariantDeleteToggle(this)" />
+                          <span>✕</span>
+                        </label>
+                      </div>
+                    </div>
+                    ''')
+                html.append('  </div>')
+
+        file_input_id = f"id_variant_bulk_files_{prefix}"
+        html.append('  <div class="tc-vim-upload-row">')
+        html.append(f'    <label for="{escape(file_input_id)}" class="tc-vim-upload-btn">📸 + Add Multiple Images</label>')
+        html.append(
+            f'    <input type="file" name="variant_bulk_files_{escape(prefix)}" id="{escape(file_input_id)}" '
+            'multiple accept="image/*" class="tc-cim-file-input" onchange="window.tcHandleVariantFilesPicked(this)" />'
+        )
+        html.append('  </div>')
+        html.append('  <div class="tc-vim-pending-strip"></div>')
+        html.append('</div>')
+        return mark_safe("".join(html))
+
+
+class ProductVariantImageInline(admin.TabularInline):
+    model = ProductVariantImage
+    extra = 2
+    fields = ("image_preview_small", "image", "image_url", "is_primary", "display_order")
+    readonly_fields = ("image_preview_small",)
+
+    def image_preview_small(self, obj):
+        url = obj.get_image_url() if obj and obj.pk else ""
+        if url:
+            return format_html(
+                '<img src="{}" style="width: 38px; height: 38px; object-fit: contain; border-radius: 6px; border: 1px solid #e2e8f0; background: #fff;" />',
+                url,
+            )
+        return "—"
+    image_preview_small.short_description = "Preview"
+
+
 class ProductVariantInlineForm(forms.ModelForm):
+    variant_images_manager = forms.CharField(
+        required=False,
+        label="Multiple Images",
+        help_text="Upload & manage multiple photos specifically for this variant.",
+    )
+
     class Meta:
         model = ProductVariant
         fields = "__all__"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["variant_images_manager"].widget = VariantImagesWidget(instance=self.instance)
         if "price" in self.fields:
             self.fields["price"].required = False
             self.fields["price"].help_text = "Variant Selling Price (₹)"
@@ -1068,7 +1186,7 @@ class ProductVariantInlineForm(forms.ModelForm):
             self.fields["discount_value"].widget.attrs.update({"placeholder": "Discount", "style": "min-width: 70px;"})
         if "image" in self.fields:
             self.fields["image"].required = False
-            self.fields["image"].help_text = "Optional"
+            self.fields["image"].help_text = "Optional primary photo (or add multiple photos in next column)"
         if "image_url" in self.fields:
             self.fields["image_url"].required = False
             self.fields["image_url"].widget.attrs.update({"placeholder": "Image URL (opt)", "style": "min-width: 110px;"})
@@ -1087,6 +1205,19 @@ class ProductVariantInlineForm(forms.ModelForm):
         cleaned_data = super().clean()
         price = cleaned_data.get("price")
         orig_price = cleaned_data.get("original_price")
+        discount_enabled = cleaned_data.get("discount_enabled")
+        discount_type = cleaned_data.get("discount_type")
+        discount_val = cleaned_data.get("discount_value")
+        if price is None and orig_price and orig_price > 0:
+            if discount_enabled and discount_val and discount_val > 0:
+                if discount_type == "percentage":
+                    pct = min(Decimal("99.00"), max(Decimal("0.00"), Decimal(str(discount_val))))
+                    price = max(Decimal("1.00"), round(Decimal(str(orig_price)) * (Decimal("100.00") - pct) / Decimal("100.00"), 2))
+                else:
+                    price = max(Decimal("1.00"), round(Decimal(str(orig_price)) - Decimal(str(discount_val)), 2))
+            else:
+                price = orig_price
+            cleaned_data["price"] = price
         if orig_price and price:
             if orig_price > price:
                 cleaned_data["discount_enabled"] = True
@@ -1111,6 +1242,7 @@ class ProductVariantInline(admin.TabularInline):
         "size",
         "variant_name",
         "image",
+        "variant_images_manager",
         "original_price",
         "price",
         "stock",
@@ -1120,7 +1252,7 @@ class ProductVariantInline(admin.TabularInline):
     readonly_fields = ("image_preview_small",)
     show_change_link = True
     verbose_name = "Independently Sold Variant"
-    verbose_name_plural = "7. Product Variants (Independent Pricing, Discounts, SKU & Stock)"
+    verbose_name_plural = "7. Product Variants (Independent Pricing, Discounts, SKU, Multiple Images & Stock)"
 
     @admin.display(description="Preview")
     def image_preview_small(self, obj):
@@ -1157,6 +1289,7 @@ class ProductVariantAdmin(admin.ModelAdmin):
     list_filter = ("product", "is_active", "colour", "size")
     search_fields = ("sku", "barcode", "product__name", "colour__name", "size__name")
     list_editable = ("price", "stock", "is_active")
+    inlines = [ProductVariantImageInline]
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name in ("size", "colour"):
@@ -1875,6 +2008,62 @@ class ProductAdmin(admin.ModelAdmin):
                             if first_img:
                                 first_img.is_primary = True
                                 first_img.save(update_fields=["is_primary"])
+
+                elif getattr(formset, "model", None) == ProductVariant:
+                    for variant_form in formset.forms:
+                        if not variant_form.cleaned_data or variant_form.cleaned_data.get("DELETE"):
+                            continue
+                        variant = variant_form.instance
+                        if not variant or not variant.pk:
+                            continue
+                        prefix = variant_form.prefix
+
+                        primary_vimg_id = request.POST.get(f"variant_primary_{prefix}")
+                        if primary_vimg_id:
+                            try:
+                                pv_id = int(primary_vimg_id)
+                                variant.images.filter(is_primary=True).exclude(id=pv_id).update(is_primary=False)
+                                variant.images.filter(id=pv_id).update(is_primary=True)
+                            except (ValueError, TypeError):
+                                pass
+
+                        for vimg in list(variant.images.all()):
+                            if request.POST.get(f"variant_delete_img_{vimg.id}") == "1":
+                                vimg.delete()
+                            else:
+                                order_val = request.POST.get(f"variant_img_order_{vimg.id}")
+                                if order_val is not None and str(order_val).strip() != "":
+                                    try:
+                                        new_order = int(order_val)
+                                        if vimg.display_order != new_order:
+                                            vimg.display_order = new_order
+                                            vimg.save(update_fields=["display_order"])
+                                    except (ValueError, TypeError):
+                                        pass
+
+                        new_vfiles = request.FILES.getlist(f"variant_bulk_files_{prefix}")
+                        if new_vfiles:
+                            has_primary = variant.images.filter(is_primary=True).exists()
+                            current_max = variant.images.count()
+                            for idx, f in enumerate(new_vfiles):
+                                is_prim = (not has_primary and idx == 0)
+                                ProductVariantImage.objects.create(
+                                    variant=variant,
+                                    image=f,
+                                    display_order=current_max + idx + 1,
+                                    is_primary=is_prim,
+                                )
+                            self.message_user(
+                                request,
+                                f"📸 Uploaded {len(new_vfiles)} photo(s) for variant '{variant.get_title()}'.",
+                                level=messages.SUCCESS,
+                            )
+
+                        if variant.images.exists() and not variant.images.filter(is_primary=True).exists():
+                            first_vimg = variant.images.order_by("display_order", "id").first()
+                            if first_vimg:
+                                first_vimg.is_primary = True
+                                first_vimg.save(update_fields=["is_primary"])
 
     def generate_variants_view(self, request, product_id):
         product = self.get_object(request, product_id)

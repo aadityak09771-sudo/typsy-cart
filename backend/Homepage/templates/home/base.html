@@ -35,7 +35,7 @@
     <script type="application/ld+json">{{ global_schema_json }}</script>
     {% block structured_data %}{% endblock %}
 
-    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=5.4">
+    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=5.5">
     {% block extra_css %}{% endblock %}
 </head>
 
@@ -48,7 +48,7 @@
     {% endif %}
     {% endblock %}
 
-    <header class="site-header">
+    <header class="site-header{% if user.is_authenticated and user.delivery_profile %} is-driver-header{% endif %}">
         <a href="{% if user.is_authenticated and user.delivery_profile %}{% url 'delivery:dashboard' %}{% else %}/{% endif %}" class="site-logo" aria-label="TipsyCart home">
             <img src="{% static 'home/images/tipsycart-logo.png' %}" alt="TipsyCart — Online Shopping in Kanpur" width="60" height="60" class="site-logo-img">
             {% if user.is_authenticated and user.delivery_profile %}
@@ -154,21 +154,24 @@
                 </button>
 
                 {% if user.is_staff %}
-                    <a href="/admin/" class="account-btn account-outline">
+                    <a href="/admin/" class="account-btn account-outline tc-desktop-only-action">
                         Admin
                     </a>
                 {% endif %}
 
-                <a href="{% url 'dashboard' %}#all-orders" class="account-btn account-outline" style="font-weight: 700; background: #fff0f5; border-color: #a52d55; color: #a52d55;">
+                <a href="{% url 'dashboard' %}#all-orders" class="account-btn account-outline tc-desktop-only-action" style="font-weight: 700; background: #fff0f5; border-color: #a52d55; color: #a52d55;">
                     <span class="btn-text-full">📦 My Orders</span>
                     <span class="btn-text-short">📦 Orders</span>
                 </a>
-                <a href="{% url 'dashboard' %}" class="account-btn account-outline" title="Logged in as {{ user.first_name|default:user.username }}">
+                <a href="{% url 'dashboard' %}" class="account-btn account-outline tc-mobile-acc-action" title="Logged in as {{ user.first_name|default:user.username }}" aria-label="My Account">
                     <span class="btn-text-full">👤 {{ user.first_name|default:user.username }}</span>
                     <span class="btn-text-short">👤 {{ user.first_name|default:user.username }}</span>
+                    <span class="tc-mobile-acc-svg" aria-hidden="true">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                    </span>
                 </a>
 
-                <form method="post" action="{% url 'logout' %}" class="logout-form">
+                <form method="post" action="{% url 'logout' %}" class="logout-form tc-desktop-only-action">
                     {% csrf_token %}
                     <button type="submit" class="account-btn account-primary">
                         Logout
@@ -182,10 +185,13 @@
                 <button id="nav-cart-btn" class="account-btn account-outline" type="button" aria-label="Shopping Cart" style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 700;">
                     🛒 <span class="cart-label-text">Cart</span> <span id="nav-cart-badge" style="background: #a52d55; color: white; padding: 1px 6px; border-radius: 12px; font-size: 11px; font-weight: 800;">0</span>
                 </button>
-                <a href="{% url 'login' %}" class="account-btn account-primary">
-                    Login
+                <a href="{% url 'login' %}" class="account-btn account-primary tc-mobile-acc-action" aria-label="Login">
+                    <span class="tc-desktop-btn-label">Login</span>
+                    <span class="tc-mobile-acc-svg" aria-hidden="true">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                    </span>
                 </a>
-                <a href="{% url 'register' %}" class="account-btn account-outline">
+                <a href="{% url 'register' %}" class="account-btn account-outline tc-desktop-only-action">
                     Register
                 </a>
             {% endif %}
@@ -410,6 +416,43 @@
             <span id="side-cart-badge" class="side-cart-badge">0</span>
         </button>
 
+        <!-- Fixed Mobile Bottom Navigation Bar (Visible on mobile viewports <= 767px only) -->
+        <nav class="tc-mobile-bottom-nav" aria-label="Mobile bottom navigation">
+            <a href="/" class="tc-bnav-item{% if request.path == '/' %} is-active{% endif %}">
+                <span class="tc-bnav-icon" aria-hidden="true">
+                    <svg width="21" height="21" viewBox="0 0 24 24" fill="{% if request.path == '/' %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>{% if request.path != '/' %}<polyline points="9 22 9 12 15 12 15 22"></polyline>{% endif %}</svg>
+                </span>
+                <span class="tc-bnav-label">Home</span>
+            </a>
+            <a href="/categories/" class="tc-bnav-item{% if '/categories' in request.path %} is-active{% endif %}">
+                <span class="tc-bnav-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect></svg>
+                </span>
+                <span class="tc-bnav-label">Categories</span>
+            </a>
+            <a href="{% if request.path == '/' %}#todays-deals{% else %}/shop/?sort=discount{% endif %}" class="tc-bnav-item{% if request.GET.sort == 'discount' %} is-active{% endif %}">
+                <span class="tc-bnav-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                </span>
+                <span class="tc-bnav-label">Deals</span>
+            </a>
+            <button type="button" id="mobile-bottom-cart-btn" class="tc-bnav-item tc-bnav-cart-btn" aria-label="Open Cart">
+                <span class="tc-bnav-icon-wrap">
+                    <span class="tc-bnav-icon" aria-hidden="true">
+                        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>
+                    </span>
+                    <span id="mobile-bottom-cart-badge" class="tc-bnav-badge">0</span>
+                </span>
+                <span class="tc-bnav-label">Cart</span>
+            </button>
+            <a href="{% if user.is_authenticated %}{% url 'dashboard' %}{% else %}{% url 'login' %}{% endif %}" class="tc-bnav-item{% if '/accounts/' in request.path %} is-active{% endif %}">
+                <span class="tc-bnav-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                </span>
+                <span class="tc-bnav-label">Account</span>
+            </a>
+        </nav>
+
         <!-- Toast Notification when item is added -->
         <div id="cart-floating-toast" class="cart-floating-toast" aria-live="polite">
             <span class="toast-icon">✓</span>
@@ -477,7 +520,7 @@
         window.TIPSYCART_IS_AUTHENTICATED = {% if user.is_authenticated %}true{% else %}false{% endif %};
         window.TIPSYCART_WISHLIST_IDS = [{% for wid in wishlist_product_ids %}{{ wid }}{% if not forloop.last %},{% endif %}{% endfor %}];
     </script>
-    <script src="{% static 'home/js/common.js' %}?v=5.1"></script>
+    <script src="{% static 'home/js/common.js' %}?v=5.2"></script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

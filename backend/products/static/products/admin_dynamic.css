@@ -968,3 +968,144 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
   flex-shrink: 0;
 }
+
+/* ==========================================================================
+   SECTION 7: PRODUCT VARIANT MULTI-IMAGE MANAGER WIDGET
+   ========================================================================== */
+.tc-vim-wrap {
+  min-width: 220px;
+  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tc-vim-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tc-vim-card {
+  width: 72px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e293b;
+  overflow: hidden;
+  padding: 3px;
+  box-sizing: border-box;
+}
+
+.tc-vim-card.is-primary {
+  border-color: #a51655;
+  box-shadow: 0 0 0 1px rgba(165, 22, 85, 0.25);
+}
+
+.tc-vim-card.marked-for-delete {
+  opacity: 0.45;
+  border-color: #ef4444;
+}
+
+.tc-vim-thumb {
+  width: 100%;
+  height: 44px;
+  background: #f8fafc;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.tc-vim-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.tc-vim-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  margin-top: 3px;
+  font-size: 10px;
+}
+
+.tc-vim-prim,
+.tc-vim-del {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  cursor: pointer;
+  margin: 0;
+  color: #1e293b;
+}
+
+.tc-vim-order {
+  width: 28px !important;
+  padding: 1px 2px !important;
+  font-size: 10px !important;
+  text-align: center;
+  height: 18px;
+}
+
+.tc-vim-upload-row {
+  display: flex;
+  align-items: center;
+}
+
+.tc-vim-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #ec4899, #a51655);
+  color: #ffffff !important;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(165, 22, 85, 0.2);
+}
+
+.tc-vim-upload-btn:hover {
+  filter: brightness(1.06);
+}
+
+.tc-vim-pending-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tc-vim-pending-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 60px;
+  padding: 3px;
+  border-radius: 6px;
+  background: #fdf2f8;
+  border: 1px dashed #ec4899;
+  color: #831843;
+}
+
+.tc-vim-pending-thumb img {
+  width: 50px;
+  height: 36px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.tc-vim-pending-thumb span {
+  font-size: 9px;
+  line-height: 1.1;
+  max-width: 54px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
