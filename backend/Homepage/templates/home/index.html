@@ -8,7 +8,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.5">
+<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.6">
 {% endblock %}
 
 {% block announcement_bar %}{% endblock %}
@@ -280,34 +280,24 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                     <h2 class="tc-section-title">Explore Our Top Categories</h2>
                 </div>
                 <div class="tc-explore-header-right">
-                    <a href="/categories/" class="tc-view-all-link tc-explore-desktop-view-all">View All Categories <span aria-hidden="true">→</span></a>
-                    <a href="/shop/?category={{ top_categories_tabs.0.slug }}" class="tc-view-all-link tc-explore-view-all tc-explore-mobile-view-all">View All <span aria-hidden="true">→</span></a>
+                    <a href="/categories/" class="tc-view-all-link tc-explore-view-all-top">View All Categories <span aria-hidden="true">→</span></a>
                 </div>
             </div>
 
-            <!-- Category Filter Chips (Mobile/Tablet <= 1023px Only; Hidden on Desktop >= 1024px) -->
-            <div class="tc-tab-chips-wrap">
-                {% for tab in top_categories_tabs %}
-                <button type="button" class="tc-tab-chip{% if forloop.first %} active{% endif %}" data-category-slug="{{ tab.slug }}">
-                    {{ tab.name }}
-                </button>
-                {% endfor %}
-            </div>
-
-            <!-- Category-Wise Product Rows (Desktop: Every Active Category Row; Mobile/Tablet: Active Tab Panel) -->
+            <!-- Category-Wise Product Rows (Desktop: Left Banner + 4-Card Carousel; Mobile: Top Banner + Swipeable Carousel) -->
             <div class="tc-explore-rows">
                 {% for tab in top_categories_tabs %}
-                <div class="tc-explore-panel{% if forloop.first %} active{% endif %}" data-panel-slug="{{ tab.slug }}">
+                <div class="tc-explore-panel" data-panel-slug="{{ tab.slug }}">
                     <div class="tc-explore-row-cat">
                         <div class="tc-explore-cat-visual">
                             {% if tab.image_url and "tipsycart-logo.png" not in tab.image_url %}
-                                <img src="{{ tab.image_url }}" alt="{{ tab.name }}" width="56" height="56" class="tc-explore-cat-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                <img src="{{ tab.image_url }}" alt="{{ tab.name }}" width="220" height="175" class="tc-explore-cat-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
                                 <span class="tc-explore-cat-fallback" aria-hidden="true" style="display:none;">
-                                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
                                 </span>
                             {% else %}
                                 <span class="tc-explore-cat-fallback" aria-hidden="true">
-                                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
                                 </span>
                             {% endif %}
                         </div>
@@ -339,5 +329,5 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% block extra_js %}
 {{ featured_products|json_script:"homepage-products-data" }}
 {{ categories_data|json_script:"homepage-categories-data" }}
-<script src="{% static 'home/js/homepage_redesign.js' %}?v=2.2"></script>
+<script src="{% static 'home/js/homepage_redesign.js' %}?v=2.3"></script>
 {% endblock %}

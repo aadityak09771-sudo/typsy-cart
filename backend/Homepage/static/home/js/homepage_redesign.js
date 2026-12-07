@@ -241,7 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const rowNext = rowWrap.querySelector(".tc-explore-row-next");
         if (!rail) return;
 
-        const scroller = createRailScroller(rail, ".tc-product-card-wrap", 180);
+        const scroller = createRailScroller(rail, ".tc-product-card-wrap", 204);
 
         const syncEdgeStates = () => {
             const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
@@ -278,41 +278,6 @@ document.addEventListener("DOMContentLoaded", () => {
             rail.removeEventListener("wheel", onManualScroll);
             window.removeEventListener("resize", syncEdgeStates);
         });
-    });
-
-    // Explore Top Categories active-tab rail controls (shares queued target scrolling on mobile/tablet)
-    const explorePrevBtn = document.querySelector("#tc-explore-prev");
-    const exploreNextBtn = document.querySelector("#tc-explore-next");
-    const exploreScrollers = new WeakMap();
-
-    function getActiveExploreScroller() {
-        const activeRail = document.querySelector(".tc-explore-panel.active .tc-explore-rail");
-        if (!activeRail) return null;
-        let scroller = exploreScrollers.get(activeRail);
-        if (!scroller) {
-            scroller = createRailScroller(activeRail, ".tc-product-card-wrap", 244);
-            const onManualScroll = () => scroller.cancelProgrammatic();
-            activeRail.addEventListener("touchstart", onManualScroll, { passive: true });
-            activeRail.addEventListener("pointerdown", onManualScroll, { passive: true });
-            activeRail.addEventListener("wheel", onManualScroll, { passive: true });
-            teardowns.push(() => {
-                scroller.teardown();
-                activeRail.removeEventListener("touchstart", onManualScroll);
-                activeRail.removeEventListener("pointerdown", onManualScroll);
-                activeRail.removeEventListener("wheel", onManualScroll);
-            });
-            exploreScrollers.set(activeRail, scroller);
-        }
-        return scroller;
-    }
-
-    explorePrevBtn?.addEventListener("click", (e) => {
-        e.preventDefault();
-        getActiveExploreScroller()?.step(-1);
-    });
-    exploreNextBtn?.addEventListener("click", (e) => {
-        e.preventDefault();
-        getActiveExploreScroller()?.step(1);
     });
 
     if (window.syncAllCardSteppers) {
@@ -358,32 +323,6 @@ document.addEventListener("DOMContentLoaded", () => {
         const countdownTimer = setInterval(updateCountdown, 1000);
         teardowns.push(() => clearInterval(countdownTimer));
     }
-
-    // 3. Explore Categories Tab Switching
-    const tabChips = document.querySelectorAll(".tc-tab-chip");
-    const explorePanels = document.querySelectorAll(".tc-explore-panel");
-    const viewAllLink = document.querySelector(".tc-explore-view-all");
-
-    tabChips.forEach((chip) => {
-        chip.addEventListener("click", () => {
-            const targetSlug = chip.getAttribute("data-category-slug");
-
-            tabChips.forEach(c => c.classList.remove("active"));
-            chip.classList.add("active");
-
-            explorePanels.forEach(panel => {
-                panel.classList.toggle("active", panel.getAttribute("data-panel-slug") === targetSlug);
-            });
-
-            if (viewAllLink && targetSlug) {
-                viewAllLink.href = `/shop/?category=${encodeURIComponent(targetSlug)}`;
-            }
-
-            if (window.syncAllCardSteppers) {
-                window.syncAllCardSteppers();
-            }
-        });
-    });
 
     window.addEventListener("pagehide", () => {
         teardowns.forEach((fn) => fn());

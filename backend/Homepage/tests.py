@@ -1081,7 +1081,8 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", css_src)
         self.assertIn(".tc-section-category .tc-rail-controls", css_src)
         self.assertIn("object-fit: contain;", css_src)
-        self.assertIn("homepage_redesign.css?v=2.5", home_html)
+        self.assertIn("homepage_redesign.css?v=2.6", home_html)
+        self.assertIn("homepage_redesign.js?v=2.3", home_html)
         self.assertIn("common.css?v=5.5", home_html)
         self.assertIn("All Categories", home_html)
         self.assertIn('class="tc-mobile-bottom-nav"', home_html)
@@ -1095,8 +1096,9 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("25% OFF", home_html)
         self.assertIn("Regular Cleanser UI", home_html)
         self.assertIn('class="tc-card-add-btn"', home_html)
-        # Explore rails share class without duplicate id="tc-explore-rail"
+        # Explore rails share class without duplicate id="tc-explore-rail" and render category banners on Desktop+Mobile
         self.assertNotIn('id="tc-explore-rail"', home_html)
+        self.assertNotIn('class="tc-tab-chips-wrap"', home_html)
         self.assertIn('class="tc-explore-row-cat"', home_html)
         self.assertIn('class="tc-rail-btn tc-explore-row-prev"', home_html)
         self.assertIn('class="tc-rail-btn tc-explore-row-next"', home_html)
@@ -1105,6 +1107,7 @@ class HomepageUIRedesignTests(TestCase):
         from django.conf import settings
         js_src = (settings.BASE_DIR / "Homepage" / "static" / "home" / "js" / "homepage_redesign.js").read_text(encoding="utf-8")
         css_src = (settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "homepage_redesign.css").read_text(encoding="utf-8")
+        self.assertIn("grid-template-columns: 268px minmax(0, 1fr);", css_src)
         self.assertIn("prefers-reduced-motion", js_src)
         self.assertIn("prefers-reduced-motion", css_src)
         self.assertIn("focusin", js_src)
