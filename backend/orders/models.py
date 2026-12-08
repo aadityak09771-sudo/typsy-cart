@@ -175,6 +175,19 @@ class Order(models.Model):
         addr = ", ".join(p for p in [self.address, self.city, self.state, self.pincode] if p)
         return f"https://www.openstreetmap.org/search?query={quote_plus(addr)}"
 
+    def get_google_maps_directions_url(self) -> str:
+        """
+        Return a URL-encoded Google Maps Directions URL (free universal link, no API key needed)
+        preferring two-wheeler navigation to validated coordinates or full delivery address.
+        """
+        from urllib.parse import quote_plus
+
+        if self.has_valid_coordinates:
+            dest = f"{self.delivery_latitude},{self.delivery_longitude}"
+        else:
+            dest = quote_plus(", ".join(p for p in [self.address, self.city, self.state, self.pincode] if p))
+        return f"https://www.google.com/maps/dir/?api=1&destination={dest}&travelmode=two-wheeler"
+
     def __str__(self):
         customer = self.full_name or (
             str(self.user) if self.user else "Guest"

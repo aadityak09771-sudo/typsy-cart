@@ -476,6 +476,9 @@
                 <a href="tel:{{ order.phone }}" class="btn-action" style="background:#eef6ff;color:#0b5ed7;border:1px solid #bfdbfe;">
                     📞 Call Customer
                 </a>
+                <a href="{{ order.get_google_maps_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#e8f0fe;color:#1a73e8;border:1px solid #bfdbfe;">
+                    📍 Open in Google Maps
+                </a>
                 <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">
                     🗺️ Open Navigation
                 </a>

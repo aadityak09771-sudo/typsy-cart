@@ -9,11 +9,13 @@
     const etaBadge = document.getElementById("tc-live-track-eta");
     const driverInfoEl = document.getElementById("tc-live-track-driver");
     const mapContainer = document.getElementById("tc-live-track-map");
+    const tileFallbackEl = document.getElementById("tc-live-track-tile-fallback");
 
     let mapInstance = null;
     let driverMarker = null;
     let destMarker = null;
     let pollTimer = null;
+    let hasFittedBounds = false;
 
     function ensureMap(centerLat, centerLng) {
         if (!mapContainer || typeof L === "undefined") return null;
@@ -22,10 +24,14 @@
             mapInstance = L.map(mapContainer).setView([centerLat, centerLng], 13);
             const tileUrl = window.TIPSYCART_MAP_TILE_URL || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
             const tileAttr = window.TIPSYCART_MAP_ATTRIBUTION || "&copy; OpenStreetMap contributors";
-            L.tileLayer(tileUrl, {
+            const tileLayer = L.tileLayer(tileUrl, {
                 maxZoom: 19,
                 attribution: tileAttr,
-            }).addTo(mapInstance);
+            });
+            tileLayer.on("tileerror", function () {
+                if (tileFallbackEl) tileFallbackEl.style.display = "block";
+            });
+            tileLayer.addTo(mapInstance);
         }
         return mapInstance;
     }
@@ -82,10 +88,14 @@
                         driverMarker.setLatLng(rPos);
                     }
                 }
-                if (bounds.length === 2) {
-                    map.fitBounds(bounds, { padding: [36, 36] });
-                } else if (bounds.length === 1) {
-                    map.setView(bounds[0], 14);
+                if (!hasFittedBounds) {
+                    if (bounds.length === 2) {
+                        map.fitBounds(bounds, { padding: [36, 36] });
+                        hasFittedBounds = true;
+                    } else if (bounds.length === 1) {
+                        map.setView(bounds[0], 14);
+                        hasFittedBounds = true;
+                    }
                 }
             }
         }

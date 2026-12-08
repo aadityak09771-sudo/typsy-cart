@@ -1119,7 +1119,13 @@ class LiveDeliveryTrackingTests(TestCase):
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, f"Order #{new_order.id}")
         self.assertContains(dash, "Call Customer")
-        self.assertContains(dash, "Open Navigation")
+        self.assertContains(dash, "Open in Google Maps")
+        self.assertContains(dash, "https://www.google.com/maps/dir/?api=1&amp;destination=26.470000,80.340000&amp;travelmode=two-wheeler")
+
+        detail_resp = drv_c.get(reverse("delivery:order_detail", kwargs={"order_id": new_order.id}))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, "tc-driver-gps-panel")
+        self.assertContains(detail_resp, "Open in Google Maps")
 
         # 4. Driver accepts, picks up, and starts delivery -> ?gps_autostart=1
         drv_c.post(reverse("delivery:accept_order", kwargs={"assignment_id": new_assign.id}))

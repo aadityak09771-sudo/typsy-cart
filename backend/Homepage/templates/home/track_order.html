@@ -311,6 +311,9 @@
                     </div>
                     <p id="tc-live-track-driver" style="display:none;margin:6px 0 10px;font-size:13px;font-weight:600;color:#2b1f30;"></p>
                     <div id="tc-live-track-map" style="display:none;height:280px;border-radius:12px;border:1px solid #f1dce6;overflow:hidden;"></div>
+                    <div id="tc-live-track-tile-fallback" style="display:none;margin-top:8px;padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;font-size:12px;color:#92400e;">
+                        Map background tiles could not load right now — live GPS coordinates, ETA, and status updates above remain active.
+                    </div>
                 </div>
                 {{ live_tracking|json_script:"tc-live-tracking-initial" }}
                 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">

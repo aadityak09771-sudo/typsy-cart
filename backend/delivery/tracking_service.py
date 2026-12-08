@@ -372,7 +372,10 @@ def build_order_tracking_payload(order, viewer_user) -> tuple[dict | None, int]:
             else:
                 status_message = "Live delivery tracking active."
         else:
-            status_message = "Driver live location is active, but destination map coordinates were not pinned for this address."
+            if is_stale:
+                status_message = "Driver GPS signal has not refreshed recently; destination map coordinates were not pinned."
+            else:
+                status_message = "Driver live location is active, but destination map coordinates were not pinned for this address."
 
     payload = {
         "success": True,
