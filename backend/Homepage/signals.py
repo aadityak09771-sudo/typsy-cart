@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from products.models import Product, Category, Subcategory, ProductVariant, ProductImage
-from Homepage.models import HeroBanner, StoreSetting, DayWiseOffer
+from Homepage.models import HeroBanner, StoreSetting, DayWiseOffer, PromoBannerCard
 from orders.models import Coupon
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,7 @@ def purge_homepage_cache():
 @receiver([post_save, post_delete], sender=HeroBanner)
 @receiver([post_save, post_delete], sender=StoreSetting)
 @receiver([post_save, post_delete], sender=DayWiseOffer)
+@receiver([post_save, post_delete], sender=PromoBannerCard)
 @receiver([post_save, post_delete], sender=Coupon)
 def invalidate_homepage_cache(sender, **kwargs):
     purge_homepage_cache()

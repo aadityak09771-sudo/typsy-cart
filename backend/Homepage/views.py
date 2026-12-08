@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from products.models import Product, Category, Subcategory, ProductColour, ColorMaster
-from Homepage.models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer
+from Homepage.models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer, PromoBannerCard
 from orders.models import Coupon, CouponRedemption
 from orders.services import user_has_qualifying_order
 from .signals import HOMEPAGE_CACHE_KEY, get_homepage_cache_key, purge_homepage_cache
@@ -520,6 +520,22 @@ def home(request):
                     for v in active_variants
                 ] if is_var else [],
             })
+        promo_banners = [
+            {
+                "id": card.id,
+                "badge_text": card.badge_text,
+                "title": card.title,
+                "subtitle": card.subtitle,
+                "button_text": card.button_text or "Shop Now →",
+                "target_url": card.get_target_url(),
+                "image_url": card.get_image_url(),
+                "theme": card.theme or "lavender",
+            }
+            for card in PromoBannerCard.objects.filter(is_active=True)
+            .select_related("category", "subcategory__category")
+            .order_by("display_order", "id")[:4]
+        ]
+
     except Exception as e:
         logger.exception("Error fetching homepage data: %s", e)
         featured_products = []
@@ -531,6 +547,7 @@ def home(request):
         todays_deals = []
         top_categories_tabs = []
         daywise_offers = []
+        promo_banners = []
         store_setting = None
         deals_end_iso = ""
         next_expiry_dt = None
@@ -546,6 +563,7 @@ def home(request):
         "deals_end_iso": deals_end_iso,
         "deals_title": getattr(store_setting, "deals_title", "Today's Deals") if store_setting else "Today's Deals",
         "daywise_offers": daywise_offers,
+        "promo_banners": promo_banners,
         "top_categories_tabs": top_categories_tabs,
         "store_setting": store_setting,
     }
@@ -637,6 +655,15 @@ def shop(request):
     subcategory_slug = request.GET.get("subcategory", "").strip().lower()
     search_query = (request.GET.get("search", "") or request.GET.get("q", "")).strip()
     sort = request.GET.get("sort", "default").strip().lower()
+    max_price_raw = request.GET.get("max_price", "").strip()
+    max_price_val = None
+    if max_price_raw:
+        try:
+            cand_price = Decimal(max_price_raw)
+            if cand_price > Decimal("0"):
+                max_price_val = cand_price
+        except Exception:
+            max_price_val = None
     page_param = request.GET.get("page", "1").strip()
 
     try:
@@ -734,6 +761,12 @@ def shop(request):
             matched_ids = [p.id for p in smart_out["products"]]
             products_qs = products_qs.filter(id__in=matched_ids)
 
+        if max_price_val is not None:
+            products_qs = products_qs.filter(
+                Q(price__lte=max_price_val)
+                | Q(product_type="variable", variants__is_active=True, variants__price__lte=max_price_val)
+            ).distinct()
+
         if sort in ("price-low", "low"):
             products_qs = products_qs.order_by("price", "-id")
         elif sort in ("price-high", "high"):
@@ -805,7 +838,12 @@ def shop(request):
     else:
         canonical_shop_url = clean_category_url
 
-    pagination_query_prefix = "&".join(query_parts + ([f"search={search_query}"] if search_query else []) + ([f"sort={sort}"] if sort and sort != "default" else []))
+    pagination_query_prefix = "&".join(
+        query_parts
+        + ([f"search={search_query}"] if search_query else [])
+        + ([f"max_price={max_price_raw}"] if max_price_val is not None else [])
+        + ([f"sort={sort}"] if sort and sort != "default" else [])
+    )
 
     if selected_subcategory:
         cat_label = selected_category.name if selected_category else selected_subcategory.category.name
@@ -926,6 +964,7 @@ def shop(request):
         "subcategories_for_selected": subcategories_for_selected,
         "search_query": search_query,
         "selected_sort": sort,
+        "selected_max_price": max_price_raw if max_price_val is not None else "",
         "page_h1": page_h1,
         "seo_title": seo_title,
         "seo_description": seo_description,

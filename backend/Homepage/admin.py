@@ -4,7 +4,7 @@ from django.contrib import admin
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from .models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer
+from .models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer, PromoBannerCard
 from products.admin import validate_direct_image_url
 
 
@@ -165,3 +165,36 @@ class DayWiseOfferAdmin(admin.ModelAdmin):
         ("Thumbnail Image (Optional)", {"fields": ("image", "image_url")}),
         ("Schedule & Status", {"fields": ("is_active", "display_order", "start_datetime", "end_datetime")}),
     )
+
+
+@admin.register(PromoBannerCard)
+class PromoBannerCardAdmin(admin.ModelAdmin):
+    list_display = (
+        "title",
+        "link_type",
+        "theme",
+        "display_order",
+        "is_active",
+        "image_preview",
+    )
+    list_filter = ("link_type", "theme", "is_active")
+    list_editable = ("display_order", "is_active", "theme")
+    search_fields = ("title", "subtitle", "badge_text")
+    ordering = ("display_order", "id")
+
+    fieldsets = (
+        ("Card Text & CTA", {"fields": ("badge_text", "title", "subtitle", "button_text")}),
+        ("Destination Link", {
+            "fields": ("link_type", "category", "subcategory", "target_url"),
+            "description": "Pick Under ₹99, New Arrivals, Top Deals, a Category/Subcategory, or a Custom URL.",
+        }),
+        ("Image & Appearance", {"fields": ("image", "image_url", "theme")}),
+        ("Visibility & Order", {"fields": ("is_active", "display_order")}),
+    )
+
+    @admin.display(description="Image")
+    def image_preview(self, obj):
+        url = obj.get_image_url()
+        if not url:
+            return "—"
+        return format_html('<img src="{}" style="height:36px;width:36px;object-fit:contain;border-radius:6px;border:1px solid #e2e8f0;" />', url)

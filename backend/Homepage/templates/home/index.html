@@ -240,36 +240,32 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
     </section>
     {% endif %}
 
-    <!-- 6. PROMOTIONAL BANNER CARDS (DUAL) -->
-    <section class="tc-promo-dual">
+    <!-- 6. PROMOTIONAL BANNER CARDS (ADMIN-MANAGED SPOTLIGHTS) -->
+    {% if promo_banners %}
+    <section class="tc-promo-dual" aria-label="Featured Store Spotlights">
         <div class="tc-home-container">
-            <div class="tc-promo-grid">
-                <!-- Banner 1: Tools & Daily Essentials -->
-                <a href="/shop/?category=tools-accessories" class="tc-promo-banner-card tc-promo-banner-1">
+            <div class="tc-promo-grid{% if promo_banners|length == 1 %} tc-promo-grid--single{% endif %}">
+                {% for card in promo_banners %}
+                <a href="{{ card.target_url }}" class="tc-promo-banner-card tc-promo-theme-{{ card.theme }}">
                     <div class="tc-promo-text">
-                        <h3>Tools &amp; Daily Essentials</h3>
-                        <p>Browse Hardware, Utilities &amp; Household Supplies</p>
-                        <span class="tc-promo-btn">Shop Now →</span>
+                        {% if card.badge_text %}
+                            <span class="tc-promo-badge">{{ card.badge_text }}</span>
+                        {% endif %}
+                        <h3>{{ card.title }}</h3>
+                        {% if card.subtitle %}
+                            <p>{{ card.subtitle }}</p>
+                        {% endif %}
+                        <span class="tc-promo-btn">{{ card.button_text }}</span>
                     </div>
                     <div class="tc-promo-visual">
-                        <img src="{% static 'home/images/shop-banner-mobile.png' %}" alt="Tools and Daily Essentials on TipsyCart Kanpur" width="160" height="213" class="tc-promo-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/hero-banner.png' %}';">
+                        <img src="{{ card.image_url }}" alt="{{ card.title }}" width="150" height="130" class="tc-promo-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
                     </div>
                 </a>
-
-                <!-- Banner 2: Fashion & Jewellery -->
-                <a href="/shop/?category=fashion-jewellery" class="tc-promo-banner-card tc-promo-banner-2">
-                    <div class="tc-promo-text">
-                        <h3>Fashion &amp; Jewellery</h3>
-                        <p>Explore Jewellery, Accessories &amp; Everyday Styles</p>
-                        <span class="tc-promo-btn">Shop Now →</span>
-                    </div>
-                    <div class="tc-promo-visual">
-                        <img src="{% static 'home/images/cat-daily-essentials.jpg' %}" alt="Fashion and Jewellery on TipsyCart Kanpur" width="180" height="180" class="tc-promo-img" loading="lazy" onerror="this.onerror=null;this.src='{% static 'home/images/tipsycart-logo.png' %}';">
-                    </div>
-                </a>
+                {% endfor %}
             </div>
         </div>
     </section>
+    {% endif %}
 
     <!-- 7. EXPLORE OUR TOP CATEGORIES -->
     {% if top_categories_tabs %}

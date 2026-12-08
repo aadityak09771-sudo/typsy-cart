@@ -1451,3 +1451,76 @@ class ContactUsEmailIntegrationTests(TestCase):
         self.assertNotIn("re_secret_should_never_leak", data["error"])
         self.assertNotIn("aadityak09771@gmail.com", data["error"])
         self.assertIn("support@tipsycart.in", data["error"])
+
+
+class PromoBannerCardTests(TestCase):
+    def test_default_promo_cards_render_on_homepage_and_under_99_shop_filter_works(self):
+        from Homepage.models import PromoBannerCard
+        from Homepage.signals import purge_homepage_cache
+
+        purge_homepage_cache()
+        self.assertEqual(PromoBannerCard.objects.filter(is_active=True).count(), 2)
+
+        resp = self.client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Under ₹99 Store")
+        self.assertContains(resp, "New Arrivals")
+        self.assertContains(resp, "/shop/?max_price=99")
+        self.assertContains(resp, "/shop/?sort=newest")
+
+        cat = Category.objects.create(name="Snacks", slug="snacks", is_active=True, approval_status="approved")
+        Product.objects.create(
+            name="Budget Biscuits",
+            category=cat.name,
+            category_ref=cat,
+            price=Decimal("45.00"),
+            original_price=Decimal("50.00"),
+            stock=10,
+            is_active=True,
+            approval_status="approved",
+        )
+        Product.objects.create(
+            name="Premium Gift Hamper",
+            category=cat.name,
+            category_ref=cat,
+            price=Decimal("499.00"),
+            original_price=Decimal("550.00"),
+            stock=10,
+            is_active=True,
+            approval_status="approved",
+        )
+
+        shop_resp = self.client.get("/shop/?max_price=99")
+        self.assertEqual(shop_resp.status_code, 200)
+        self.assertContains(shop_resp, "Budget Biscuits")
+        self.assertNotContains(shop_resp, "Premium Gift Hamper")
+
+    def test_admin_can_customize_or_hide_promo_cards(self):
+        from Homepage.models import PromoBannerCard
+        from Homepage.signals import purge_homepage_cache
+
+        cat = Category.objects.create(name="Festive Specials", slug="festive-specials", is_active=True, approval_status="approved")
+        PromoBannerCard.objects.all().delete()
+        PromoBannerCard.objects.create(
+            badge_text="Diwali",
+            title="Festive Mithai Box",
+            subtitle="Handpicked sweets & gift hampers",
+            button_text="Shop Festive →",
+            link_type="category",
+            category=cat,
+            image_url="https://res.cloudinary.com/demo/image/upload/festive.jpg",
+            theme="mint",
+            display_order=1,
+            is_active=True,
+        )
+        purge_homepage_cache()
+        resp = self.client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Festive Mithai Box")
+        self.assertContains(resp, "/shop/?category=festive-specials")
+        self.assertContains(resp, "tc-promo-theme-mint")
+
+        PromoBannerCard.objects.update(is_active=False)
+        purge_homepage_cache()
+        hidden_resp = self.client.get("/")
+        self.assertNotContains(hidden_resp, "Festive Mithai Box")

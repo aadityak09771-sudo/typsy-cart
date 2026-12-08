@@ -259,3 +259,131 @@ class DayWiseOffer(models.Model):
         if self.category and getattr(self.category, "slug", ""):
             return f"/shop/?category={self.category.slug.lower()}"
         return "/shop/?sort=discount"
+
+
+class PromoBannerCard(models.Model):
+    """
+    Admin-managed promotional spotlight cards shown on the Homepage
+    (e.g. Under ₹99 Store, New Arrivals, Festival Campaigns, or Category spotlights).
+    """
+    LINK_TYPE_CHOICES = [
+        ("under_99", "Under ₹99 Budget Store (/shop/?max_price=99)"),
+        ("new_arrivals", "New Arrivals (/shop/?sort=newest)"),
+        ("deals", "Top Discounted Deals (/shop/?sort=discount)"),
+        ("category", "Specific Category"),
+        ("subcategory", "Specific Subcategory"),
+        ("custom", "Custom URL"),
+    ]
+    THEME_CHOICES = [
+        ("lavender", "Pink & Lavender"),
+        ("amber", "Warm Cream & Amber"),
+        ("mint", "Fresh Mint Green"),
+        ("sky", "Cool Sky Blue"),
+    ]
+
+    title = models.CharField(max_length=100, help_text="Main card heading (e.g. Under ₹99 Store, New Arrivals)")
+    subtitle = models.CharField(
+        max_length=180,
+        blank=True,
+        help_text="Short description below the heading",
+    )
+    badge_text = models.CharField(
+        max_length=40,
+        blank=True,
+        help_text="Optional small pill label above heading (e.g. Budget Picks, Just Landed)",
+    )
+    button_text = models.CharField(
+        max_length=40,
+        default="Shop Now →",
+        help_text="CTA button text",
+    )
+    link_type = models.CharField(
+        max_length=20,
+        choices=LINK_TYPE_CHOICES,
+        default="under_99",
+        help_text="Choose where clicking this card takes the shopper",
+    )
+    category = models.ForeignKey(
+        "products.Category",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="promo_banner_cards",
+        help_text="Used when Link Type is 'Specific Category' (or fallback image)",
+    )
+    subcategory = models.ForeignKey(
+        "products.Subcategory",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="promo_banner_cards",
+        help_text="Used when Link Type is 'Specific Subcategory'",
+    )
+    target_url = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Custom destination URL (used for 'Custom URL' or to override Link Type)",
+    )
+    image = models.ImageField(
+        upload_to="promos/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Upload custom banner image (recommended square/portrait PNG or JPG)",
+    )
+    image_url = models.CharField(
+        max_length=500,
+        blank=True,
+        help_text="Or paste direct image URL (Cloudinary/static)",
+    )
+    theme = models.CharField(
+        max_length=20,
+        choices=THEME_CHOICES,
+        default="lavender",
+        help_text="Card background gradient theme",
+    )
+    display_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["display_order", "id"]
+        verbose_name = "Homepage Promo Card"
+        verbose_name_plural = "Homepage Promo Cards"
+
+    def __str__(self):
+        return f"{self.title} ({self.get_link_type_display()})"
+
+    def get_target_url(self) -> str:
+        if self.target_url and self.target_url.strip():
+            return self.target_url.strip()
+        if self.link_type == "under_99":
+            return "/shop/?max_price=99"
+        if self.link_type == "new_arrivals":
+            return "/shop/?sort=newest"
+        if self.link_type == "deals":
+            return "/shop/?sort=discount"
+        if self.link_type == "subcategory" and self.subcategory and getattr(self.subcategory, "slug", ""):
+            cat_slug = self.subcategory.category.slug.lower() if self.subcategory.category else "all"
+            return f"/shop/?category={cat_slug}&subcategory={self.subcategory.slug.lower()}"
+        if self.link_type == "category" and self.category and getattr(self.category, "slug", ""):
+            return f"/shop/?category={self.category.slug.lower()}"
+        return "/shop/"
+
+    def get_image_url(self) -> str:
+        if self.image:
+            try:
+                return self.image.url
+            except Exception:
+                pass
+        if self.image_url and self.image_url.strip():
+            return self.image_url.strip()
+        if self.category:
+            try:
+                return self.category.get_image_url()
+            except Exception:
+                pass
+        if self.link_type == "new_arrivals":
+            return "/static/home/images/cat-daily-essentials.jpg"
+        return "/static/home/images/shop-banner-mobile.png"
