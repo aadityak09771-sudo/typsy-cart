@@ -223,6 +223,11 @@ def partner_dashboard(request):
     if partner.is_sharing_location and (partner.availability_status == "offline" or not has_active_deliveries):
         stop_partner_location_sharing(partner, clear_coords=True)
 
+    from delivery.dispatch_service import get_active_offers_for_partner, get_store_pickup_context
+
+    nearby_offers = get_active_offers_for_partner(partner)
+    store_pickup = get_store_pickup_context()
+
     all_assignments = (
         DeliveryAssignment.objects.filter(partner=partner)
         .select_related("order")
@@ -266,8 +271,29 @@ def partner_dashboard(request):
         "assignments": assignments,
         "active_tab": tab,
         "has_active_deliveries": has_active_deliveries,
+        "nearby_offers": nearby_offers,
+        "store_pickup": store_pickup,
     }
     return render(request, "delivery/dashboard.html", context)
+
+
+@require_POST
+@delivery_partner_required
+def respond_offer_view(request, order_id):
+    partner = request.user.delivery_profile
+    action = request.POST.get("action", "").strip().lower()
+    reason = request.POST.get("rejection_reason", "").strip()
+
+    from delivery.dispatch_service import respond_to_delivery_offer
+
+    ok, data, _status = respond_to_delivery_offer(partner, order_id, action, reason)
+    if ok:
+        messages.success(request, data.get("message", "Offer updated."))
+        if data.get("redirect_url"):
+            return redirect(data["redirect_url"])
+    else:
+        messages.error(request, data.get("error", "Could not process offer."))
+    return redirect("delivery:dashboard")
 
 
 @delivery_partner_required
@@ -280,12 +306,22 @@ def partner_order_detail(request, order_id):
     )
     order = assignment.order
     history = order.status_history.all()
+    from delivery.dispatch_service import get_store_pickup_context
+
+    can_view_customer_details = assignment.status in (
+        "Picked Up",
+        "Out for Delivery",
+        "Delivered",
+        "Delivery Failed",
+    )
 
     context = {
         "partner": partner,
         "assignment": assignment,
         "order": order,
         "history": history,
+        "store_pickup": get_store_pickup_context(),
+        "can_view_customer_details": can_view_customer_details,
     }
     return render(request, "delivery/order_detail.html", context)
 
@@ -381,13 +417,17 @@ def reject_assignment(request, assignment_id):
 @delivery_partner_required
 def pickup_assignment(request, assignment_id):
     partner = request.user.delivery_profile
-    assignment = get_object_or_404(DeliveryAssignment, pk=assignment_id, partner=partner)
-
-    if assignment.status != "Accepted":
-        messages.error(request, f"Order must be accepted before it can be picked up.")
-        return redirect("delivery:dashboard")
 
     with transaction.atomic():
+        assignment = get_object_or_404(
+            DeliveryAssignment.objects.select_for_update().select_related("order"),
+            pk=assignment_id,
+            partner=partner,
+        )
+        if assignment.status != "Accepted":
+            messages.error(request, "Order must be accepted before it can be picked up.")
+            return redirect("delivery:dashboard")
+
         old_status = assignment.order.status
         assignment.status = "Picked Up"
         assignment.picked_up_at = timezone.now()
@@ -415,21 +455,25 @@ def pickup_assignment(request, assignment_id):
             )
         )
 
-    messages.success(request, f"Order #{assignment.order_id} marked as Picked Up.")
-    return redirect("delivery:dashboard")
+    messages.success(request, f"Order #{assignment.order_id} marked as Picked Up. Customer delivery details unlocked.")
+    return redirect("delivery:order_detail", order_id=assignment.order_id)
 
 
 @require_POST
 @delivery_partner_required
 def out_for_delivery_assignment(request, assignment_id):
     partner = request.user.delivery_profile
-    assignment = get_object_or_404(DeliveryAssignment, pk=assignment_id, partner=partner)
-
-    if assignment.status != "Picked Up":
-        messages.error(request, "Order must be Picked Up before starting delivery.")
-        return redirect("delivery:dashboard")
 
     with transaction.atomic():
+        assignment = get_object_or_404(
+            DeliveryAssignment.objects.select_for_update().select_related("order"),
+            pk=assignment_id,
+            partner=partner,
+        )
+        if assignment.status != "Picked Up":
+            messages.error(request, "Order must be Picked Up before starting delivery.")
+            return redirect("delivery:dashboard")
+
         old_status = assignment.order.status
         assignment.status = "Out for Delivery"
         assignment.save(update_fields=["status", "updated_at"])
@@ -466,13 +510,17 @@ def out_for_delivery_assignment(request, assignment_id):
 @delivery_partner_required
 def deliver_assignment(request, assignment_id):
     partner = request.user.delivery_profile
-    assignment = get_object_or_404(DeliveryAssignment, pk=assignment_id, partner=partner)
-
-    if assignment.status != "Out for Delivery":
-        messages.error(request, "Order must be Out for Delivery before marking as Delivered.")
-        return redirect("delivery:dashboard")
 
     with transaction.atomic():
+        assignment = get_object_or_404(
+            DeliveryAssignment.objects.select_for_update().select_related("order"),
+            pk=assignment_id,
+            partner=partner,
+        )
+        if assignment.status != "Out for Delivery":
+            messages.error(request, "Order must be Out for Delivery before marking as Delivered.")
+            return redirect("delivery:dashboard")
+
         old_status = assignment.order.status
         now = timezone.now()
         assignment.status = "Delivered"

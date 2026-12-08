@@ -4,6 +4,7 @@ from urllib.request import Request, urlopen
 
 from django.contrib import admin, messages
 from django.db import transaction
+from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils.html import format_html
@@ -11,6 +12,7 @@ from django.utils.safestring import mark_safe
 
 from accounts.models import PushDevice
 from delivery.models import DeliveryPartner, DeliveryAssignment, OrderStatusHistory
+from products.models import Product, ProductVariant
 from .models import Cart, CartItem, Order, OrderItem, Coupon, CouponRedemption
 from .services import sync_coupon_redemption_for_order_status
 
@@ -342,8 +344,33 @@ class OrderAdmin(admin.ModelAdmin):
 
     @admin.display(description="Delivery Management")
     def delivery_management_display(self, obj):
+        from django.utils.html import escape
+        from delivery.dispatch_service import get_order_dispatch_summary
+
         assign_url = reverse("admin:orders_order_assign_delivery", args=[obj.id])
         cancel_url = reverse("admin:orders_order_cancel_assignment", args=[obj.id])
+        dispatch_info = get_order_dispatch_summary(obj)
+
+        offered_html = ""
+        if dispatch_info["offered_drivers"]:
+            items_li = ""
+            for d in dispatch_info["offered_drivers"]:
+                dist_text = f" (~{escape(d['distance_km'])} km)" if d.get("distance_km") else ""
+                items_li += (
+                    f"<li><strong>{escape(d['partner_name'])}</strong>"
+                    f"{dist_text} — <span>{escape(d['status'])}</span></li>"
+                )
+            offered_html = (
+                "<div style='margin:8px 0 10px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;'>"
+                "<strong style='font-size:12px;'>Offered Nearby Drivers:</strong>"
+                f"<ul style='margin:4px 0 0 18px;font-size:12px;'>{items_li}</ul>"
+                "</div>"
+            )
+
+        dispatch_banner = (
+            f"<p style='margin:0 0 8px;font-size:12.5px;'><strong>Dispatch Status:</strong> "
+            f"{escape(dispatch_info['dispatch_status'])}</p>{offered_html}"
+        )
 
         if hasattr(obj, "delivery_assignment") and obj.delivery_assignment:
             assign = obj.delivery_assignment
@@ -351,15 +378,16 @@ class OrderAdmin(admin.ModelAdmin):
             history_url = reverse("admin:delivery_deliverypartner_history", args=[p.id])
             html = f"""
             <div style="background:#f8f9fa; border:1px solid #dee2e6; border-radius:8px; padding:16px; max-width:650px;">
-                <h4 style="margin:0 0 10px 0; color:#333;">🚚 Assigned Partner: <strong>{p.get_display_name()}</strong></h4>
-                <p style="margin:4px 0;"><strong>Phone:</strong> {p.phone} &nbsp;|&nbsp; <strong>Vehicle:</strong> {p.get_vehicle_type_display()} ({p.vehicle_number or 'No plate'})</p>
-                <p style="margin:4px 0;"><strong>Assignment Status:</strong> <span style="font-weight:bold; color:#004085;">{assign.status}</span></p>
+                {dispatch_banner}
+                <h4 style="margin:0 0 10px 0; color:#333;">🚚 Assigned Partner: <strong>{escape(p.get_display_name())}</strong></h4>
+                <p style="margin:4px 0;"><strong>Phone:</strong> {escape(p.phone)} &nbsp;|&nbsp; <strong>Vehicle:</strong> {escape(p.get_vehicle_type_display())} ({escape(p.vehicle_number or 'No plate')})</p>
+                <p style="margin:4px 0;"><strong>Assignment Status:</strong> <span style="font-weight:bold; color:#004085;">{escape(assign.status)}</span></p>
                 <p style="margin:4px 0;"><strong>Assigned At:</strong> {assign.assigned_at.strftime('%d %b %Y, %H:%M')}</p>
             """
             if assign.rejection_reason:
-                html += f"<p style='color:#c5221f; margin:4px 0;'><strong>Rejection Reason:</strong> {assign.rejection_reason}</p>"
+                html += f"<p style='color:#c5221f; margin:4px 0;'><strong>Rejection Reason:</strong> {escape(assign.rejection_reason)}</p>"
             if assign.failure_reason:
-                html += f"<p style='color:#c5221f; margin:4px 0;'><strong>Failure Reason:</strong> {assign.failure_reason}</p>"
+                html += f"<p style='color:#c5221f; margin:4px 0;'><strong>Failure Reason:</strong> {escape(assign.failure_reason)}</p>"
 
             html += f"""
                 <div style="margin-top:14px; display:flex; gap:10px;">
@@ -371,18 +399,25 @@ class OrderAdmin(admin.ModelAdmin):
             """
             return mark_safe(html)
 
-        return format_html(
-            '<div style="padding:10px 0;">'
+        return mark_safe(
+            f'<div style="padding:10px 0;">'
+            f'{dispatch_banner}'
             '<p style="color:#666; margin:0 0 10px 0;">No delivery partner is currently assigned to this order.</p>'
-            '<a href="{}" class="button" style="background:#a52d55; color:white; font-size:13px; font-weight:bold; padding:8px 18px; border-radius:6px; text-decoration:none;">'
+            f'<a href="{assign_url}" class="button" style="background:#a52d55; color:white; font-size:13px; font-weight:bold; padding:8px 18px; border-radius:6px; text-decoration:none;">'
             '🚚 ASSIGN DELIVERY PARTNER'
             '</a>'
-            '</div>',
-            assign_url
+            '</div>'
         )
 
     def assign_delivery_view(self, request, order_id):
         order = get_object_or_404(Order, pk=order_id)
+        if order.status != "Packed":
+            messages.error(
+                request,
+                f"Order #{order.id} cannot be assigned in '{order.status}' status. Order must be 'Packed' first.",
+            )
+            return redirect("admin:orders_order_change", order.id)
+
         partners = DeliveryPartner.objects.filter(is_active=True).select_related("user")
 
         partner_list = []
@@ -504,23 +539,63 @@ class OrderAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         old_status = None
-        if change and obj.pk:
-            old_status = Order.objects.filter(pk=obj.pk).values_list("status", flat=True).first()
+        with transaction.atomic():
+            if change and obj.pk:
+                old_status = (
+                    Order.objects.select_for_update()
+                    .filter(pk=obj.pk)
+                    .values_list("status", flat=True)
+                    .first()
+                )
 
-        super().save_model(request, obj, form, change)
+            super().save_model(request, obj, form, change)
 
-        if old_status is not None and old_status != obj.status:
-            with transaction.atomic():
+            if old_status is not None and old_status != obj.status:
                 sync_coupon_redemption_for_order_status(obj, obj.status, previous_status=old_status)
 
-            OrderStatusHistory.objects.create(
-                order=obj,
-                previous_status=old_status,
-                new_status=obj.status,
-                changed_by=request.user,
-                remarks="Status updated directly via Admin Panel",
-            )
+                if old_status != "Cancelled" and obj.status == "Cancelled":
+                    for item in obj.items.all():
+                        if item.variant_id:
+                            ProductVariant.objects.filter(id=item.variant_id).update(
+                                stock=F("stock") + item.quantity
+                            )
+                        else:
+                            Product.objects.filter(id=item.product_id).update(
+                                stock=F("stock") + item.quantity
+                            )
 
+                    assignment = (
+                        DeliveryAssignment.objects.select_for_update()
+                        .filter(order=obj)
+                        .first()
+                    )
+                    if assignment and assignment.status not in ("Cancelled", "Delivered"):
+                        assignment.status = "Cancelled"
+                        assignment.save(update_fields=["status", "updated_at"])
+                        from delivery.tracking_service import stop_location_sharing_if_idle
+
+                        stop_location_sharing_if_idle(
+                            assignment.partner, clear_terminal_assignment=assignment
+                        )
+
+                    OrderStatusHistory.objects.create(
+                        order=obj,
+                        previous_status=old_status,
+                        new_status="Cancelled",
+                        changed_by=request.user,
+                        remarks="Order cancelled via Admin Panel. Stock restored.",
+                    )
+                    messages.info(request, f"Order #{obj.id} cancelled and stock restored.")
+                else:
+                    OrderStatusHistory.objects.create(
+                        order=obj,
+                        previous_status=old_status,
+                        new_status=obj.status,
+                        changed_by=request.user,
+                        remarks="Status updated directly via Admin Panel",
+                    )
+
+        if old_status is not None and old_status != obj.status:
             if obj.user_id is not None:
                 transaction.on_commit(
                     lambda user_id=obj.user_id,

@@ -15,6 +15,7 @@ urlpatterns = [
 
     # Order details
     path("orders/<int:order_id>/", views.partner_order_detail, name="order_detail"),
+    path("offers/<int:order_id>/respond/", views.respond_offer_view, name="respond_offer"),
 
     # Status workflow actions
     path("assignment/<int:assignment_id>/accept/", views.accept_assignment, name="accept_order"),

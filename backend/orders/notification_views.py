@@ -1,5 +1,6 @@
 import json
 
+from django.core.cache import cache
 from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
@@ -31,6 +32,11 @@ def notifications_feed_api(request):
     role = resolve_portal_role(request.user, requested_role)
     if not role:
         return JsonResponse({"error": "Forbidden for this notification role."}, status=403)
+
+    if role in ("admin", "driver") and cache.add("tc:dispatch_expiry_throttle", 1, timeout=5):
+        from delivery.dispatch_service import check_and_handle_expired_offers
+
+        check_and_handle_expired_offers()
 
     base_qs = PortalNotification.objects.filter(recipient=request.user, role=role)
     unread_count = base_qs.filter(is_read=False).count()

@@ -189,29 +189,53 @@
         <!-- Grid of Details -->
         <div class="detail-grid">
 
-            <!-- Customer Details -->
+            <!-- Store Pickup Details -->
+            <div class="detail-section">
+                <h4>🏪 Store Pickup</h4>
+                <p><strong>Store:</strong> {{ store_pickup.store_name }}</p>
+                <p><strong>Store Address:</strong><br>{{ store_pickup.store_address }}</p>
+                {% if not store_pickup.store_has_coordinates %}
+                    <p style="font-size:12px;color:#b45309;">Store GPS coordinates unavailable — navigating via Store address.</p>
+                {% endif %}
+                <p style="margin-top:10px;">
+                    <a href="{{ store_pickup.store_google_maps_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#0f172a;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
+                        📍 Open Store in Google Maps
+                    </a>
+                </p>
+            </div>
+
+            <!-- Customer Details (Unlocked after Pickup) -->
             <div class="detail-section">
                 <h4>👤 Customer Information</h4>
-                <p><strong>Name:</strong> {{ order.full_name }}</p>
-                <p>
-                    <strong>Phone:</strong> 
-                    <a href="tel:{{ order.phone }}" style="color: #0d6efd; font-weight: bold; text-decoration: underline; font-size: 15px;">
-                        📞 {{ order.phone }}
-                    </a>
-                </p>
-                <p><strong>PIN Code:</strong> <span style="background: #e8f0fe; color: #1a73e8; padding: 2px 8px; border-radius: 8px; font-weight: bold;">{{ order.pincode }}</span></p>
-                <p><strong>Complete Address:</strong><br>{{ order.address }}, {{ order.city }}, {{ order.state }}</p>
-                {% if order.has_valid_coordinates %}
-                    <p style="font-size:12px;color:#475569;"><strong>Pinned Coordinates:</strong> {{ order.delivery_latitude }}, {{ order.delivery_longitude }}</p>
+                {% if can_view_customer_details %}
+                    <p><strong>Name:</strong> {{ order.full_name }}</p>
+                    <p>
+                        <strong>Phone:</strong> 
+                        <a href="tel:{{ order.phone }}" style="color: #0d6efd; font-weight: bold; text-decoration: underline; font-size: 15px;">
+                            📞 {{ order.phone }}
+                        </a>
+                    </p>
+                    <p><strong>PIN Code:</strong> <span style="background: #e8f0fe; color: #1a73e8; padding: 2px 8px; border-radius: 8px; font-weight: bold;">{{ order.pincode }}</span></p>
+                    <p><strong>Complete Address:</strong><br>{{ order.address }}, {{ order.city }}, {{ order.state }}</p>
+                    {% if order.has_valid_coordinates %}
+                        <p style="font-size:12px;color:#475569;"><strong>Pinned Coordinates:</strong> {{ order.delivery_latitude }}, {{ order.delivery_longitude }}</p>
+                    {% else %}
+                        <p style="font-size:12px;color:#b45309;">Customer GPS coordinates unavailable — using saved delivery address fallback.</p>
+                    {% endif %}
+                    <p style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+                        <a href="{{ order.get_google_maps_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#1a73e8;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
+                            📍 Open in Google Maps
+                        </a>
+                        <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#0f766e;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
+                            🗺️ Open Delivery Directions
+                        </a>
+                    </p>
+                {% else %}
+                    <p><strong>Delivery Area:</strong> {{ order.city }} ({{ order.pincode }})</p>
+                    <p style="background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;padding:10px 12px;border-radius:8px;font-size:12.5px;">
+                        🔒 Customer address, GPS coordinates, and contact number unlock after you collect the packed order and confirm <strong>Pickup</strong> at the Store.
+                    </p>
                 {% endif %}
-                <p style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-                    <a href="{{ order.get_google_maps_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#1a73e8;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
-                        📍 Open in Google Maps
-                    </a>
-                    <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#0f766e;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
-                        🗺️ Open Delivery Directions
-                    </a>
-                </p>
             </div>
 
             <!-- Assignment Info -->

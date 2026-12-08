@@ -378,6 +378,47 @@
         </a>
     </section>
 
+    {% if nearby_offers %}
+    <section aria-label="Nearby order offers" style="margin-bottom:20px;">
+        <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:10px;display:flex;align-items:center;gap:6px;">
+            <span>⚡ Nearby Order Offers</span>
+            <span style="background:#f97316;color:#fff;font-size:11px;padding:2px 8px;border-radius:999px;">{{ nearby_offers|length }}</span>
+        </div>
+        <div style="display:grid;gap:12px;">
+            {% for offer in nearby_offers %}
+            <div style="background:#fff7ed;border:2px solid #f97316;border-radius:14px;padding:14px;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                    <div>
+                        <div style="font-size:16px;font-weight:800;color:#0f172a;">Order #{{ offer.order_id }}</div>
+                        <div style="font-size:13px;color:#334155;margin-top:2px;">
+                            📍 {{ offer.area }} &bull; {{ offer.item_count }} item(s)
+                            {% if offer.distance_km %} &bull; ~{{ offer.distance_km }} km from store{% endif %}
+                        </div>
+                    </div>
+                    <span style="background:#ffedd5;color:#9a3412;font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:999px;">Offer Pending</span>
+                </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                    <form method="post" action="{% url 'delivery:respond_offer' offer.order_id %}" style="margin:0;flex:1;min-width:130px;">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="accept">
+                        <button type="submit" style="width:100%;min-height:44px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-size:14px;font-weight:800;cursor:pointer;">
+                            Accept Order
+                        </button>
+                    </form>
+                    <form method="post" action="{% url 'delivery:respond_offer' offer.order_id %}" style="margin:0;flex:1;min-width:130px;">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="reject">
+                        <button type="submit" style="width:100%;min-height:44px;background:#dc2626;color:#fff;border:none;border-radius:10px;font-size:14px;font-weight:800;cursor:pointer;">
+                            Reject Order
+                        </button>
+                    </form>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Filter Tabs Navigation -->
     <nav class="delivery-tabs" aria-label="Order stages">
         <a href="?tab=all" class="tab-pill {% if active_tab == 'all' %}active{% endif %}">
@@ -425,12 +466,19 @@
             </div>
 
             <div class="doc-body">
-                <!-- Customer Details -->
+                <!-- Customer / Pickup Details -->
                 <div class="doc-info-block">
-                    <p style="font-size: 11px; font-weight: 800; color: #a52d55; text-transform: uppercase; margin-bottom: 4px;">CUSTOMER DETAILS</p>
-                    <p><strong>👤 Name:</strong> {{ order.full_name }}</p>
-                    <p><strong>📞 Contact:</strong> <a href="tel:{{ order.phone }}" style="color: #0d6efd; text-decoration: underline; font-weight: bold;">{{ order.phone }}</a></p>
-                    <p><strong>📍 Delivery Address:</strong><br>{{ order.address }}, {{ order.city }} - <strong>PIN: {{ order.pincode }}</strong></p>
+                    {% if assignment.status in "Picked Up,Out for Delivery,Delivered,Delivery Failed" %}
+                        <p style="font-size: 11px; font-weight: 800; color: #a52d55; text-transform: uppercase; margin-bottom: 4px;">CUSTOMER DETAILS</p>
+                        <p><strong>👤 Name:</strong> {{ order.full_name }}</p>
+                        <p><strong>📞 Contact:</strong> <a href="tel:{{ order.phone }}" style="color: #0d6efd; text-decoration: underline; font-weight: bold;">{{ order.phone }}</a></p>
+                        <p><strong>📍 Delivery Address:</strong><br>{{ order.address }}, {{ order.city }} - <strong>PIN: {{ order.pincode }}</strong></p>
+                    {% else %}
+                        <p style="font-size: 11px; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-bottom: 4px;">STORE PICKUP</p>
+                        <p><strong>🏪 Store:</strong> {{ store_pickup.store_name }}<br>{{ store_pickup.store_address }}</p>
+                        <p><strong>📍 Drop Area:</strong> {{ order.city }} ({{ order.pincode }})</p>
+                        <p style="font-size:11.5px;color:#9a3412;">🔒 Customer address &amp; phone unlock after Pickup.</p>
+                    {% endif %}
                 </div>
 
                 <!-- Order Details -->
@@ -473,15 +521,21 @@
 
             <!-- Contextual Action Buttons -->
             <div class="doc-actions">
-                <a href="tel:{{ order.phone }}" class="btn-action" style="background:#eef6ff;color:#0b5ed7;border:1px solid #bfdbfe;">
-                    📞 Call Customer
-                </a>
-                <a href="{{ order.get_google_maps_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#e8f0fe;color:#1a73e8;border:1px solid #bfdbfe;">
-                    📍 Open in Google Maps
-                </a>
-                <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">
-                    🗺️ Open Navigation
-                </a>
+                {% if assignment.status in "Picked Up,Out for Delivery,Delivered,Delivery Failed" %}
+                    <a href="tel:{{ order.phone }}" class="btn-action" style="background:#eef6ff;color:#0b5ed7;border:1px solid #bfdbfe;">
+                        📞 Call Customer
+                    </a>
+                    <a href="{{ order.get_google_maps_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#e8f0fe;color:#1a73e8;border:1px solid #bfdbfe;">
+                        📍 Open in Google Maps
+                    </a>
+                    <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">
+                        🗺️ Open Navigation
+                    </a>
+                {% else %}
+                    <a href="{{ store_pickup.store_google_maps_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#0f172a;color:#fff;border:1px solid #0f172a;">
+                        📍 Open Store in Google Maps
+                    </a>
+                {% endif %}
                 <a href="{% url 'delivery:order_detail' order.id %}" class="btn-action btn-view">
                     📄 View Full Details
                 </a>

@@ -405,3 +405,9 @@ MAP_ATTRIBUTION = os.getenv("MAP_ATTRIBUTION", "&copy; OpenStreetMap contributor
 GEOCODING_PROVIDER = os.getenv("GEOCODING_PROVIDER", "nominatim").strip().lower()
 GEOCODING_API_KEY = os.getenv("GEOCODING_API_KEY", "").strip()
 GEOCODING_USER_AGENT = os.getenv("GEOCODING_USER_AGENT", "TipsyCart/1.0 (+https://tipsycart.in)")
+
+# AUTOMATIC NEARBY DRIVER DISPATCH (ENV-DRIVEN; NO HARDCODED COORDINATES)
+STORE_LATITUDE = os.getenv("STORE_LATITUDE", "").strip() or None
+STORE_LONGITUDE = os.getenv("STORE_LONGITUDE", "").strip() or None
+DRIVER_DISPATCH_RADIUS_KM = float(os.getenv("DRIVER_DISPATCH_RADIUS_KM", "5.0"))
+DRIVER_DISPATCH_TIMEOUT_SECONDS = int(os.getenv("DRIVER_DISPATCH_TIMEOUT_SECONDS", "120"))

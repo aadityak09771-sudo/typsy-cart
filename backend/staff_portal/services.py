@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 
 from delivery.models import OrderStatusHistory
 from orders.models import Order
@@ -203,6 +204,23 @@ def update_staff_order_status(profile, order: Order, new_status: str) -> Order:
         return locked_order
 
 
+def has_unresolved_packing_issue(order: Order) -> bool:
+    """Return True if an order has a logged [PACKING_ISSUE] without a newer resolution."""
+    latest_issue = (
+        OrderStatusHistory.objects.filter(order=order, remarks__startswith="[PACKING_ISSUE]")
+        .order_by("-id")
+        .first()
+    )
+    if not latest_issue:
+        return False
+    resolved = (
+        OrderStatusHistory.objects.filter(order=order, id__gt=latest_issue.id)
+        .filter(Q(remarks__startswith="[PACKING_RESOLVED]") | Q(changed_by__is_staff=True))
+        .exists()
+    )
+    return not resolved
+
+
 def update_staff_packing_status(profile, order: Order, new_status: str) -> Order:
     """
     Advance an order through the restricted packing workflow:
@@ -235,6 +253,12 @@ def update_staff_packing_status(profile, order: Order, new_status: str) -> Order
                 status=400,
             )
 
+        if clean_status == "Packed" and has_unresolved_packing_issue(locked_order):
+            raise StaffServiceError(
+                "Cannot mark order as Packed while unresolved packing issues remain. Please resolve with Admin first.",
+                status=409,
+            )
+
         locked_order.status = clean_status
         locked_order.save(update_fields=["status"])
         OrderStatusHistory.objects.create(
@@ -250,6 +274,63 @@ def update_staff_packing_status(profile, order: Order, new_status: str) -> Order
     notify_order_status_change(
         locked_order,
         clean_status,
+        actor_name=profile.full_name,
+    )
+    if clean_status == "Packed":
+        from delivery.dispatch_service import dispatch_nearby_drivers
+
+        dispatch_nearby_drivers(locked_order)
+    return locked_order
+
+
+def report_staff_packing_issue(
+    profile,
+    order: Order,
+    *,
+    product_name: str,
+    ordered_qty: int,
+    available_qty: int,
+    note: str = "",
+) -> Order:
+    """Record a short-quantity or packing issue in OrderStatusHistory and notify Admin."""
+    if not profile.has_perm_flag("can_pack_orders"):
+        raise StaffServiceError("You do not have permission to report packing issues.", status=403)
+
+    clean_product = str(product_name or "").strip()
+    clean_note = str(note or "").strip()
+    if not clean_product:
+        raise StaffServiceError("Product name is required to report a packing issue.", status=400)
+    if ordered_qty < 1 or available_qty < 0 or available_qty > ordered_qty:
+        raise StaffServiceError("Please enter valid ordered and available quantities.", status=400)
+
+    with transaction.atomic():
+        locked_order = Order.objects.select_for_update().get(pk=order.pk)
+        if locked_order.status not in ("Pending", "Confirmed", "Processing"):
+            raise StaffServiceError(
+                f"Cannot report a packing issue for an order in '{locked_order.status}' status.",
+                status=400,
+            )
+
+        remarks = f"[PACKING_ISSUE] {clean_product}: ordered {ordered_qty}, available {available_qty}."
+        if clean_note:
+            remarks += f" {clean_note}"
+
+        OrderStatusHistory.objects.create(
+            order=locked_order,
+            previous_status=locked_order.status,
+            new_status=locked_order.status,
+            changed_by=profile.user,
+            remarks=remarks,
+        )
+
+    from orders.notifications import notify_packing_issue
+
+    notify_packing_issue(
+        locked_order,
+        product_name=clean_product,
+        ordered_qty=ordered_qty,
+        available_qty=available_qty,
+        note=clean_note,
         actor_name=profile.full_name,
     )
     return locked_order

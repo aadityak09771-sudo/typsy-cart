@@ -47,6 +47,8 @@ from .services import (
     create_staff_subcategory,
     update_staff_order_status,
     update_staff_packing_status,
+    report_staff_packing_issue,
+    has_unresolved_packing_issue,
     PACKING_QUEUE_STATUSES,
     PACKING_TRANSITIONS,
     update_staff_product,
@@ -461,11 +463,26 @@ def staff_packing_queue_view(request):
                 "quantity": it.quantity,
             })
 
+        has_issue = has_unresolved_packing_issue(order)
+        issue_note = ""
+        if has_issue:
+            from delivery.models import OrderStatusHistory
+            latest_issue = (
+                OrderStatusHistory.objects.filter(order=order, remarks__startswith="[PACKING_ISSUE]")
+                .order_by("-id")
+                .first()
+            )
+            if latest_issue:
+                issue_note = latest_issue.remarks.replace("[PACKING_ISSUE]", "").strip()
+
         packing_orders.append({
             "id": order.id,
             "status": order.status,
-            "next_status": next_status,
+            "next_status": None if (has_issue and next_status == "Packed") else next_status,
             "next_label": next_label,
+            "has_issue": has_issue,
+            "issue_note": issue_note,
+            "can_report_issue": order.status in ("Pending", "Confirmed", "Processing"),
             "created_at": order.created_at,
             "items": items,
             "packing_instructions": "Verify product names, variants/SKUs, and quantities before sealing.",
@@ -489,6 +506,35 @@ def staff_packing_status_view(request, order_id):
     try:
         update_staff_packing_status(profile, order, new_status)
         messages.success(request, f"Order #{order.id} updated to {new_status}.")
+    except StaffServiceError as exc:
+        messages.error(request, exc.message)
+    return redirect("staff_portal:packing_queue")
+
+
+@require_POST
+@staff_required("can_pack_orders")
+def staff_packing_issue_view(request, order_id):
+    profile = request.staff_profile
+    order = get_object_or_404(Order, pk=order_id)
+    product_name = request.POST.get("product_name", "").strip()
+    note = request.POST.get("note", "").strip()
+    try:
+        ordered_qty = int(request.POST.get("ordered_quantity", 0))
+        available_qty = int(request.POST.get("available_quantity", 0))
+    except (TypeError, ValueError):
+        messages.error(request, "Ordered and available quantities must be valid integers.")
+        return redirect("staff_portal:packing_queue")
+
+    try:
+        report_staff_packing_issue(
+            profile,
+            order,
+            product_name=product_name,
+            ordered_qty=ordered_qty,
+            available_qty=available_qty,
+            note=note,
+        )
+        messages.warning(request, f"Packing issue reported for Order #{order.id}. Admin notified.")
     except StaffServiceError as exc:
         messages.error(request, exc.message)
     return redirect("staff_portal:packing_queue")

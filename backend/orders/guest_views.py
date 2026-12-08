@@ -260,11 +260,12 @@ def guest_place_order(request):
                     stock=F("stock") - quantity
                 )
 
-            from orders.notifications import notify_order_placed
+            from orders.notifications import notify_low_stock_for_order, notify_order_placed
 
             transaction.on_commit(
-                lambda o_id=order.pk: notify_order_placed(
-                    Order.objects.prefetch_related("items").get(pk=o_id)
+                lambda o_id=order.pk: (
+                    notify_order_placed(Order.objects.prefetch_related("items").get(pk=o_id)),
+                    notify_low_stock_for_order(Order.objects.prefetch_related("items").get(pk=o_id)),
                 )
             )
 

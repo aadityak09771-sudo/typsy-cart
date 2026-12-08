@@ -410,3 +410,97 @@ def notify_driver_nearby(order: Order, distance_km: Decimal | float) -> None:
         )
     except Exception:
         logger.exception("Failed dispatching notify_driver_nearby for order #%s", order.pk)
+
+
+LOW_STOCK_THRESHOLD = 10
+
+
+def notify_low_stock_for_order(order: Order) -> None:
+    """
+    Notify Admin when checkout reduces available product/variant stock to <= 10.
+    Avoids duplicate alerts while an unread low-stock alert already exists for the item.
+    """
+    try:
+        for item in order.items.select_related("product", "variant").all():
+            if item.variant_id and item.variant:
+                remaining = int(item.variant.stock)
+                target_key = f"v{item.variant_id}"
+                label = f"{item.product_name} ({item.variant_name})" if item.variant_name else item.product_name
+            elif item.product_id and item.product:
+                remaining = int(item.product.stock)
+                target_key = f"p{item.product_id}"
+                label = item.product_name
+            else:
+                continue
+
+            if remaining > LOW_STOCK_THRESHOLD:
+                continue
+
+            title = "Low Stock Alert" if remaining > 0 else "Out of Stock Alert"
+            msg = f"{label} has only {remaining} unit(s) left after Order #{order.pk}."
+            for admin_user in _active_admin_users():
+                already_unread = PortalNotification.objects.filter(
+                    recipient=admin_user,
+                    role="admin",
+                    event_type="low_stock",
+                    is_read=False,
+                    metadata__target_key=target_key,
+                ).exists()
+                if already_unread:
+                    continue
+                create_notification(
+                    recipient=admin_user,
+                    role="admin",
+                    event_type="low_stock",
+                    event_key=f"admin:u{admin_user.pk}:low_stock:{target_key}:o{order.pk}",
+                    order=order,
+                    title=title,
+                    message=msg,
+                    action_url="/admin/inventory/",
+                    metadata={
+                        "order_id": order.pk,
+                        "target_key": target_key,
+                        "remaining_stock": remaining,
+                    },
+                )
+    except Exception:
+        logger.exception("Failed dispatching notify_low_stock_for_order for order #%s", order.pk)
+
+
+def notify_packing_issue(
+    order: Order,
+    *,
+    product_name: str,
+    ordered_qty: int,
+    available_qty: int,
+    note: str = "",
+    actor_name: str = "",
+) -> None:
+    """Notify Admin when Inventory Manager reports a short-quantity or packing issue."""
+    try:
+        ts_seq = int(timezone.now().timestamp() * 1000)
+        note_part = f" Note: {note}" if note else ""
+        actor_part = f" (Reported by {actor_name})" if actor_name else ""
+        msg = (
+            f"Order #{order.pk} — {product_name}: ordered {ordered_qty}, "
+            f"available {available_qty}.{note_part}{actor_part}"
+        )
+        for admin_user in _active_admin_users():
+            create_notification(
+                recipient=admin_user,
+                role="admin",
+                event_type="packing_issue",
+                event_key=f"admin:u{admin_user.pk}:order:{order.pk}:packing_issue:{ts_seq}",
+                order=order,
+                title="Packing Issue / Short Quantity",
+                message=msg,
+                action_url=f"/admin/orders/order/{order.pk}/change/",
+                metadata={
+                    "order_id": order.pk,
+                    "product_name": product_name,
+                    "ordered_qty": ordered_qty,
+                    "available_qty": available_qty,
+                },
+            )
+    except Exception:
+        logger.exception("Failed dispatching notify_packing_issue for order #%s", order.pk)

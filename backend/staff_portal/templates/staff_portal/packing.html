@@ -63,16 +63,41 @@
                     </td>
                     <td style="font-size:12.5px;color:#334155;">{{ o.packing_instructions }}</td>
                     <td>
+                        {% if o.has_issue %}
+                            <div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:6px 8px;border-radius:8px;font-size:12px;margin-bottom:8px;">
+                                <strong>Unresolved Packing Issue:</strong> {{ o.issue_note }}
+                            </div>
+                        {% endif %}
                         {% if o.next_status %}
-                        <form method="post" action="{% url 'staff_portal:packing_status' o.id %}" style="margin:0;">
+                        <form method="post" action="{% url 'staff_portal:packing_status' o.id %}" style="margin:0 0 8px;">
                             {% csrf_token %}
                             <input type="hidden" name="status" value="{{ o.next_status }}">
                             <button type="submit" class="tc-btn" style="padding:7px 12px;font-size:12.5px;">
                                 {{ o.next_label }}
                             </button>
                         </form>
-                        {% else %}
+                        {% elif not o.has_issue %}
                             <span style="color:#166534;font-size:12.5px;font-weight:700;">Ready for Pickup</span>
+                        {% endif %}
+
+                        {% if o.can_report_issue %}
+                        <details style="margin-top:4px;">
+                            <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#b45309;">Report Short Qty / Issue</summary>
+                            <form method="post" action="{% url 'staff_portal:packing_issue' o.id %}" style="margin-top:8px;display:flex;flex-direction:column;gap:6px;min-width:210px;">
+                                {% csrf_token %}
+                                <select name="product_name" required style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                                    {% for it in o.items %}
+                                        <option value="{{ it.product_name }}">{{ it.product_name }} (Ordered: {{ it.quantity }})</option>
+                                    {% endfor %}
+                                </select>
+                                <div style="display:flex;gap:6px;">
+                                    <input type="number" name="ordered_quantity" min="1" value="{{ o.items.0.quantity|default:1 }}" placeholder="Ordered" required style="width:50%;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                                    <input type="number" name="available_quantity" min="0" value="0" placeholder="Available" required style="width:50%;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                                </div>
+                                <input type="text" name="note" maxlength="200" placeholder="Short quantity / issue note..." style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                                <button type="submit" class="tc-btn tc-btn-sec" style="padding:6px 10px;font-size:12px;">Notify Admin</button>
+                            </form>
+                        </details>
                         {% endif %}
                     </td>
                 </tr>
