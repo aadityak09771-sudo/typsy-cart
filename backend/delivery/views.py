@@ -231,8 +231,10 @@ def partner_dashboard(request):
     )
 
     # Calculate real statistics
+    today_date = timezone.localdate()
     counts = {
         "total": all_assignments.count(),
+        "today": all_assignments.filter(assigned_at__date=today_date).count(),
         "new_requests": all_assignments.filter(status="Assigned").count(),
         "accepted": all_assignments.filter(status="Accepted").count(),
         "picked_up": all_assignments.filter(status="Picked Up").count(),
@@ -413,8 +415,10 @@ def out_for_delivery_assignment(request, assignment_id):
             remarks=f"Partner {partner.get_display_name()} is out for delivery to customer",
         )
 
-    messages.success(request, f"Order #{assignment.order_id} is now Out for Delivery!")
-    return redirect("delivery:dashboard")
+    from django.urls import reverse
+
+    messages.success(request, f"Order #{assignment.order_id} is now Out for Delivery! Live GPS tracking activated.")
+    return redirect(f"{reverse('delivery:dashboard')}?gps_autostart=1")
 
 
 @require_POST

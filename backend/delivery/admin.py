@@ -113,10 +113,18 @@ class DeliveryPartnerAdmin(admin.ModelAdmin):
         "vehicle_badge",
         "service_areas_display",
         "availability_badge",
+        "live_location_badge",
         "status_badge",
         "active_deliveries_badge",
         "completed_deliveries_badge",
         "actions_display",
+    )
+    readonly_fields = (
+        "is_sharing_location",
+        "current_latitude",
+        "current_longitude",
+        "location_accuracy_meters",
+        "location_updated_at",
     )
 
     list_filter = (
@@ -186,6 +194,18 @@ class DeliveryPartnerAdmin(admin.ModelAdmin):
         return format_html(
             '<span style="background:{}; color:{}; padding:4px 8px; border-radius:12px; font-size:12px; font-weight:600;">{}</span>',
             bg, text, label
+        )
+
+    @admin.display(description="Live GPS")
+    def live_location_badge(self, obj):
+        if not obj.is_sharing_location or obj.current_latitude is None or obj.current_longitude is None:
+            return mark_safe("<span style='color:#64748b;font-size:11.5px;'>Not sharing</span>")
+        ts = obj.location_updated_at.strftime("%d %b, %H:%M:%S") if obj.location_updated_at else "—"
+        return format_html(
+            "<span style='color:#047857;font-weight:700;font-size:11.5px;'>📍 {}, {}</span><br><small style='color:#475569;'>Updated: {}</small>",
+            obj.current_latitude,
+            obj.current_longitude,
+            ts,
         )
 
     @admin.display(description="Account")
@@ -272,6 +292,7 @@ class DeliveryAssignmentAdmin(admin.ModelAdmin):
         "customer_info",
         "partner_link",
         "assignment_status_badge",
+        "driver_live_location",
         "assigned_at",
         "delivered_at",
     )
@@ -297,12 +318,32 @@ class DeliveryAssignmentAdmin(admin.ModelAdmin):
     list_per_page = 25
 
     readonly_fields = (
+        "driver_live_location",
+        "estimated_distance_km",
+        "estimated_eta_minutes",
+        "route_provider",
+        "eta_updated_at",
         "assigned_at",
         "accepted_at",
         "picked_up_at",
         "delivered_at",
         "updated_at",
     )
+
+    @admin.display(description="Driver Latest Location")
+    def driver_live_location(self, obj):
+        p = obj.partner
+        if not p or not p.is_sharing_location or p.current_latitude is None or p.current_longitude is None:
+            return mark_safe("<span style='color:#64748b;font-size:11.5px;'>Inactive</span>")
+        ts = p.location_updated_at.strftime("%d %b, %H:%M:%S") if p.location_updated_at else "—"
+        eta = f" • ~{obj.estimated_eta_minutes}m" if obj.estimated_eta_minutes else ""
+        return format_html(
+            "<span style='color:#047857;font-weight:700;font-size:11.5px;'>📍 {}, {}{}</span><br><small style='color:#475569;'>{}</small>",
+            p.current_latitude,
+            p.current_longitude,
+            eta,
+            ts,
+        )
 
     @admin.display(description="Order")
     def order_link(self, obj):

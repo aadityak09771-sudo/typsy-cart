@@ -74,6 +74,7 @@ urlpatterns = [
     path("api/customer/wishlist/", include("accounts.wishlist_urls")),
     path("api/customer/addresses/", include("accounts.address_urls")),
     path("api/location/select/", customer_address_views.select_delivery_location, name="select_delivery_location"),
+    path("api/location/reverse-geocode/", customer_address_views.reverse_geocode_location, name="reverse_geocode_location"),
     # Admin Review API + Staff & Vendor Portals + REST APIs
     path("api/admin/", include("products.api_urls")),
     path("staff/", include("staff_portal.urls")),

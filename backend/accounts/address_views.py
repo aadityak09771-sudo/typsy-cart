@@ -213,3 +213,123 @@ def select_delivery_location(request):
     }
     request.session["tipsycart_delivery_location"] = loc_payload
     return JsonResponse({"success": True, "location": loc_payload})
+
+
+def reverse_geocode_location(request):
+    """
+    Configurable, cached server-side reverse geocoding endpoint.
+    Validates coordinates and returns readable address components when available,
+    falling back gracefully so manual entry & GPS pin always succeed.
+    """
+    import requests
+    from django.conf import settings
+    from django.core.cache import cache
+
+    if request.method != "GET":
+        return JsonResponse({"success": False, "error": "Method not allowed."}, status=405)
+
+    try:
+        lat, lng = validate_lat_lng_pair(request.GET.get("lat"), request.GET.get("lng"))
+    except ValidationError as exc:
+        return JsonResponse({"success": False, "error": exc.messages[0]}, status=400)
+
+    if lat is None or lng is None:
+        return JsonResponse({"success": False, "error": "Both lat and lng are required."}, status=400)
+
+    cache_key = f"tc_revgeo_{round(float(lat), 4)}_{round(float(lng), 4)}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return JsonResponse(cached)
+
+    provider = getattr(settings, "GEOCODING_PROVIDER", "nominatim")
+    api_key = getattr(settings, "GEOCODING_API_KEY", "")
+    user_agent = getattr(settings, "GEOCODING_USER_AGENT", "TipsyCart/1.0 (+https://tipsycart.in)")
+
+    parsed = {
+        "display_name": "",
+        "address_line": "",
+        "locality": "",
+        "city": "",
+        "state": "",
+        "pincode": "",
+    }
+    available = False
+
+    try:
+        if provider == "disabled":
+            pass
+        elif provider == "locationiq" and api_key:
+            resp = requests.get(
+                "https://us1.locationiq.com/v1/reverse",
+                params={"key": api_key, "lat": str(lat), "lon": str(lng), "format": "json"},
+                headers={"User-Agent": user_agent},
+                timeout=4,
+            )
+            if resp.ok:
+                j = resp.json()
+                addr = j.get("address") or {}
+                parsed = _extract_geo_fields(j.get("display_name", ""), addr)
+                available = True
+        elif provider == "opencage" and api_key:
+            resp = requests.get(
+                "https://api.opencagedata.com/geocode/v1/json",
+                params={"key": api_key, "q": f"{lat},{lng}", "no_annotations": 1},
+                headers={"User-Agent": user_agent},
+                timeout=4,
+            )
+            if resp.ok:
+                results = (resp.json() or {}).get("results") or []
+                if results:
+                    r0 = results[0]
+                    parsed = _extract_geo_fields(r0.get("formatted", ""), r0.get("components") or {})
+                    available = True
+        else:
+            resp = requests.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": str(lat), "lon": str(lng), "format": "jsonv2", "addressdetails": 1},
+                headers={"User-Agent": user_agent, "Accept-Language": "en"},
+                timeout=4,
+            )
+            if resp.ok:
+                j = resp.json()
+                addr = j.get("address") or {}
+                parsed = _extract_geo_fields(j.get("display_name", ""), addr)
+                available = True
+    except Exception:
+        available = False
+
+    payload = {
+        "success": True,
+        "available": available,
+        "provider": provider,
+        "address": parsed,
+    }
+    cache.set(cache_key, payload, timeout=86400 if available else 300)
+    return JsonResponse(payload)
+
+
+def _extract_geo_fields(display_name: str, addr: dict) -> dict:
+    locality = (
+        addr.get("suburb")
+        or addr.get("neighbourhood")
+        or addr.get("residential")
+        or addr.get("quarter")
+        or addr.get("road")
+        or ""
+    )
+    road = addr.get("road") or ""
+    house = addr.get("house_number") or ""
+    parts = [p for p in (house, road, locality) if p]
+    dedup_parts = list(dict.fromkeys(parts))
+    city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district") or ""
+    state = addr.get("state") or ""
+    raw_pin = re.sub(r"\D", "", str(addr.get("postcode") or ""))
+    pincode = raw_pin[:6] if len(raw_pin) >= 6 else ""
+    return {
+        "display_name": str(display_name or "")[:240],
+        "address_line": ", ".join(dedup_parts)[:220],
+        "locality": str(locality)[:120],
+        "city": str(city)[:100],
+        "state": str(state)[:100],
+        "pincode": pincode,
+    }

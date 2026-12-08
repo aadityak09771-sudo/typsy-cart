@@ -927,7 +927,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 const slider = card.querySelector(".tc-card-slider");
                 if (slider) {
                     let images = [];
-                    try { images = JSON.parse(slider.dataset.images || "[]"); } catch {}
+                try { images = JSON.parse(slider.dataset.images || "[]"); } catch {}
                     const imgIdx = images.indexOf(chip.dataset.image);
                     if (imgIdx >= 0) {
                         navigateSlider(slider, imgIdx);
@@ -973,7 +973,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 const slider = card.querySelector(".tc-card-slider");
                 if (slider) {
                     let images = [];
-                    try { images = JSON.parse(slider.dataset.images || "[]"); } catch {}
+                try { images = JSON.parse(slider.dataset.images || "[]"); } catch {}
                     const imgIdx = images.indexOf(colourImg);
                     if (imgIdx >= 0) {
                         navigateSlider(slider, imgIdx);
@@ -1243,7 +1243,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.syncWishlistButtons = syncWishlistButtons;
 
     // ---------------------------------------------------------------------
-    // LOCATION SELECTOR MODAL (CONSENT-GATED GPS + MANUAL + SAVED ADDRESSES)
+    // LOCATION SELECTOR MODAL (CONSENT-GATED GPS + EMBEDDED MAP + SAVED ADDRESSES)
     // ---------------------------------------------------------------------
     const locBtn = document.getElementById("nav-location-btn");
     const locModal = document.getElementById("tc-location-modal");
@@ -1253,17 +1253,157 @@ document.addEventListener("DOMContentLoaded", () => {
     const locManualForm = document.getElementById("tc-loc-manual-form");
     const locLatInput = document.getElementById("tc-loc-lat");
     const locLngInput = document.getElementById("tc-loc-lng");
-    const locOsmLink = document.getElementById("tc-loc-osm-link");
+    const locCityInput = document.getElementById("tc-loc-city");
+    const locPinInput = document.getElementById("tc-loc-pincode");
+    const locAddrInput = document.getElementById("tc-loc-address");
+    const locLandmarkInput = document.getElementById("tc-loc-landmark");
+    const locEditIdInput = document.getElementById("tc-loc-edit-id");
     const locLabelSpan = document.getElementById("nav-location-label");
     const savedAddressesList = document.getElementById("tc-saved-addresses-list");
+    const locMapEl = document.getElementById("tc-loc-map");
+    const locMapFallback = document.getElementById("tc-loc-map-fallback");
+    const locResolvedBox = document.getElementById("tc-loc-resolved-box");
+    const locResolvedText = document.getElementById("tc-loc-resolved-text");
+    const locConfirmBox = document.getElementById("tc-loc-confirm-box");
+    const locConfirmSummary = document.getElementById("tc-loc-confirm-summary");
+    const locConfirmBack = document.getElementById("tc-loc-confirm-back");
+    const locConfirmSave = document.getElementById("tc-loc-confirm-save");
+    const locFormActions = document.getElementById("tc-loc-form-actions");
+    const locSaveAccountChk = document.getElementById("tc-loc-save-account");
+    const locAccountExtra = document.getElementById("tc-loc-account-extra");
+    const locNewSavedBtn = document.getElementById("tc-loc-new-saved-btn");
 
-    function updateOsmLinkPreview() {
-        if (!locOsmLink || !locLatInput || !locLngInput) return;
-        const lat = locLatInput.value.trim();
-        const lng = locLngInput.value.trim();
-        if (lat && lng) {
-            locOsmLink.href = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(lat)}&mlon=${encodeURIComponent(lng)}#map=16/${encodeURIComponent(lat)}/${encodeURIComponent(lng)}`;
+    const DEFAULT_KANPUR_LAT = 26.4499;
+    const DEFAULT_KANPUR_LNG = 80.3319;
+    let locMap = null;
+    let locMarker = null;
+    let revGeoTimer = null;
+    let cachedAddresses = [];
+
+    function setLocStatus(msg, tone) {
+        if (!locStatus) return;
+        locStatus.textContent = msg || "";
+        locStatus.style.color =
+            tone === "error" ? "#b91c1c" :
+            tone === "warn" ? "#b45309" :
+            tone === "active" ? "#0f766e" : "#475569";
+    }
+
+    function ensureLeafletAssets() {
+        return new Promise((resolve) => {
+            if (typeof window.L !== "undefined") {
+                resolve(true);
+                return;
+            }
+            if (!document.getElementById("tc-leaflet-css")) {
+                const link = document.createElement("link");
+                link.id = "tc-leaflet-css";
+                link.rel = "stylesheet";
+                link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+                link.crossOrigin = "";
+                document.head.appendChild(link);
+            }
+            const existingScript = document.getElementById("tc-leaflet-js");
+            if (existingScript) {
+                existingScript.addEventListener("load", () => resolve(typeof window.L !== "undefined"));
+                existingScript.addEventListener("error", () => resolve(false));
+                return;
+            }
+            const script = document.createElement("script");
+            script.id = "tc-leaflet-js";
+            script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+            script.crossOrigin = "";
+            script.onload = () => resolve(typeof window.L !== "undefined");
+            script.onerror = () => resolve(false);
+            document.head.appendChild(script);
+        });
+    }
+
+    async function reverseGeocodePin(lat, lng, overwriteFields) {
+        try {
+            const res = await fetch(`/api/location/reverse-geocode/?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`, {
+                credentials: "same-origin",
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            const addr = data && data.address ? data.address : {};
+            if (data.available && (addr.display_name || addr.address_line)) {
+                if (locResolvedBox && locResolvedText) {
+                    locResolvedText.textContent = addr.display_name || `${addr.address_line}, ${addr.city} ${addr.pincode}`;
+                    locResolvedBox.style.display = "block";
+                }
+                if (locCityInput && addr.city && (overwriteFields || !locCityInput.value.trim())) {
+                    locCityInput.value = addr.city;
+                }
+                if (locPinInput && addr.pincode && (overwriteFields || !locPinInput.value.trim())) {
+                    locPinInput.value = addr.pincode;
+                }
+                if (locAddrInput && addr.address_line && (overwriteFields || !locAddrInput.value.trim())) {
+                    locAddrInput.value = addr.address_line;
+                }
+            }
+        } catch (err) {
+            console.warn("Reverse geocode fallback:", err);
         }
+    }
+
+    function setModalCoordinates(lat, lng, shouldReverseGeocode, overwriteFields) {
+        const numLat = Number(lat);
+        const numLng = Number(lng);
+        if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return;
+        const fixedLat = numLat.toFixed(6);
+        const fixedLng = numLng.toFixed(6);
+        if (locLatInput) locLatInput.value = fixedLat;
+        if (locLngInput) locLngInput.value = fixedLng;
+        if (locMap && locMarker) {
+            locMarker.setLatLng([numLat, numLng]);
+            locMap.setView([numLat, numLng], Math.max(locMap.getZoom(), 15));
+        }
+        if (shouldReverseGeocode) {
+            clearTimeout(revGeoTimer);
+            revGeoTimer = setTimeout(() => reverseGeocodePin(fixedLat, fixedLng, overwriteFields), 300);
+        }
+    }
+
+    async function initEmbeddedLocationMap() {
+        if (!locMapEl) return;
+        const ok = await ensureLeafletAssets();
+        if (!ok || typeof window.L === "undefined") {
+            locMapEl.style.display = "none";
+            if (locMapFallback) locMapFallback.style.display = "block";
+            return;
+        }
+        locMapEl.style.display = "block";
+        if (locMapFallback) locMapFallback.style.display = "none";
+        const initLat = parseFloat(locLatInput?.value || "") || DEFAULT_KANPUR_LAT;
+        const initLng = parseFloat(locLngInput?.value || "") || DEFAULT_KANPUR_LNG;
+        if (!locMap) {
+            locMap = window.L.map(locMapEl).setView([initLat, initLng], 14);
+            const tileUrl = window.TIPSYCART_MAP_TILE_URL || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+            const tileAttr = window.TIPSYCART_MAP_ATTRIBUTION || "&copy; OpenStreetMap contributors";
+            const tileLayer = window.L.tileLayer(tileUrl, {
+                maxZoom: 19,
+                attribution: tileAttr,
+            });
+            tileLayer.on("tileerror", () => {
+                if (locMapFallback) locMapFallback.style.display = "block";
+            });
+            tileLayer.addTo(locMap);
+            locMarker = window.L.marker([initLat, initLng], { draggable: true }).addTo(locMap);
+            locMarker.on("dragend", () => {
+                const pos = locMarker.getLatLng();
+                setModalCoordinates(pos.lat, pos.lng, true, true);
+                setLocStatus("Map pin updated. Review address details below and confirm.", "active");
+            });
+            locMap.on("click", (ev) => {
+                setModalCoordinates(ev.latlng.lat, ev.latlng.lng, true, true);
+                setLocStatus("Map pin moved. Review address details below and confirm.", "active");
+            });
+        } else {
+            locMarker.setLatLng([initLat, initLng]);
+            locMap.setView([initLat, initLng], 14);
+        }
+        setTimeout(() => { if (locMap) locMap.invalidateSize(); }, 180);
     }
 
     async function loadSavedAddressesIntoModal() {
@@ -1272,18 +1412,23 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await fetch("/api/customer/addresses/", { credentials: "same-origin" });
             if (!res.ok) return;
             const data = await res.json();
-            const addrs = Array.isArray(data.addresses) ? data.addresses : [];
-            if (!addrs.length) {
+            cachedAddresses = Array.isArray(data.addresses) ? data.addresses : [];
+            if (!cachedAddresses.length) {
                 savedAddressesList.innerHTML = "<div style='font-size:12px;color:#64748b;'>No saved addresses yet.</div>";
                 return;
             }
-            savedAddressesList.innerHTML = addrs.map(a => `
+            savedAddressesList.innerHTML = cachedAddresses.map(a => `
                 <div class="tc-saved-addr-card">
-                    <div>
-                        <strong>${escapeHtml(a.label)}: ${escapeHtml(a.full_name)}</strong><br>
-                        <span>${escapeHtml(a.address_line)}, ${escapeHtml(a.city)} - ${escapeHtml(a.pincode)}</span>
+                    <div style="min-width:0;flex:1;">
+                        <strong>${escapeHtml(a.label)}${a.is_default ? " (Default)" : ""}: ${escapeHtml(a.full_name)}</strong><br>
+                        <span>${escapeHtml(a.address_line)}${a.landmark ? `, ${escapeHtml(a.landmark)}` : ""}, ${escapeHtml(a.city)} - ${escapeHtml(a.pincode)}</span>
                     </div>
-                    <button type="button" class="tc-loc-apply-btn tc-use-saved-addr" data-address-id="${a.id}" style="padding:6px 10px;font-size:11.5px;">Use</button>
+                    <div class="tc-saved-addr-actions">
+                        <button type="button" class="tc-loc-apply-btn tc-use-saved-addr" data-address-id="${a.id}" style="padding:4px 9px;font-size:11px;">Use</button>
+                        <button type="button" class="tc-saved-addr-btn tc-edit-saved-addr" data-address-id="${a.id}">Edit</button>
+                        ${!a.is_default ? `<button type="button" class="tc-saved-addr-btn tc-def-saved-addr" data-address-id="${a.id}">Default</button>` : ""}
+                        <button type="button" class="tc-saved-addr-btn danger tc-del-saved-addr" data-address-id="${a.id}">Delete</button>
+                    </div>
                 </div>
             `).join("");
         } catch (err) {
@@ -1291,10 +1436,16 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    function showConfirmStep(show) {
+        if (locConfirmBox) locConfirmBox.style.display = show ? "block" : "none";
+        if (locFormActions) locFormActions.style.display = show ? "none" : "flex";
+    }
+
     if (locBtn && locModal) {
         locBtn.addEventListener("click", () => {
             locModal.style.display = "flex";
-            updateOsmLinkPreview();
+            showConfirmStep(false);
+            initEmbeddedLocationMap();
             loadSavedAddressesIntoModal();
         });
         if (locCloseBtn) {
@@ -1305,29 +1456,56 @@ document.addEventListener("DOMContentLoaded", () => {
         locModal.addEventListener("click", (e) => {
             if (e.target === locModal) locModal.style.display = "none";
         });
-        if (locLatInput) locLatInput.addEventListener("input", updateOsmLinkPreview);
-        if (locLngInput) locLngInput.addEventListener("input", updateOsmLinkPreview);
+
+        if (locSaveAccountChk && locAccountExtra) {
+            locSaveAccountChk.addEventListener("change", () => {
+                locAccountExtra.style.display = locSaveAccountChk.checked ? "grid" : "none";
+            });
+        }
+        if (locNewSavedBtn && locSaveAccountChk) {
+            locNewSavedBtn.addEventListener("click", () => {
+                if (locEditIdInput) locEditIdInput.value = "";
+                locSaveAccountChk.checked = true;
+                if (locAccountExtra) locAccountExtra.style.display = "grid";
+                if (locAddrInput) locAddrInput.focus();
+            });
+        }
 
         if (locGpsBtn) {
             locGpsBtn.addEventListener("click", () => {
-                if (!navigator.geolocation) {
-                    if (locStatus) locStatus.textContent = "Browser geolocation is unavailable on this device.";
+                const isLocalhost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+                if (!window.isSecureContext && !isLocalhost) {
+                    setLocStatus("GPS requires a secure HTTPS connection. Please enter your address manually below.", "error");
                     return;
                 }
-                if (locStatus) locStatus.textContent = "Requesting browser location permission...";
+                if (!navigator.geolocation) {
+                    setLocStatus("Your browser does not support GPS location. Please enter your address manually.", "error");
+                    return;
+                }
+                locGpsBtn.disabled = true;
+                locGpsBtn.textContent = "⏳ Fetching current GPS location...";
+                setLocStatus("Requesting location permission...", "info");
                 navigator.geolocation.getCurrentPosition(
                     (pos) => {
-                        const lat = pos.coords.latitude.toFixed(6);
-                        const lng = pos.coords.longitude.toFixed(6);
-                        if (locLatInput) locLatInput.value = lat;
-                        if (locLngInput) locLngInput.value = lng;
-                        updateOsmLinkPreview();
-                        if (locStatus) locStatus.textContent = `Pinned GPS coordinates: ${lat}, ${lng}. Click Save to apply.`;
+                        locGpsBtn.disabled = false;
+                        locGpsBtn.textContent = "🎯 Use Current Location";
+                        setModalCoordinates(pos.coords.latitude, pos.coords.longitude, true, true);
+                        setLocStatus("Location pinned on map! Adjust pin or address if needed, then confirm.", "active");
                     },
-                    () => {
-                        if (locStatus) locStatus.textContent = "Location permission was denied or unavailable. You can enter your address manually.";
+                    (err) => {
+                        locGpsBtn.disabled = false;
+                        locGpsBtn.textContent = "🎯 Use Current Location";
+                        let msg = "Could not detect GPS location. Please enter your address manually below.";
+                        if (err && err.code === 1) {
+                            msg = "Location permission was denied. Enable location access or enter your address manually below.";
+                        } else if (err && err.code === 2) {
+                            msg = "Location services appear disabled or unavailable on this device. Please enter your address manually.";
+                        } else if (err && err.code === 3) {
+                            msg = "GPS request timed out. Try moving to an open area or enter your address manually below.";
+                        }
+                        setLocStatus(msg, "error");
                     },
-                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+                    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
                 );
             });
         }
@@ -1335,66 +1513,196 @@ document.addEventListener("DOMContentLoaded", () => {
         if (savedAddressesList) {
             savedAddressesList.addEventListener("click", async (e) => {
                 const useBtn = e.target.closest(".tc-use-saved-addr");
-                if (!useBtn) return;
-                const addrId = Number(useBtn.dataset.addressId);
-                try {
-                    const res = await fetch("/api/location/select/", {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "X-CSRFToken": getCookieValue("csrftoken"),
-                        },
-                        body: JSON.stringify({ address_id: addrId }),
-                    });
-                    if (!res.ok) return;
-                    const data = await res.json();
-                    if (locLabelSpan && data.location) {
-                        locLabelSpan.textContent = data.location.display || "Kanpur, UP";
+                const editBtn = e.target.closest(".tc-edit-saved-addr");
+                const defBtn = e.target.closest(".tc-def-saved-addr");
+                const delBtn = e.target.closest(".tc-del-saved-addr");
+
+                if (editBtn) {
+                    const addrObj = cachedAddresses.find(a => a.id === Number(editBtn.dataset.addressId));
+                    if (!addrObj) return;
+                    if (locEditIdInput) locEditIdInput.value = String(addrObj.id);
+                    if (locCityInput) locCityInput.value = addrObj.city || "Kanpur";
+                    if (locPinInput) locPinInput.value = addrObj.pincode || "";
+                    if (locAddrInput) locAddrInput.value = addrObj.address_line || "";
+                    if (locLandmarkInput) locLandmarkInput.value = addrObj.landmark || "";
+                    if (addrObj.latitude && addrObj.longitude) {
+                        setModalCoordinates(addrObj.latitude, addrObj.longitude, false, false);
                     }
-                    locModal.style.display = "none";
-                    window.dispatchEvent(new CustomEvent("tipsy:locationUpdated", { detail: data.location }));
-                } catch (err) {
-                    console.warn("Location select error:", err);
+                    if (locSaveAccountChk) {
+                        locSaveAccountChk.checked = true;
+                        if (locAccountExtra) locAccountExtra.style.display = "grid";
+                    }
+                    const nameEl = document.getElementById("tc-loc-acc-name");
+                    const phoneEl = document.getElementById("tc-loc-acc-phone");
+                    if (nameEl) nameEl.value = addrObj.full_name || "";
+                    if (phoneEl) phoneEl.value = addrObj.phone || "";
+                    setLocStatus(`Editing saved address (${addrObj.label}). Review and save below.`, "active");
+                    return;
+                }
+
+                if (defBtn) {
+                    const addrId = Number(defBtn.dataset.addressId);
+                    await fetch(`/api/customer/addresses/${addrId}/set-default/`, {
+                        method: "POST",
+                        headers: { "X-CSRFToken": getCookieValue("csrftoken") },
+                        credentials: "same-origin",
+                    });
+                    loadSavedAddressesIntoModal();
+                    return;
+                }
+
+                if (delBtn) {
+                    const addrId = Number(delBtn.dataset.addressId);
+                    await fetch(`/api/customer/addresses/${addrId}/`, {
+                        method: "DELETE",
+                        headers: { "X-CSRFToken": getCookieValue("csrftoken") },
+                        credentials: "same-origin",
+                    });
+                    loadSavedAddressesIntoModal();
+                    return;
+                }
+
+                if (useBtn) {
+                    const addrId = Number(useBtn.dataset.addressId);
+                try {
+                        const res = await fetch("/api/location/select/", {
+                            method: "POST",
+                            headers: {
+                                "Content-Type": "application/json",
+                                "X-CSRFToken": getCookieValue("csrftoken"),
+                            },
+                            body: JSON.stringify({ address_id: addrId }),
+                        });
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        if (locLabelSpan && data.location) {
+                            locLabelSpan.textContent = data.location.display || "Kanpur, UP";
+                        }
+                        locModal.style.display = "none";
+                        window.dispatchEvent(new CustomEvent("tipsy:locationUpdated", { detail: data.location }));
+                    } catch (err) {
+                        console.warn("Location select error:", err);
+                    }
                 }
             });
         }
 
         if (locManualForm) {
-            locManualForm.addEventListener("submit", async (e) => {
+            locManualForm.addEventListener("submit", (e) => {
                 e.preventDefault();
-                const cityVal = (document.getElementById("tc-loc-city")?.value || "Kanpur").trim();
-                const pincodeVal = (document.getElementById("tc-loc-pincode")?.value || "").trim();
-                const addrVal = (document.getElementById("tc-loc-address")?.value || "").trim();
+                const cityVal = (locCityInput?.value || "Kanpur").trim();
+                const pincodeVal = (locPinInput?.value || "").trim();
+                const addrVal = (locAddrInput?.value || "").trim();
+                const landmarkVal = (locLandmarkInput?.value || "").trim();
+                if (!/^[0-9]{6}$/.test(pincodeVal)) {
+                    setLocStatus("Please enter a valid 6-digit PIN code.", "error");
+                    return;
+                }
+                if (locSaveAccountChk && locSaveAccountChk.checked) {
+                    const accName = (document.getElementById("tc-loc-acc-name")?.value || "").trim();
+                    const accPhone = (document.getElementById("tc-loc-acc-phone")?.value || "").trim();
+                    if (!accName || !/^[0-9]{10}$/.test(accPhone) || !addrVal) {
+                        setLocStatus("Full name, 10-digit mobile number, and house/street address are required to save an address.", "error");
+                        return;
+                    }
+                }
+                const hasPin = Boolean((locLatInput?.value || "").trim() && (locLngInput?.value || "").trim());
+                const nearText = landmarkVal ? (/^near\s+/i.test(landmarkVal) ? landmarkVal : `Near ${landmarkVal}`) : "";
+                if (locConfirmSummary) {
+                    locConfirmSummary.innerHTML =
+                        `<div><strong>${escapeHtml(addrVal || "Selected Area")}</strong>${nearText ? ` (${escapeHtml(nearText)})` : ""}</div>` +
+                        `<div>${escapeHtml(cityVal)}, Uttar Pradesh — <strong>${escapeHtml(pincodeVal)}</strong></div>` +
+                        `<div style="font-size:11px;color:#0f766e;margin-top:3px;">${hasPin ? "📍 Map/GPS delivery pin attached" : "Manual address (no GPS pin)"}</div>`;
+                }
+                showConfirmStep(true);
+            });
+        }
+
+        if (locConfirmBack) {
+            locConfirmBack.addEventListener("click", () => showConfirmStep(false));
+        }
+
+        if (locConfirmSave) {
+            locConfirmSave.addEventListener("click", async () => {
+                const cityVal = (locCityInput?.value || "Kanpur").trim();
+                const pincodeVal = (locPinInput?.value || "").trim();
+                const addrVal = (locAddrInput?.value || "").trim();
+                const landmarkVal = (locLandmarkInput?.value || "").trim();
                 const latVal = (locLatInput?.value || "").trim();
                 const lngVal = (locLngInput?.value || "").trim();
+                const editId = (locEditIdInput?.value || "").trim();
+
+                const nearText = landmarkVal ? (/^near\s+/i.test(landmarkVal) ? landmarkVal : `Near ${landmarkVal}`) : "";
                 try {
+                    let savedAddrId = null;
+                    if (window.TIPSYCART_IS_AUTHENTICATED && locSaveAccountChk && locSaveAccountChk.checked) {
+                        const accName = (document.getElementById("tc-loc-acc-name")?.value || "").trim();
+                        const accPhone = (document.getElementById("tc-loc-acc-phone")?.value || "").trim();
+                        const addrPayload = {
+                            label: "Home",
+                            full_name: accName,
+                            phone: accPhone,
+                            address_line: addrVal,
+                            landmark: landmarkVal,
+                            city: cityVal,
+                            state: "Uttar Pradesh",
+                            pincode: pincodeVal,
+                            latitude: latVal || null,
+                            longitude: lngVal || null,
+                        };
+                        const addrUrl = editId ? `/api/customer/addresses/${editId}/` : "/api/customer/addresses/";
+                        const addrMethod = editId ? "PATCH" : "POST";
+                        const aRes = await fetch(addrUrl, {
+                            method: addrMethod,
+                            headers: {
+                                "Content-Type": "application/json",
+                                "X-CSRFToken": getCookieValue("csrftoken"),
+                            },
+                            body: JSON.stringify(addrPayload),
+                        });
+                        const aData = await aRes.json();
+                        if (!aRes.ok || !aData.success) {
+                            setLocStatus(aData.error || "Could not save address to your account.", "error");
+                            showConfirmStep(false);
+                            return;
+                        }
+                        savedAddrId = aData.address?.id || null;
+                    }
+
                     const res = await fetch("/api/location/select/", {
                         method: "POST",
                         headers: {
                             "Content-Type": "application/json",
                             "X-CSRFToken": getCookieValue("csrftoken"),
                         },
-                        body: JSON.stringify({
-                            city: cityVal,
-                            state: "Uttar Pradesh",
-                            pincode: pincodeVal,
-                            address_line: addrVal,
-                            latitude: latVal || null,
-                            longitude: lngVal || null,
-                        }),
+                        body: JSON.stringify(
+                            savedAddrId
+                                ? { address_id: savedAddrId }
+                                : {
+                                      city: cityVal,
+                                      state: "Uttar Pradesh",
+                                      pincode: pincodeVal,
+                                      address_line: nearText ? `${addrVal}${addrVal ? ", " : ""}${nearText}` : addrVal,
+                                      latitude: latVal || null,
+                                      longitude: lngVal || null,
+                                  }
+                        ),
                     });
                     const data = await res.json();
-                    if (!res.ok) {
-                        if (locStatus) locStatus.textContent = data.error || "Could not update location.";
+                    if (!res.ok || !data.success) {
+                        setLocStatus(data.error || "Could not save delivery location.", "error");
+                        showConfirmStep(false);
                         return;
                     }
                     if (locLabelSpan && data.location) {
                         locLabelSpan.textContent = data.location.display || cityVal;
                     }
                     locModal.style.display = "none";
+                    showConfirmStep(false);
                     window.dispatchEvent(new CustomEvent("tipsy:locationUpdated", { detail: data.location }));
                 } catch (err) {
-                    if (locStatus) locStatus.textContent = "Could not update delivery location.";
+                    setLocStatus("Network error while saving location. Please try again.", "error");
+                    showConfirmStep(false);
                 }
             });
         }

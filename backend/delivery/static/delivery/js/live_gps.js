@@ -13,8 +13,11 @@
 
     let watchId = null;
     let lastSentAt = 0;
+    let lastSuccessAt = 0;
+    let staleTimer = null;
     let isSharing = false;
     const SEND_INTERVAL_MS = 15000;
+    const STALE_THRESHOLD_MS = 180000;
 
     function getCookie(name) {
         let val = null;
@@ -57,10 +60,11 @@
                 }
                 return;
             }
+            lastSuccessAt = Date.now();
             const first = (data.assignments || [])[0];
-            let etaSummary = "Live GPS active";
+            let etaSummary = "Tracking Active";
             if (first && first.distance_km && first.eta_minutes) {
-                etaSummary = `Live GPS active • Order #${first.order_id}: ~${first.distance_km} km (${first.eta_minutes} min ETA)`;
+                etaSummary = `Tracking Active • Order #${first.order_id}: ~${first.distance_km} km (${first.eta_minutes} min ETA)`;
             }
             setStatus(etaSummary, "active");
             if (coordsText) {
@@ -75,6 +79,10 @@
         if (watchId !== null && navigator.geolocation) {
             navigator.geolocation.clearWatch(watchId);
             watchId = null;
+        }
+        if (staleTimer) {
+            clearInterval(staleTimer);
+            staleTimer = null;
         }
         isSharing = false;
         if (toggleBtn) toggleBtn.classList.remove("hidden");
@@ -105,10 +113,16 @@
             return;
         }
         if (!navigator.geolocation) {
-            setStatus("Geolocation is not supported by this browser. You can still use OpenStreetMap directions.", "error");
+            setStatus("Location Unavailable: Geolocation is not supported by this browser. Use Open Navigation instead.", "error");
             return;
         }
         setStatus("Requesting browser GPS permission...", "warn");
+        if (staleTimer) clearInterval(staleTimer);
+        staleTimer = setInterval(function () {
+            if (isSharing && lastSuccessAt && (Date.now() - lastSuccessAt > STALE_THRESHOLD_MS)) {
+                setStatus("GPS Stale: No recent location update (>3 min). Check signal or keep screen active.", "warn");
+            }
+        }, 30000);
         watchId = navigator.geolocation.watchPosition(
             function (pos) {
                 isSharing = true;
@@ -123,12 +137,12 @@
             },
             function (err) {
                 if (err.code === 1) {
-                    setStatus("GPS permission denied. Please enable location access or use manual map directions.", "error");
+                    setStatus("Permission Denied: Enable location access or use Open Navigation.", "error");
                     stopSharing();
                 } else if (err.code === 3) {
-                    setStatus("GPS fix timed out due to weak signal. Retrying...", "warn");
+                    setStatus("GPS Stale: GPS fix timed out due to weak signal. Retrying...", "warn");
                 } else {
-                    setStatus("Location temporarily unavailable. You can still complete deliveries normally.", "warn");
+                    setStatus("Location Unavailable: Unable to acquire GPS fix. You can still complete deliveries normally.", "warn");
                 }
             },
             {
@@ -146,7 +160,38 @@
     }
     if (stopBtn) {
         stopBtn.addEventListener("click", function () {
+            try { sessionStorage.removeItem("tc_driver_gps_autostart"); } catch (e) {}
             stopSharing();
         });
+    }
+
+    document.querySelectorAll(".tc-start-delivery-form").forEach(function (frm) {
+        frm.addEventListener("submit", function () {
+            try { sessionStorage.setItem("tc_driver_gps_autostart", "1"); } catch (e) {}
+        });
+    });
+
+    document.querySelectorAll(".tc-stop-gps-form").forEach(function (frm) {
+        frm.addEventListener("submit", function () {
+            try { sessionStorage.removeItem("tc_driver_gps_autostart"); } catch (e) {}
+            stopWatchOnly();
+        });
+    });
+
+    const logoutLink = document.getElementById("tc-driver-logout-link");
+    if (logoutLink) {
+        logoutLink.addEventListener("click", function () {
+            try { sessionStorage.removeItem("tc_driver_gps_autostart"); } catch (e) {}
+            stopSharing();
+        });
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const shouldAutoStart = params.get("gps_autostart") === "1" || (function () {
+        try { return sessionStorage.getItem("tc_driver_gps_autostart") === "1"; } catch (e) { return false; }
+    })();
+
+    if (shouldAutoStart && canShare && !isSharing) {
+        startSharing();
     }
 })();

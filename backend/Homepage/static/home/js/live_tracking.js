@@ -5,6 +5,7 @@
     const apiUrl = root.dataset.trackUrl;
     const isTerminalInitially = root.dataset.terminal === "true";
     const statusBanner = document.getElementById("tc-live-track-status");
+    const updatedEl = document.getElementById("tc-live-track-updated");
     const etaBadge = document.getElementById("tc-live-track-eta");
     const driverInfoEl = document.getElementById("tc-live-track-driver");
     const mapContainer = document.getElementById("tc-live-track-map");
@@ -19,9 +20,11 @@
         if (!mapInstance) {
             mapContainer.style.display = "block";
             mapInstance = L.map(mapContainer).setView([centerLat, centerLng], 13);
-            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            const tileUrl = window.TIPSYCART_MAP_TILE_URL || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+            const tileAttr = window.TIPSYCART_MAP_ATTRIBUTION || "&copy; OpenStreetMap contributors";
+            L.tileLayer(tileUrl, {
                 maxZoom: 19,
-                attribution: "&copy; OpenStreetMap contributors",
+                attribution: tileAttr,
             }).addTo(mapInstance);
         }
         return mapInstance;
@@ -87,9 +90,26 @@
             }
         }
 
-        if (data.is_terminal && pollTimer) {
-            clearInterval(pollTimer);
-            pollTimer = null;
+        if (updatedEl) {
+            if (data.tracking_active && data.driver_location && data.driver_location.updated_at) {
+                const dt = new Date(data.driver_location.updated_at);
+                const ageSec = data.driver_location.age_seconds;
+                const ageLabel = ageSec < 60 ? `${ageSec}s ago` : `${Math.round(ageSec / 60)}m ago`;
+                updatedEl.textContent = `Last location update: ${dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} (${ageLabel})${data.is_stale ? " — Signal stale" : ""}`;
+                updatedEl.style.color = data.is_stale ? "#b45309" : "#0f766e";
+                updatedEl.style.display = "block";
+            } else {
+                updatedEl.style.display = "none";
+            }
+        }
+
+        if (data.is_terminal) {
+            if (mapContainer) mapContainer.style.display = "none";
+            if (etaBadge) etaBadge.style.display = "none";
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
         }
     }
 

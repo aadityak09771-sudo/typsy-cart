@@ -35,5 +35,7 @@ def seo_context(request):
         "support_email": getattr(settings, "SUPPORT_EMAIL", SUPPORT_EMAIL) or SUPPORT_EMAIL,
         "site_city": PRIMARY_CITY,
         "site_region": PRIMARY_STATE,
+        "map_tile_url": getattr(settings, "MAP_TILE_URL", "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"),
+        "map_attribution": getattr(settings, "MAP_ATTRIBUTION", "&copy; OpenStreetMap contributors"),
         "global_schema_json": to_json_ld(build_global_schema(canonical_base_url)),
     }

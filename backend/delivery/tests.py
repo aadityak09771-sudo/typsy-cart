@@ -1011,3 +1011,140 @@ class LiveDeliveryTrackingTests(TestCase):
         self.assertTrue(after_done["is_terminal"])
         self.assertIsNone(after_done["driver_location"])
         self.assertIsNone(after_done["eta_minutes"])
+
+    def test_start_delivery_redirects_with_gps_autostart_and_admin_shows_location(self):
+        import json
+
+        self.assignment.status = "Picked Up"
+        self.assignment.save(update_fields=["status"])
+        self.order.status = "Picked Up"
+        self.order.save(update_fields=["status"])
+
+        driver_client = Client()
+        driver_client.force_login(self.driver_user)
+        resp = driver_client.post(
+            reverse("delivery:out_for_delivery", kwargs={"assignment_id": self.assignment.id})
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("gps_autostart=1", resp["Location"])
+
+        # Update partner location and verify Admin changelists show live GPS & timestamp
+        driver_client.post(
+            reverse("delivery:api_location_update"),
+            data=json.dumps({"latitude": 26.462000, "longitude": 80.321000, "accuracy": 18}),
+            content_type="application/json",
+        )
+        admin_c = Client()
+        admin_c.force_login(self.admin_user)
+        partner_list = admin_c.get("/admin/delivery/deliverypartner/")
+        self.assertEqual(partner_list.status_code, 200)
+        self.assertContains(partner_list, "26.462000")
+        assign_list = admin_c.get("/admin/delivery/deliveryassignment/")
+        self.assertEqual(assign_list.status_code, 200)
+        self.assertContains(assign_list, "26.462000")
+
+    def test_end_to_end_customer_address_order_driver_gps_and_completion_flow(self):
+        import json
+        from decimal import Decimal
+        from orders.models import Cart, CartItem
+
+        # Close setup assignment so new_order is the partner's sole active delivery
+        self.assignment.status = "Delivered"
+        self.assignment.save(update_fields=["status"])
+
+        # 1. Customer saves an address with coordinates
+        cust_c = Client()
+        cust_c.force_login(self.customer)
+        addr_resp = cust_c.post(
+            "/api/customer/addresses/",
+            data=json.dumps({
+                "label": "Home",
+                "full_name": "E2E Customer",
+                "phone": "9876543210",
+                "address_line": "108 Civil Lines",
+                "landmark": "Near GPO",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208001",
+                "latitude": "26.470000",
+                "longitude": "80.340000",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(addr_resp.status_code, 201)
+        addr_id = addr_resp.json()["address"]["id"]
+
+        # 2. Customer places a COD test order using saved address
+        from products.models import Category
+        cat, _ = Category.objects.get_or_create(name="Daily Essentials", defaults={"slug": "daily-essentials", "is_active": True, "approval_status": "approved"})
+        test_prod = Product.objects.create(
+            name="E2E Test Bottle",
+            category=cat.name,
+            category_ref=cat,
+            price=Decimal("149.00"),
+            original_price=Decimal("160.00"),
+            stock=10,
+            is_active=True,
+            approval_status="approved",
+        )
+        cart, _ = Cart.objects.get_or_create(user=self.customer)
+        CartItem.objects.create(cart=cart, product=test_prod, quantity=1)
+        order_resp = cust_c.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps({
+                "full_name": "E2E Customer",
+                "phone": "9876543210",
+                "address": "108 Civil Lines",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208001",
+                "payment_method": "COD",
+                "delivery_address_id": addr_id,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(order_resp.status_code, 201)
+        new_order = Order.objects.get(pk=order_resp.json()["order_id"])
+
+        # 3. Assign order to driver & verify driver sees assigned order on mobile dashboard
+        new_assign = DeliveryAssignment.objects.create(
+            order=new_order,
+            partner=self.partner,
+            status="Assigned",
+            assigned_by=self.admin_user,
+        )
+        drv_c = Client()
+        drv_c.force_login(self.driver_user)
+        dash = drv_c.get(reverse("delivery:dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, f"Order #{new_order.id}")
+        self.assertContains(dash, "Call Customer")
+        self.assertContains(dash, "Open Navigation")
+
+        # 4. Driver accepts, picks up, and starts delivery -> ?gps_autostart=1
+        drv_c.post(reverse("delivery:accept_order", kwargs={"assignment_id": new_assign.id}))
+        drv_c.post(reverse("delivery:pickup_order", kwargs={"assignment_id": new_assign.id}))
+        out_resp = drv_c.post(reverse("delivery:out_for_delivery", kwargs={"assignment_id": new_assign.id}))
+        self.assertEqual(out_resp.status_code, 302)
+        self.assertIn("gps_autostart=1", out_resp["Location"])
+
+        # 5. GPS update sent -> Customer tracking receives location
+        gps_resp = drv_c.post(
+            reverse("delivery:api_location_update"),
+            data=json.dumps({"latitude": 26.465000, "longitude": 80.335000, "accuracy": 15}),
+            content_type="application/json",
+        )
+        self.assertEqual(gps_resp.status_code, 200)
+        track_url = reverse("delivery:api_order_track", kwargs={"order_id": new_order.id})
+        track_data = cust_c.get(track_url).json()
+        self.assertTrue(track_data["tracking_active"])
+        self.assertAlmostEqual(track_data["driver_location"]["latitude"], 26.465, places=3)
+
+        # 6. Driver completes delivery -> tracking stops & clears live coords
+        drv_c.post(reverse("delivery:deliver_order", kwargs={"assignment_id": new_assign.id}))
+        self.partner.refresh_from_db()
+        self.assertFalse(self.partner.is_sharing_location)
+        self.assertIsNone(self.partner.current_latitude)
+        done_track = cust_c.get(track_url).json()
+        self.assertFalse(done_track["tracking_active"])
+        self.assertTrue(done_track["is_terminal"])

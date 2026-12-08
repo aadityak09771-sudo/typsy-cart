@@ -1,14 +1,9 @@
-{% extends "home/base.html" %}
+{% extends "delivery/base_delivery.html" %}
 {% load static %}
 
 {% block title %}Delivery Partner Dashboard | Tipsy Cart{% endblock %}
 
-{% block meta_robots %}
-<meta name="robots" content="noindex, nofollow">
-{% endblock %}
-
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/dashboard.css' %}">
 <style>
     .partner-banner {
         background: linear-gradient(135deg, #a52d55, #4a152d);
@@ -226,12 +221,19 @@
     }
 
     @media (max-width: 600px) {
+        .dashboard-container {
+            padding: 0 !important;
+        }
         .partner-banner {
-            padding: 20px;
+            padding: 16px;
+            border-radius: 16px;
+            margin-bottom: 14px;
+            gap: 12px;
         }
         .partner-stats-grid {
-            grid-template-columns: repeat(3, 1fr);
+            grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 8px;
+            margin-bottom: 16px;
         }
         .partner-stat-card {
             padding: 10px 6px;
@@ -242,9 +244,28 @@
         .partner-stat-card .lbl {
             font-size: 9px;
         }
+        .delivery-order-card {
+            padding: 14px;
+            border-radius: 14px;
+        }
+        .doc-body {
+            grid-template-columns: minmax(0, 1fr) !important;
+            gap: 10px !important;
+        }
+        .doc-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
         .doc-actions .btn-action {
-            flex: 1 1 calc(50% - 10px);
+            flex: 1 1 calc(50% - 8px);
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             text-align: center;
+            font-size: 13px;
+            padding: 10px 12px;
         }
     }
 </style>
@@ -267,11 +288,11 @@
     <!-- Partner Banner -->
     <section class="partner-banner">
         <div>
-            <span class="partner-badge-pill">🛵 TIPSY CART DELIVERY PARTNER</span>
-            <h1 style="margin: 0 0 8px 0; font-size: clamp(22px, 3.5vw, 32px); color: white;">
+            <span class="partner-badge-pill">🛵 TIPSY CART DELIVERY PARTNER • TODAY: {{ counts.today }}</span>
+            <h1 style="margin: 0 0 8px 0; font-size: clamp(20px, 3.5vw, 30px); color: white;">
                 Hello, {{ partner.get_display_name }}! 👋
             </h1>
-            <p style="margin: 0; color: #f8dce7; font-size: 14px;">
+            <p style="margin: 0; color: #f8dce7; font-size: 13.5px;">
                 Vehicle: <strong>{{ partner.get_vehicle_type_display }}</strong> {% if partner.vehicle_number %}({{ partner.vehicle_number }}){% endif %}
                 &nbsp;•&nbsp; Status: 
                 {% if partner.availability_status == 'available' %}
@@ -284,11 +305,11 @@
             </p>
         </div>
 
-        <div style="display: flex; gap: 10px;">
-            <a href="{% url 'delivery:profile' %}" class="dashboard-btn btn-outline" style="background: rgba(255,255,255,0.15); color: white; border-color: rgba(255,255,255,0.4); margin: 0;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <a href="{% url 'delivery:profile' %}" class="dashboard-btn btn-outline" style="background: rgba(255,255,255,0.15); color: white; border-color: rgba(255,255,255,0.4); margin: 0; min-height: 40px; display: inline-flex; align-items: center;">
                 ⚙️ My Profile
             </a>
-            <a href="{% url 'delivery:logout' %}" class="dashboard-btn" style="background: rgba(0,0,0,0.25); color: white; margin: 0;">
+            <a href="{% url 'delivery:logout' %}" class="dashboard-btn" style="background: rgba(0,0,0,0.25); color: white; margin: 0; min-height: 40px; display: inline-flex; align-items: center;">
                 Log Out
             </a>
         </div>
@@ -452,6 +473,12 @@
 
             <!-- Contextual Action Buttons -->
             <div class="doc-actions">
+                <a href="tel:{{ order.phone }}" class="btn-action" style="background:#eef6ff;color:#0b5ed7;border:1px solid #bfdbfe;">
+                    📞 Call Customer
+                </a>
+                <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">
+                    🗺️ Open Navigation
+                </a>
                 <a href="{% url 'delivery:order_detail' order.id %}" class="btn-action btn-view">
                     📄 View Full Details
                 </a>
@@ -490,7 +517,7 @@
 
                 {% elif assignment.status == "Picked Up" %}
                     <!-- Start Delivery -->
-                    <form method="post" action="{% url 'delivery:out_for_delivery' assignment.id %}" style="display: inline;">
+                    <form method="post" action="{% url 'delivery:out_for_delivery' assignment.id %}" class="tc-start-delivery-form" style="display: inline;">
                         {% csrf_token %}
                         <button type="submit" class="btn-action btn-out">
                             🛵 Start Delivery / Out for Delivery
@@ -499,7 +526,7 @@
 
                 {% elif assignment.status == "Out for Delivery" %}
                     <!-- Deliver (with confirmation) -->
-                    <form method="post" action="{% url 'delivery:deliver_order' assignment.id %}" style="display: inline;"
+                    <form method="post" action="{% url 'delivery:deliver_order' assignment.id %}" class="tc-stop-gps-form" style="display: inline;"
                           onsubmit="return confirm('Confirm that Order #{{ order.id }} has been delivered to {{ order.full_name }} and ₹{{ order.total_amount }} collected (if COD)?');">
                         {% csrf_token %}
                         <button type="submit" class="btn-action btn-deliver">
@@ -511,7 +538,7 @@
                     <details class="reason-box">
                         <summary class="btn-action btn-fail">⚠️ Delivery Failed</summary>
                         <div class="reason-popup">
-                            <form method="post" action="{% url 'delivery:fail_delivery' assignment.id %}">
+                            <form method="post" action="{% url 'delivery:fail_delivery' assignment.id %}" class="tc-stop-gps-form">
                                 {% csrf_token %}
                                 <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: bold; color: #333;">Reason for failed delivery:</p>
                                 <input type="text" name="failure_reason" placeholder="e.g. Customer unreachable, wrong address, customer refused" required

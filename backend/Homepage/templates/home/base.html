@@ -459,57 +459,99 @@
             <span id="cart-toast-text">Added to cart!</span>
         </div>
 
-        <!-- Delivery Location Selector Modal (Permission-gated GPS + Manual / Saved Addresses) -->
+        <!-- Delivery Location Selector Modal (Consent-gated GPS + Embedded Map + Manual / Saved Addresses) -->
         <div id="tc-location-modal" class="tc-location-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="tc-loc-modal-title">
             <div class="tc-location-modal">
                 <div class="tc-loc-modal-head">
                     <h3 id="tc-loc-modal-title">Choose Your Delivery Location</h3>
                     <button type="button" id="tc-loc-close-btn" aria-label="Close location dialog">&times;</button>
                 </div>
-                <p class="tc-loc-sub">Serving Kanpur, Uttar Pradesh &amp; nearby pincodes. Share GPS only if you click the button below.</p>
+                <p class="tc-loc-sub">Serving Kanpur, Uttar Pradesh &amp; nearby pincodes. Share GPS only if you click below, or enter your address manually.</p>
 
                 <button type="button" id="tc-loc-gps-btn" class="tc-loc-gps-btn">
-                    🎯 Use Current GPS Location (Ask Permission)
+                    🎯 Use Current Location
                 </button>
                 <div id="tc-loc-status" class="tc-loc-status" aria-live="polite"></div>
 
+                <!-- Embedded Interactive Map (No external redirect) -->
+                <div id="tc-loc-map-wrap" class="tc-loc-map-wrap">
+                    <div id="tc-loc-map" class="tc-loc-map" aria-label="Interactive delivery pin map"></div>
+                    <div id="tc-loc-map-fallback" class="tc-loc-map-fallback" style="display:none;">
+                        Map preview unavailable right now — you can still use GPS or enter your address manually below.
+                    </div>
+                    <div class="tc-loc-map-hint">Drag the pin or tap on the map to fine-tune your delivery spot.</div>
+                </div>
+
+                <div id="tc-loc-resolved-box" class="tc-loc-resolved-box" style="display:none;">
+                    <span class="tc-loc-resolved-label">Detected Address:</span>
+                    <span id="tc-loc-resolved-text"></span>
+                </div>
+
                 {% if user.is_authenticated %}
-                <div id="tc-saved-addresses-wrap" style="margin:12px 0;">
-                    <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Saved Addresses</div>
+                <div id="tc-saved-addresses-wrap" style="margin:10px 0;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                        <span style="font-size:12px;font-weight:700;color:#475569;">Saved Addresses</span>
+                        <button type="button" id="tc-loc-new-saved-btn" class="tc-loc-mini-link">+ Save New Address</button>
+                    </div>
                     <div id="tc-saved-addresses-list" style="display:flex;flex-direction:column;gap:6px;"></div>
                 </div>
                 {% endif %}
 
                 <form id="tc-loc-manual-form" class="tc-loc-manual-form">
+                    <input id="tc-loc-lat" type="hidden" value="{{ selected_location.latitude|default:'' }}">
+                    <input id="tc-loc-lng" type="hidden" value="{{ selected_location.longitude|default:'' }}">
+                    <input id="tc-loc-edit-id" type="hidden" value="">
+
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                         <div>
-                            <label for="tc-loc-city">City</label>
+                            <label for="tc-loc-city">City *</label>
                             <input id="tc-loc-city" type="text" value="{{ selected_location.city|default:'Kanpur' }}" required>
                         </div>
                         <div>
-                            <label for="tc-loc-pincode">PIN Code</label>
-                            <input id="tc-loc-pincode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" value="{{ selected_location.pincode|default:'' }}" placeholder="6-digit PIN code">
+                            <label for="tc-loc-pincode">PIN Code *</label>
+                            <input id="tc-loc-pincode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" value="{{ selected_location.pincode|default:'' }}" placeholder="6-digit PIN code" required>
                         </div>
                     </div>
                     <div>
-                        <label for="tc-loc-address">House / Street / Area (Optional)</label>
-                        <input id="tc-loc-address" type="text" value="{{ selected_location.address_line|default:'' }}" placeholder="House no, locality, landmark">
+                        <label for="tc-loc-address">House No. / Street / Area *</label>
+                        <input id="tc-loc-address" type="text" value="{{ selected_location.address_line|default:'' }}" placeholder="House no, building, street, locality">
                     </div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                        <div>
-                            <label for="tc-loc-lat">Pin Latitude (Optional)</label>
-                            <input id="tc-loc-lat" type="number" step="0.000001" min="-90" max="90" value="{{ selected_location.latitude|default:'' }}" placeholder="26.4499">
-                        </div>
-                        <div>
-                            <label for="tc-loc-lng">Pin Longitude (Optional)</label>
-                            <input id="tc-loc-lng" type="number" step="0.000001" min="-180" max="180" value="{{ selected_location.longitude|default:'' }}" placeholder="80.3319">
+                    <div>
+                        <label for="tc-loc-landmark">Nearby Landmark (Optional)</label>
+                        <input id="tc-loc-landmark" type="text" value="{{ selected_location.landmark|default:'' }}" placeholder="Near temple, park, school, main road">
+                    </div>
+
+                    {% if user.is_authenticated %}
+                    <div id="tc-loc-save-account-wrap" class="tc-loc-save-account-wrap">
+                        <label style="display:flex;align-items:center;gap:6px;margin:0;font-weight:600;cursor:pointer;">
+                            <input id="tc-loc-save-account" type="checkbox" style="width:auto;margin:0;">
+                            <span>Save to My Saved Addresses</span>
+                        </label>
+                        <div id="tc-loc-account-extra" style="display:none;margin-top:8px;grid-template-columns:1fr 1fr;gap:8px;">
+                            <div>
+                                <label for="tc-loc-acc-name">Full Name *</label>
+                                <input id="tc-loc-acc-name" type="text" value="{{ user.get_full_name|default:user.username }}" placeholder="Receiver name">
+                            </div>
+                            <div>
+                                <label for="tc-loc-acc-phone">10-Digit Mobile *</label>
+                                <input id="tc-loc-acc-phone" type="tel" inputmode="numeric" maxlength="10" placeholder="9876543210">
+                            </div>
                         </div>
                     </div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
-                        <a id="tc-loc-osm-link" href="https://www.openstreetmap.org/?mlat=26.4499&amp;mlon=80.3319#map=13/26.4499/80.3319" target="_blank" rel="noopener noreferrer" style="font-size:12px;font-weight:700;color:#0f766e;">
-                            🗺️ Preview Pin on OpenStreetMap
-                        </a>
-                        <button type="submit" class="tc-loc-apply-btn">Save Delivery Location</button>
+                    {% endif %}
+
+                    <!-- Confirmation Step -->
+                    <div id="tc-loc-confirm-box" class="tc-loc-confirm-box" style="display:none;">
+                        <div class="tc-loc-confirm-title">Confirm Delivery Location</div>
+                        <div id="tc-loc-confirm-summary" class="tc-loc-confirm-summary"></div>
+                        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+                            <button type="button" id="tc-loc-confirm-back" class="tc-loc-sec-btn">Edit</button>
+                            <button type="button" id="tc-loc-confirm-save" class="tc-loc-apply-btn">Confirm &amp; Save</button>
+                        </div>
+                    </div>
+
+                    <div id="tc-loc-form-actions" style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:4px;">
+                        <button type="submit" class="tc-loc-apply-btn">Review &amp; Confirm Location</button>
                     </div>
                 </form>
             </div>
@@ -519,6 +561,8 @@
     <script>
         window.TIPSYCART_IS_AUTHENTICATED = {% if user.is_authenticated %}true{% else %}false{% endif %};
         window.TIPSYCART_WISHLIST_IDS = [{% for wid in wishlist_product_ids %}{{ wid }}{% if not forloop.last %},{% endif %}{% endfor %}];
+        window.TIPSYCART_MAP_TILE_URL = "{{ map_tile_url|escapejs }}";
+        window.TIPSYCART_MAP_ATTRIBUTION = "{{ map_attribution|escapejs }}";
     </script>
     <script src="{% static 'home/js/common.js' %}?v=5.2"></script>
     {% block extra_js %}{% endblock %}

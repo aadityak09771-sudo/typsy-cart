@@ -390,3 +390,32 @@ class WishlistAndAddressIsolationTests(TestCase):
         drv_b = Client()
         drv_b.force_login(self.driver_user_b)
         self.assertEqual(drv_b.get(f"/delivery/orders/{order.id}/").status_code, 404)
+
+    def test_reverse_geocode_endpoint_validates_coords_and_returns_readable_address(self):
+        from unittest.mock import Mock, patch
+
+        c = Client()
+        bad = c.get("/api/location/reverse-geocode/?lat=999&lng=80.33")
+        self.assertEqual(bad.status_code, 400)
+
+        fake_resp = Mock()
+        fake_resp.ok = True
+        fake_resp.json.return_value = {
+            "display_name": "42 Swaroop Nagar, Kanpur, Uttar Pradesh, 208002, India",
+            "address": {
+                "house_number": "42",
+                "road": "Mall Road",
+                "suburb": "Swaroop Nagar",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "postcode": "208002",
+            },
+        }
+        with patch("requests.get", return_value=fake_resp):
+            ok = c.get("/api/location/reverse-geocode/?lat=26.472500&lng=80.313000")
+        self.assertEqual(ok.status_code, 200)
+        data = ok.json()
+        self.assertTrue(data["success"])
+        self.assertTrue(data["available"])
+        self.assertEqual(data["address"]["city"], "Kanpur")
+        self.assertEqual(data["address"]["pincode"], "208002")
