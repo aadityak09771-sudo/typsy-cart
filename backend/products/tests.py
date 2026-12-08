@@ -331,6 +331,38 @@ class Stage4DeltaSyncSafetyTests(TestCase):
             run_sync()
             self.assertEqual(spy_save_repeat.call_count, 0)
 
+    def test_delta_sync_prevents_case_duplicates_and_cleans_existing_seed_duplicates(self):
+        from sync_initial_data import run_sync
+
+        # Admin renamed core categories to ALL-CAPS on production
+        for cname in ("Daily Essentials", "Groceries", "Personal Care", "Period Care", "Safety"):
+            Category.objects.filter(name__iexact=cname).update(name=cname.upper())
+        daily = Category.objects.get(name="DAILY ESSENTIALS")
+        groceries = Category.objects.get(name="GROCERIES")
+
+        # Simulate an accidental Title-Case duplicate created by earlier case-sensitive sync
+        dup_daily = Category.objects.create(name="Daily Essentials", slug="daily-essentials-1", is_active=True)
+        prod = Product.objects.create(
+            name="All-Caps Soap",
+            category=daily.name,
+            category_ref=dup_daily,
+            price=Decimal("40.00"),
+            original_price=Decimal("45.00"),
+            stock=10,
+            is_active=True,
+            approval_status="approved",
+        )
+
+        run_sync()
+
+        self.assertEqual(Category.objects.filter(name__iexact="Daily Essentials").count(), 1)
+        self.assertEqual(Category.objects.filter(name__iexact="Groceries").count(), 1)
+        self.assertTrue(Category.objects.filter(pk=daily.pk, name="DAILY ESSENTIALS").exists())
+        self.assertTrue(Category.objects.filter(pk=groceries.pk, name="GROCERIES").exists())
+        self.assertFalse(Category.objects.filter(pk=dup_daily.pk).exists())
+        prod.refresh_from_db()
+        self.assertEqual(prod.category_ref_id, daily.id)
+
 
 class Stage4Migration0024SafetyTests(TransactionTestCase):
     """Verify products.0024 forward/reverse behavior in isolated test DB without deleting admin records."""

@@ -7,25 +7,83 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 import django
 django.setup()
 
+from django.db import transaction
+from django.utils.text import slugify
+
 from products.models import Product, Category, Subcategory
-from Homepage.models import StoreSetting, HeroBanner, FAQItem
+from Homepage.models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer
+
+INITIAL_SEED_CATEGORIES = [
+    ("Daily Essentials", 1, "Everyday essentials for home and lifestyle."),
+    ("Groceries", 2, "Fresh groceries, snacks, beverages and staples."),
+    ("Personal Care", 3, "Bath, hygiene and grooming personal care items."),
+    ("Period Care", 4, "Quality feminine hygiene and comfort products."),
+    ("Safety", 5, "Personal safety alarms and protection devices."),
+]
+
+
+def _cleanup_seed_case_duplicates():
+    """
+    Safely merge/remove accidental case-variant duplicates of the 5 core seed categories
+    (e.g. 'Daily Essentials' created alongside Admin's 'DAILY ESSENTIALS') without losing
+    any products, subcategories, or offers.
+    """
+    seed_names = [name for name, _, _ in INITIAL_SEED_CATEGORIES]
+    for seed_name in seed_names:
+        matches = list(Category.objects.filter(name__iexact=seed_name).order_by("id"))
+        if len(matches) < 2:
+            continue
+
+        def _keeper_score(cat_obj):
+            has_custom_media = 1 if (cat_obj.image or (cat_obj.image_url or "").strip()) else 0
+            is_admin_custom_case = 1 if cat_obj.name != seed_name else 0
+            prod_cnt = cat_obj.products.count()
+            sub_cnt = cat_obj.subcategories.count()
+            return (is_admin_custom_case, has_custom_media, prod_cnt + sub_cnt, -cat_obj.id)
+
+        keeper = max(matches, key=_keeper_score)
+        for dup in matches:
+            if dup.id == keeper.id:
+                continue
+            with transaction.atomic():
+                Product.objects.filter(category_ref=dup).update(
+                    category_ref=keeper,
+                    category=keeper.name,
+                )
+                DayWiseOffer.objects.filter(category=dup).update(category=keeper)
+                for sub in Subcategory.objects.filter(category=dup):
+                    existing_sub = Subcategory.objects.filter(category=keeper, name__iexact=sub.name).first()
+                    if existing_sub:
+                        Product.objects.filter(subcategory_ref=sub).update(
+                            subcategory_ref=existing_sub,
+                            subcategory=existing_sub.name,
+                        )
+                        sub.delete()
+                    else:
+                        sub.category = keeper
+                        sub.save(update_fields=["category"])
+                dup.delete()
+                print(f"Merged & removed duplicate Category '{dup.name}' (id={dup.id}) into '{keeper.name}' (id={keeper.id})")
+
 
 def run_sync():
     print("Synchronizing Categories from existing products...")
-    initial_categories = [
-        ("Daily Essentials", 1, "Everyday essentials for home and lifestyle."),
-        ("Groceries", 2, "Fresh groceries, snacks, beverages and staples."),
-        ("Personal Care", 3, "Bath, hygiene and grooming personal care items."),
-        ("Period Care", 4, "Quality feminine hygiene and comfort products."),
-        ("Safety", 5, "Personal safety alarms and protection devices."),
-    ]
+    _cleanup_seed_case_duplicates()
 
-    for name, order, desc in initial_categories:
-        cat, created = Category.objects.get_or_create(
-            name=name,
-            defaults={"display_order": order, "description": desc, "is_active": True}
+    for name, order, desc in INITIAL_SEED_CATEGORIES:
+        cat_slug = slugify(name)
+        existing = (
+            Category.objects.filter(name__iexact=name).order_by("id").first()
+            or Category.objects.filter(slug__iexact=cat_slug).order_by("id").first()
         )
-        if created:
+        if existing is None:
+            Category.objects.create(
+                name=name,
+                slug=cat_slug,
+                display_order=order,
+                description=desc,
+                is_active=True,
+            )
             print(f"Created Category: {name}")
 
     # Link only missing Category / Subcategory / invalid original_price (strictly delta-only)
