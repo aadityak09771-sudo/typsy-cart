@@ -256,6 +256,12 @@ def update_partner_location(
                     "updated_at",
                 ]
             )
+            if asgn.status == "Out for Delivery" and asgn.estimated_distance_km is not None:
+                from decimal import Decimal
+                from orders.notifications import notify_driver_nearby
+
+                if Decimal(str(asgn.estimated_distance_km)) <= Decimal("0.50"):
+                    notify_driver_nearby(order, asgn.estimated_distance_km)
             assignment_summaries.append({
                 "order_id": order.id,
                 "distance_km": str(asgn.estimated_distance_km),

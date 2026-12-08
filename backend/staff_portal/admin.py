@@ -51,6 +51,7 @@ class StaffProfileAdminForm(forms.ModelForm):
             "can_create_categories",
             "can_view_orders",
             "can_process_orders",
+            "can_pack_orders",
             "can_view_customer_support",
             "is_active",
             "notes",

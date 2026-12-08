@@ -25,5 +25,7 @@ urlpatterns = [
     path("api/subcategories/create/", views.staff_subcategory_create_api, name="subcategory_create_api"),
     path("orders/", views.staff_orders_view, name="orders"),
     path("orders/<int:order_id>/status/", views.staff_order_status_view, name="order_status"),
+    path("packing/", views.staff_packing_queue_view, name="packing_queue"),
+    path("packing/<int:order_id>/status/", views.staff_packing_status_view, name="packing_status"),
     path("support/", views.staff_support_view, name="support"),
 ]

@@ -36,6 +36,9 @@
     {% block structured_data %}{% endblock %}
 
     <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=5.5">
+    {% if user.is_authenticated %}
+    <link rel="stylesheet" href="{% static 'home/css/notifications.css' %}?v=1.0">
+    {% endif %}
     {% block extra_css %}{% endblock %}
 </head>
 
@@ -146,6 +149,7 @@
                 </a>
             {% elif user.is_authenticated %}
                 <!-- Regular Authenticated Customer -->
+                {% include "includes/notification_widget.html" with notif_role="customer" %}
                 <a href="/wishlist/" id="nav-wishlist-link" class="account-btn account-outline" aria-label="My Wishlist" style="display: inline-flex; align-items: center; gap: 5px; font-weight: 700; text-decoration: none;">
                     ♥ <span class="cart-label-text">Wishlist</span> <span id="nav-wishlist-badge" style="background: #be185d; color: white; padding: 1px 6px; border-radius: 12px; font-size: 11px; font-weight: 800;">{{ wishlist_count|default:0 }}</span>
                 </a>

@@ -11,6 +11,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_create_categories": False,
         "can_view_orders": False,
         "can_process_orders": False,
+        "can_pack_orders": False,
         "can_view_customer_support": False,
     },
     "order_manager": {
@@ -21,6 +22,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_create_categories": False,
         "can_view_orders": True,
         "can_process_orders": True,
+        "can_pack_orders": False,
         "can_view_customer_support": False,
     },
     "inventory_manager": {
@@ -31,6 +33,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_create_categories": False,
         "can_view_orders": False,
         "can_process_orders": False,
+        "can_pack_orders": True,
         "can_view_customer_support": False,
     },
     "customer_support": {
@@ -41,6 +44,7 @@ ROLE_PERMISSION_PRESETS = {
         "can_create_categories": False,
         "can_view_orders": True,
         "can_process_orders": False,
+        "can_pack_orders": False,
         "can_view_customer_support": True,
     },
 }
@@ -53,6 +57,7 @@ PERMISSION_FIELDS = (
     "can_create_categories",
     "can_view_orders",
     "can_process_orders",
+    "can_pack_orders",
     "can_view_customer_support",
 )
 
@@ -109,6 +114,10 @@ class StaffProfile(models.Model):
     )
     can_view_orders = models.BooleanField(default=False)
     can_process_orders = models.BooleanField(default=False)
+    can_pack_orders = models.BooleanField(
+        default=False,
+        help_text="Access the restricted order packing queue (product names, variants, quantities, packing status only).",
+    )
     can_view_customer_support = models.BooleanField(default=False)
 
     is_active = models.BooleanField(default=True, db_index=True)

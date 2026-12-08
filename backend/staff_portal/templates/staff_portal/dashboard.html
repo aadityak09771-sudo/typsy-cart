@@ -51,6 +51,16 @@
     </div>
     {% endif %}
 
+    {% if staff_profile.can_pack_orders %}
+    <div class="tc-card">
+        <h2 style="margin:0 0 8px;font-size:17px;">Packing Queue</h2>
+        <p style="margin:0 0 12px;color:#475569;font-size:13.5px;">
+            Orders Awaiting Packing: <strong>{{ metrics.packing_pending|default:0 }}</strong>
+        </p>
+        <a href="{% url 'staff_portal:packing_queue' %}" class="tc-btn">Open Packing Queue</a>
+    </div>
+    {% endif %}
+
     {% if staff_profile.can_view_customer_support %}
     <div class="tc-card">
         <h2 style="margin:0 0 8px;font-size:17px;">Customer Support</h2>

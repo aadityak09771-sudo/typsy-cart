@@ -8,6 +8,7 @@
     <title>{% block title %}Delivery Partner | TipsyCart{% endblock %}</title>
     <link rel="icon" type="image/png" href="{% static 'home/images/tipsycart-logo.png' %}">
     <link rel="stylesheet" href="{% static 'home/css/dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'home/css/notifications.css' %}?v=1.0">
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         html, body {
@@ -161,6 +162,9 @@
             </a>
 
             <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                {% if request.user.is_authenticated and partner %}
+                    {% include "includes/notification_widget.html" with notif_role="driver" %}
+                {% endif %}
                 {% if partner %}
                     <span class="tc-dp-status-pill {{ partner.availability_status }}">
                         {% if partner.availability_status == 'available' %}🟢 Online{% elif partner.availability_status == 'busy' %}🟡 Busy{% else %}⚪ Offline{% endif %}

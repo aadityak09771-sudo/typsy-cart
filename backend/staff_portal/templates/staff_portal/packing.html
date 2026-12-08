@@ -1,0 +1,86 @@
+{% extends "staff_portal/base.html" %}
+{% block title %}Packing Queue | TipsyCart{% endblock %}
+
+{% block content %}
+<div class="tc-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+            <h1 style="margin:0;font-size:21px;">Packing Queue</h1>
+            <p style="margin:4px 0 0;font-size:13px;color:#64748b;">
+                Prepare and pack items: Pending &rarr; Processing &rarr; Packed
+            </p>
+        </div>
+        <form method="get" style="display:flex;gap:6px;">
+            <select name="status" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;">
+                <option value="">All Active</option>
+                {% for st in allowed_statuses %}
+                    <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ st }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="tc-btn tc-btn-sec">Filter</button>
+        </form>
+    </div>
+
+    <div class="tc-table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Order #</th>
+                    <th>Preparation Status</th>
+                    <th>Items to Pack</th>
+                    <th>Packing Instructions</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for o in packing_orders %}
+                <tr>
+                    <td>
+                        <strong>#{{ o.id }}</strong>
+                        <div style="font-size:11.5px;color:#64748b;margin-top:2px;">{{ o.created_at|date:"d M, h:i A" }}</div>
+                    </td>
+                    <td>
+                        <span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;
+                            {% if o.status == 'Packed' %}background:#dcfce7;color:#166534;
+                            {% elif o.status == 'Processing' %}background:#fef9c3;color:#854d0e;
+                            {% else %}background:#e0f2fe;color:#075985;{% endif %}">
+                            {{ o.status }}
+                        </span>
+                    </td>
+                    <td>
+                        {% for it in o.items %}
+                            <div style="margin-bottom:6px;">
+                                <strong>{{ it.product_name }}</strong> &times; <strong>{{ it.quantity }}</strong>
+                                {% if it.variant_name or it.variant_sku %}
+                                    <div style="font-size:12px;color:#475569;">
+                                        {% if it.variant_name %}Variant: {{ it.variant_name }}{% endif %}
+                                        {% if it.variant_name and it.variant_sku %} &bull; {% endif %}
+                                        {% if it.variant_sku %}SKU: {{ it.variant_sku }}{% endif %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        {% endfor %}
+                    </td>
+                    <td style="font-size:12.5px;color:#334155;">{{ o.packing_instructions }}</td>
+                    <td>
+                        {% if o.next_status %}
+                        <form method="post" action="{% url 'staff_portal:packing_status' o.id %}" style="margin:0;">
+                            {% csrf_token %}
+                            <input type="hidden" name="status" value="{{ o.next_status }}">
+                            <button type="submit" class="tc-btn" style="padding:7px 12px;font-size:12.5px;">
+                                {{ o.next_label }}
+                            </button>
+                        </form>
+                        {% else %}
+                            <span style="color:#166534;font-size:12.5px;font-weight:700;">Ready for Pickup</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5">No orders currently awaiting packing.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,56 @@
+{% load static %}
+<div class="tc-notif-wrap" id="tc-notif-wrap">
+    <button type="button"
+            id="tc-notif-bell-btn"
+            class="tc-notif-bell-btn"
+            aria-label="Notifications"
+            aria-expanded="false"
+            aria-controls="tc-notif-panel">
+        <span aria-hidden="true">🔔</span>
+        <span id="tc-notif-badge" class="tc-notif-badge is-zero">0</span>
+    </button>
+
+    <div id="tc-notif-panel" class="tc-notif-panel" role="dialog" aria-label="Notifications">
+        <div class="tc-notif-panel-head">
+            <div class="tc-notif-panel-title">
+                <span>🔔</span>
+                <span>Notifications</span>
+            </div>
+            <div class="tc-notif-head-actions">
+                <button type="button" id="tc-notif-mute-btn" class="tc-notif-icon-btn">🔊 Mute</button>
+                <button type="button" id="tc-notif-mark-all-btn" class="tc-notif-icon-btn">Mark all read</button>
+            </div>
+        </div>
+
+        <div class="tc-notif-toolbar">
+            <div class="tc-notif-tabs">
+                <button type="button" class="tc-notif-tab is-active" data-filter="all">All</button>
+                <button type="button" class="tc-notif-tab" data-filter="unread">Unread</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+                <label for="tc-notif-vol-select" style="font-size:11.5px;font-weight:700;color:#475569;">Chime</label>
+                <select id="tc-notif-vol-select" class="tc-notif-sound-select" aria-label="Notification chime volume">
+                    <option value="0.12">Soft</option>
+                    <option value="0.22" selected>Medium</option>
+                    <option value="0.38">Loud</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="tc-notif-sound-row">
+            <span id="tc-notif-sound-hint">Tap anywhere to enable sound chime</span>
+        </div>
+
+        <div id="tc-notif-list" class="tc-notif-list">
+            <div class="tc-notif-empty">Loading notifications...</div>
+        </div>
+    </div>
+</div>
+<script>
+    window.TIPSYCART_NOTIF_CONFIG = {
+        isAuthenticated: true,
+        role: "{{ notif_role|escapejs }}",
+        csrfToken: "{{ csrf_token|escapejs }}"
+    };
+</script>
+<script src="{% static 'home/js/notifications.js' %}?v=1.0" defer></script>

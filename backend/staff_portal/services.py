@@ -14,6 +14,13 @@ from products.services.catalog_service import (
 
 ALLOWED_STAFF_ORDER_STATUSES = ("Pending", "Confirmed", "Processing", "Packed")
 
+PACKING_QUEUE_STATUSES = ("Pending", "Confirmed", "Processing", "Packed")
+PACKING_TRANSITIONS = {
+    "Pending": "Processing",
+    "Confirmed": "Processing",
+    "Processing": "Packed",
+}
+
 
 class StaffServiceError(Exception):
     def __init__(self, message: str, status: int = 400):
@@ -184,4 +191,65 @@ def update_staff_order_status(profile, order: Order, new_status: str) -> Order:
                 changed_by=profile.user,
                 remarks=f"Processed by staff ({profile.full_name}).",
             )
+            from orders.notifications import notify_order_status_change
+
+            transaction.on_commit(
+                lambda o_id=locked_order.pk, st=clean_status, actor=profile.full_name: notify_order_status_change(
+                    Order.objects.get(pk=o_id),
+                    st,
+                    actor_name=actor,
+                )
+            )
         return locked_order
+
+
+def update_staff_packing_status(profile, order: Order, new_status: str) -> Order:
+    """
+    Advance an order through the restricted packing workflow:
+    Pending/Confirmed -> Processing -> Packed.
+    """
+    if not profile.has_perm_flag("can_pack_orders"):
+        raise StaffServiceError("You do not have permission to pack orders.", status=403)
+
+    clean_status = str(new_status or "").strip()
+    if clean_status not in ("Processing", "Packed"):
+        raise StaffServiceError(
+            "Packing staff can only update status to Processing or Packed.",
+            status=400,
+        )
+
+    with transaction.atomic():
+        locked_order = Order.objects.select_for_update().get(pk=order.pk)
+        old_status = locked_order.status
+
+        if old_status == clean_status:
+            raise StaffServiceError(
+                f"Order #{locked_order.pk} is already marked '{clean_status}'.",
+                status=409,
+            )
+
+        expected_next = PACKING_TRANSITIONS.get(old_status)
+        if expected_next != clean_status:
+            raise StaffServiceError(
+                f"Invalid packing transition from '{old_status}' to '{clean_status}'.",
+                status=400,
+            )
+
+        locked_order.status = clean_status
+        locked_order.save(update_fields=["status"])
+        OrderStatusHistory.objects.create(
+            order=locked_order,
+            previous_status=old_status,
+            new_status=clean_status,
+            changed_by=profile.user,
+            remarks=f"Packing updated to {clean_status} by {profile.full_name}.",
+        )
+
+    from orders.notifications import notify_order_status_change
+
+    notify_order_status_change(
+        locked_order,
+        clean_status,
+        actor_name=profile.full_name,
+    )
+    return locked_order

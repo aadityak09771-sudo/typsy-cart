@@ -46,6 +46,9 @@ from .services import (
     create_staff_product,
     create_staff_subcategory,
     update_staff_order_status,
+    update_staff_packing_status,
+    PACKING_QUEUE_STATUSES,
+    PACKING_TRANSITIONS,
     update_staff_product,
 )
 
@@ -181,6 +184,9 @@ def staff_dashboard_view(request):
     if profile.has_any_perm("can_view_orders", "can_process_orders", "can_view_customer_support"):
         metrics["pending_orders"] = Order.objects.filter(status__in=["Pending", "Confirmed", "Processing"]).count()
         metrics["total_orders"] = Order.objects.count()
+
+    if profile.has_perm_flag("can_pack_orders"):
+        metrics["packing_pending"] = Order.objects.filter(status__in=["Pending", "Confirmed", "Processing"]).count()
 
     return render(request, "staff_portal/dashboard.html", {
         "staff_profile": profile,
@@ -420,6 +426,72 @@ def staff_order_status_view(request, order_id):
     except StaffServiceError as exc:
         messages.error(request, exc.message)
     return redirect("staff_portal:orders")
+
+
+@staff_required("can_pack_orders")
+def staff_packing_queue_view(request):
+    profile = request.staff_profile
+    status_filter = request.GET.get("status", "").strip()
+    qs = (
+        Order.objects.filter(status__in=PACKING_QUEUE_STATUSES)
+        .prefetch_related("items", "items__product", "items__variant")
+        .order_by("created_at")
+    )
+    if status_filter in PACKING_QUEUE_STATUSES:
+        qs = qs.filter(status=status_filter)
+
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    packing_orders = []
+    for order in page_obj:
+        next_status = PACKING_TRANSITIONS.get(order.status)
+        next_label = ""
+        if next_status == "Processing":
+            next_label = "Start Processing"
+        elif next_status == "Packed":
+            next_label = "Mark as Packed"
+
+        items = []
+        for it in order.items.all():
+            items.append({
+                "product_name": it.product_name,
+                "variant_name": it.variant_name,
+                "variant_sku": it.variant_sku,
+                "quantity": it.quantity,
+            })
+
+        packing_orders.append({
+            "id": order.id,
+            "status": order.status,
+            "next_status": next_status,
+            "next_label": next_label,
+            "created_at": order.created_at,
+            "items": items,
+            "packing_instructions": "Verify product names, variants/SKUs, and quantities before sealing.",
+        })
+
+    return render(request, "staff_portal/packing.html", {
+        "staff_profile": profile,
+        "page_obj": page_obj,
+        "packing_orders": packing_orders,
+        "status_filter": status_filter,
+        "allowed_statuses": PACKING_QUEUE_STATUSES,
+    })
+
+
+@require_POST
+@staff_required("can_pack_orders")
+def staff_packing_status_view(request, order_id):
+    profile = request.staff_profile
+    order = get_object_or_404(Order, pk=order_id)
+    new_status = request.POST.get("status", "")
+    try:
+        update_staff_packing_status(profile, order, new_status)
+        messages.success(request, f"Order #{order.id} updated to {new_status}.")
+    except StaffServiceError as exc:
+        messages.error(request, exc.message)
+    return redirect("staff_portal:packing_queue")
 
 
 @staff_required("can_view_customer_support")

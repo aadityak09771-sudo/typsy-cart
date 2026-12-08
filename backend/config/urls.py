@@ -67,6 +67,9 @@ urlpatterns = [
     # Products, cart and checkout orders
     path("orders/", include("orders.urls")),
 
+    # Real-time in-app notifications API
+    path("api/notifications/", include("orders.notification_urls")),
+
     # Delivery partner portal (backward-compatible mount)
     path("delivery/", include("delivery.urls")),
 

@@ -882,6 +882,14 @@ def place_order(request):
                 remarks="Order placed successfully by customer via checkout.",
             )
 
+            from orders.notifications import notify_order_placed
+
+            transaction.on_commit(
+                lambda o_id=order.pk: notify_order_placed(
+                    Order.objects.prefetch_related("items").get(pk=o_id)
+                )
+            )
+
             items_summary = [
                 {
                     "name": item.product_name,
@@ -1319,6 +1327,14 @@ def guest_place_order(request):
                 remarks="Order placed successfully by customer.",
             )
 
+            from orders.notifications import notify_order_placed
+
+            transaction.on_commit(
+                lambda o_id=order.pk: notify_order_placed(
+                    Order.objects.prefetch_related("items").get(pk=o_id)
+                )
+            )
+
         return JsonResponse({
             "success": True,
             "message": "Your order has been received.",
@@ -1398,6 +1414,16 @@ def cancel_order(request, order_id):
             new_status="Cancelled",
             changed_by=request.user,
             remarks="Order cancelled by customer.",
+        )
+
+        from orders.notifications import notify_order_status_change
+
+        transaction.on_commit(
+            lambda o_id=order.pk, actor=order.full_name: notify_order_status_change(
+                Order.objects.get(pk=o_id),
+                "Cancelled",
+                actor_name=actor,
+            )
         )
 
         for item in order.items.all():

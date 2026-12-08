@@ -444,6 +444,15 @@ class OrderAdmin(admin.ModelAdmin):
                     remarks=f"Assigned to {selected_partner.get_display_name()} ({selected_partner.phone}). {notes}".strip(),
                 )
 
+                from orders.notifications import notify_driver_assigned
+
+                transaction.on_commit(
+                    lambda a_id=assignment.pk, upd=(not created): notify_driver_assigned(
+                        DeliveryAssignment.objects.select_related("order", "partner").prefetch_related("order__items").get(pk=a_id),
+                        updated=upd,
+                    )
+                )
+
             messages.success(
                 request,
                 f"Order #{order.id} was successfully assigned to delivery partner {selected_partner.get_display_name()}."
@@ -477,6 +486,14 @@ class OrderAdmin(admin.ModelAdmin):
                     new_status="Confirmed",
                     changed_by=request.user,
                     remarks=f"Assignment to {assignment.partner.get_display_name()} was cancelled by admin.",
+                )
+
+                from orders.notifications import notify_driver_assignment_cancelled
+
+                transaction.on_commit(
+                    lambda a_id=assignment.pk: notify_driver_assignment_cancelled(
+                        DeliveryAssignment.objects.select_related("order", "partner").get(pk=a_id)
+                    )
                 )
 
             messages.success(request, f"Delivery assignment for Order #{order.id} was cancelled. Order is now unassigned.")
@@ -515,3 +532,12 @@ class OrderAdmin(admin.ModelAdmin):
                             new_status,
                         )
                 )
+
+            from orders.notifications import notify_order_status_change
+
+            transaction.on_commit(
+                lambda order_id=obj.pk, new_status=obj.status: notify_order_status_change(
+                    Order.objects.get(pk=order_id),
+                    new_status,
+                )
+            )

@@ -317,6 +317,15 @@ def accept_assignment(request, assignment_id):
             remarks=f"Order accepted by delivery partner {partner.get_display_name()}",
         )
 
+        from orders.notifications import notify_driver_decision
+
+        transaction.on_commit(
+            lambda a_id=assignment.pk: notify_driver_decision(
+                DeliveryAssignment.objects.select_related("order", "partner").get(pk=a_id),
+                accepted=True,
+            )
+        )
+
     messages.success(request, f"Order #{assignment.order_id} accepted successfully. Proceed to pickup.")
     return redirect("delivery:dashboard")
 
@@ -353,6 +362,16 @@ def reject_assignment(request, assignment_id):
             remarks=f"Rejected by partner {partner.get_display_name()}. Reason: {reason}",
         )
 
+        from orders.notifications import notify_driver_decision
+
+        transaction.on_commit(
+            lambda a_id=assignment.pk, r=reason: notify_driver_decision(
+                DeliveryAssignment.objects.select_related("order", "partner").get(pk=a_id),
+                accepted=False,
+                reason=r,
+            )
+        )
+
     stop_location_sharing_if_idle(partner, clear_terminal_assignment=assignment)
     messages.warning(request, f"Order #{assignment.order_id} was rejected and returned to Admin queue.")
     return redirect("delivery:dashboard")
@@ -385,6 +404,17 @@ def pickup_assignment(request, assignment_id):
             remarks=f"Order picked up from store by {partner.get_display_name()}",
         )
 
+        from orders.models import Order
+        from orders.notifications import notify_order_status_change
+
+        transaction.on_commit(
+            lambda o_id=assignment.order_id, actor=partner.get_display_name(): notify_order_status_change(
+                Order.objects.get(pk=o_id),
+                "Picked Up",
+                actor_name=actor,
+            )
+        )
+
     messages.success(request, f"Order #{assignment.order_id} marked as Picked Up.")
     return redirect("delivery:dashboard")
 
@@ -413,6 +443,17 @@ def out_for_delivery_assignment(request, assignment_id):
             new_status="Out for Delivery",
             changed_by=request.user,
             remarks=f"Partner {partner.get_display_name()} is out for delivery to customer",
+        )
+
+        from orders.models import Order
+        from orders.notifications import notify_order_status_change
+
+        transaction.on_commit(
+            lambda o_id=assignment.order_id, actor=partner.get_display_name(): notify_order_status_change(
+                Order.objects.get(pk=o_id),
+                "Out for Delivery",
+                actor_name=actor,
+            )
         )
 
     from django.urls import reverse
@@ -448,6 +489,17 @@ def deliver_assignment(request, assignment_id):
             new_status="Delivered",
             changed_by=request.user,
             remarks=f"Order delivered successfully by {partner.get_display_name()}",
+        )
+
+        from orders.models import Order
+        from orders.notifications import notify_order_status_change
+
+        transaction.on_commit(
+            lambda o_id=assignment.order_id, actor=partner.get_display_name(): notify_order_status_change(
+                Order.objects.get(pk=o_id),
+                "Delivered",
+                actor_name=actor,
+            )
         )
 
     stop_location_sharing_if_idle(partner, clear_terminal_assignment=assignment)
@@ -486,6 +538,18 @@ def fail_assignment(request, assignment_id):
             new_status="Delivery Failed",
             changed_by=request.user,
             remarks=f"Delivery attempt failed. Reason: {reason}",
+        )
+
+        from orders.models import Order
+        from orders.notifications import notify_order_status_change
+
+        transaction.on_commit(
+            lambda o_id=assignment.order_id, actor=partner.get_display_name(), r=reason: notify_order_status_change(
+                Order.objects.get(pk=o_id),
+                "Delivery Failed",
+                actor_name=actor,
+                note=r,
+            )
         )
 
     stop_location_sharing_if_idle(partner, clear_terminal_assignment=assignment)

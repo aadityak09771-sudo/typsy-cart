@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Staff Portal | TipsyCart{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'products/portal_product_full.css' %}?v=1.1">
+    <link rel="stylesheet" href="{% static 'home/css/notifications.css' %}?v=1.0">
     <style>
         :root {
             --brand: #a51655;
@@ -199,9 +200,13 @@
                 {% if request.staff_profile.can_view_orders or request.staff_profile.can_process_orders %}
                     <a href="{% url 'staff_portal:orders' %}" class="tc-nav-link">Orders</a>
                 {% endif %}
+                {% if request.staff_profile.can_pack_orders %}
+                    <a href="{% url 'staff_portal:packing_queue' %}" class="tc-nav-link">Packing Queue</a>
+                {% endif %}
                 {% if request.staff_profile.can_view_customer_support %}
                     <a href="{% url 'staff_portal:support' %}" class="tc-nav-link">Support</a>
                 {% endif %}
+                {% include "includes/notification_widget.html" with notif_role="staff" %}
                 <form method="post" action="{% url 'staff_portal:logout' %}" style="margin:0;">
                     {% csrf_token %}
                     <button type="submit" class="tc-logout-btn">Logout</button>

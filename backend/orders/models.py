@@ -589,3 +589,57 @@ class CouponRedemption(models.Model):
 
     def __str__(self):
         return f"{self.coupon.code} -> {self.user} (Order #{self.order_id}: {self.status})"
+
+
+class PortalNotification(models.Model):
+    """
+    Database-backed in-app notification for Admin, Delivery Partners,
+    Customers, and authorized Staff Portal accounts.
+    Uses unique event_key for idempotency and prevents duplicate alerts.
+    """
+
+    ROLE_CHOICES = [
+        ("admin", "Admin"),
+        ("driver", "Driver"),
+        ("customer", "Customer"),
+        ("staff", "Staff"),
+    ]
+
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="portal_notifications",
+    )
+    role = models.CharField(
+        max_length=20,
+        choices=ROLE_CHOICES,
+        db_index=True,
+    )
+    event_type = models.CharField(max_length=50, db_index=True)
+    event_key = models.CharField(max_length=140, unique=True)
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="notifications",
+    )
+    title = models.CharField(max_length=140)
+    message = models.TextField()
+    action_url = models.CharField(max_length=255, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    is_read = models.BooleanField(default=False, db_index=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = "Portal Notification"
+        verbose_name_plural = "Portal Notifications"
+        indexes = [
+            models.Index(fields=["recipient", "role", "is_read", "id"]),
+            models.Index(fields=["recipient", "role", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"[{self.role}] {self.recipient} - {self.title}"
