@@ -196,6 +196,7 @@ class PortalNotificationTests(TestCase):
         driver_a_notifs = PortalNotification.objects.filter(recipient=self.driver_user_a, role="driver")
         self.assertEqual(driver_a_notifs.count(), 1)
         self.assertEqual(driver_a_notifs.first().title, "New Delivery Assigned!")
+        self.assertEqual(driver_a_notifs.first().action_url, f"/delivery/orders/{self.order.id}/")
         self.assertEqual(PortalNotification.objects.filter(recipient=self.driver_user_b, role="driver").count(), 0)
 
         # Driver B cannot accept Driver A's assignment
@@ -213,6 +214,7 @@ class PortalNotificationTests(TestCase):
             {"action": "accept"},
         )
         self.assertEqual(ok_accept.status_code, 200)
+        self.assertEqual(ok_accept.json()["redirect_url"], f"/delivery/orders/{self.order.id}/")
         assignment.refresh_from_db()
         self.assertEqual(assignment.status, "Accepted")
 

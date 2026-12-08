@@ -321,7 +321,7 @@ def notify_driver_assigned(assignment, *, updated: bool = False) -> None:
             order=order,
             title=title,
             message=f"Order #{order.pk} • {area}{dist_part} • {item_count} item(s)",
-            action_url=f"/delivery/order/{order.pk}/",
+            action_url=f"/delivery/orders/{order.pk}/",
             metadata={
                 "order_id": order.pk,
                 "assignment_id": assignment.pk,

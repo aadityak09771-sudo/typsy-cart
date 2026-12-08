@@ -168,7 +168,7 @@ def notification_driver_action_api(request, assignment_id):
                 remarks=f"Order accepted by delivery partner {partner.get_display_name()}",
             )
             msg = f"Order #{assignment.order_id} accepted. Opening order details..."
-            redirect_url = f"/delivery/order/{assignment.order_id}/"
+            redirect_url = f"/delivery/orders/{assignment.order_id}/"
         else:
             assignment.status = "Rejected"
             assignment.rejection_reason = reason
