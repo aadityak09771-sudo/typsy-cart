@@ -1084,7 +1084,7 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("object-fit: contain;", css_src)
         self.assertIn("homepage_redesign.css?v=2.6", home_html)
         self.assertIn("homepage_redesign.js?v=2.3", home_html)
-        self.assertIn("common.css?v=5.5", home_html)
+        self.assertIn("common.css?v=5.8", home_html)
         self.assertIn("All Categories", home_html)
         self.assertIn('class="tc-mobile-bottom-nav"', home_html)
         self.assertIn('id="mobile-bottom-cart-btn"', home_html)

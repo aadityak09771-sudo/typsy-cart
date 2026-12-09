@@ -35,7 +35,7 @@
     <script type="application/ld+json">{{ global_schema_json }}</script>
     {% block structured_data %}{% endblock %}
 
-    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=5.7">
+    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=5.8">
     {% if user.is_authenticated %}
     <link rel="stylesheet" href="{% static 'home/css/notifications.css' %}?v=1.0">
     {% endif %}
@@ -52,6 +52,15 @@
     {% endblock %}
 
     <header class="site-header{% if user.is_authenticated and user.delivery_profile %} is-driver-header{% endif %}">
+        {% if not user.delivery_profile %}
+        <button type="button" id="tc-mobile-menu-btn" class="tc-mobile-menu-btn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="tc-mobile-drawer">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+        </button>
+        {% endif %}
         <a href="{% if user.is_authenticated and user.delivery_profile %}{% url 'delivery:dashboard' %}{% else %}/{% endif %}" class="site-logo" aria-label="TipsyCart home">
             <img src="{% static 'home/images/tipsycart-logo.png' %}" alt="TipsyCart — Online Shopping in Kanpur" width="60" height="60" class="site-logo-img">
             <span class="site-brand-text" aria-hidden="true"><span class="brand-tipsy">Tipsy</span> <span class="brand-cart">Cart</span></span>
@@ -153,7 +162,8 @@
                 <!-- Regular Authenticated Customer -->
                 {% include "includes/notification_widget.html" with notif_role="customer" %}
                 <a href="/wishlist/" id="nav-wishlist-link" class="account-btn account-outline" aria-label="My Wishlist" style="display: inline-flex; align-items: center; gap: 5px; font-weight: 700; text-decoration: none;">
-                    ♥ <span class="cart-label-text">Wishlist</span> <span id="nav-wishlist-badge" style="background: #be185d; color: white; padding: 1px 6px; border-radius: 12px; font-size: 11px; font-weight: 800;">{{ wishlist_count|default:0 }}</span>
+                    <svg class="tc-wishlist-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+                    <span class="cart-label-text">Wishlist</span> <span id="nav-wishlist-badge" style="background: #be185d; color: white; padding: 1px 6px; border-radius: 12px; font-size: 11px; font-weight: 800;">{{ wishlist_count|default:0 }}</span>
                 </a>
                 <button id="nav-cart-btn" class="account-btn account-outline" type="button" aria-label="Shopping Cart" style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 700;">
                     🛒 <span class="cart-label-text">Cart</span> <span id="nav-cart-badge" style="background: #a52d55; color: white; padding: 1px 6px; border-radius: 12px; font-size: 11px; font-weight: 800;">0</span>
@@ -186,7 +196,8 @@
             {% else %}
                 <!-- Guest / Public Visitor -->
                 <a href="/wishlist/" id="nav-wishlist-link" class="account-btn account-outline" aria-label="Wishlist" style="display: inline-flex; align-items: center; gap: 5px; font-weight: 700; text-decoration: none;">
-                    ♡ <span class="cart-label-text">Wishlist</span>
+                    <svg class="tc-wishlist-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+                    <span class="cart-label-text">Wishlist</span>
                 </a>
                 <button id="nav-cart-btn" class="account-btn account-outline" type="button" aria-label="Shopping Cart" style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 700;">
                     🛒 <span class="cart-label-text">Cart</span> <span id="nav-cart-badge" style="background: #a52d55; color: white; padding: 1px 6px; border-radius: 12px; font-size: 11px; font-weight: 800;">0</span>
@@ -562,6 +573,51 @@
                 </form>
             </div>
         </div>
+        <!-- Mobile Slide-Over Navigation Drawer (<= 767px) -->
+        <div id="tc-mobile-drawer-overlay" class="tc-mobile-drawer-overlay" hidden></div>
+        <aside id="tc-mobile-drawer" class="tc-mobile-drawer" aria-label="Mobile navigation menu" aria-hidden="true">
+            <div class="tc-mdrawer-head">
+                <a href="/" class="site-logo" aria-label="TipsyCart home">
+                    <img src="{% static 'home/images/tipsycart-logo.png' %}" alt="TipsyCart" width="32" height="32" class="site-logo-img">
+                    <span class="site-brand-text"><span class="brand-tipsy">Tipsy</span> <span class="brand-cart">Cart</span></span>
+                </a>
+                <button type="button" id="tc-mobile-drawer-close" class="tc-mdrawer-close" aria-label="Close navigation menu">&times;</button>
+            </div>
+            <div class="tc-mdrawer-loc">
+                <button type="button" id="tc-mdrawer-loc-btn" class="tc-mdrawer-loc-btn">
+                    <span>📍</span>
+                    <span>Deliver to: <strong id="tc-mdrawer-loc-label">{{ selected_location.display|default:"Kanpur, UP" }}</strong></span>
+                    <span class="tc-mdrawer-loc-change">Change</span>
+                </button>
+            </div>
+            <nav class="tc-mdrawer-nav" aria-label="Primary mobile links">
+                <a href="/" class="tc-mdrawer-link{% if request.path == '/' %} is-active{% endif %}">🏠 Home</a>
+                <a href="/shop/" class="tc-mdrawer-link{% if request.path == '/shop/' %} is-active{% endif %}">🛍️ Shop All Products</a>
+                <a href="/categories/" class="tc-mdrawer-link{% if '/categories' in request.path %} is-active{% endif %}">📂 All Categories</a>
+                <a href="{% if request.path == '/' %}#todays-deals{% else %}/shop/?sort=discount{% endif %}" class="tc-mdrawer-link">⚡ Deals &amp; Offers</a>
+                <a href="/wishlist/" class="tc-mdrawer-link{% if '/wishlist' in request.path %} is-active{% endif %}">❤️ My Wishlist</a>
+                {% if user.is_authenticated %}
+                <a href="{% url 'dashboard' %}#all-orders" class="tc-mdrawer-link">📦 My Orders</a>
+                <a href="{% url 'dashboard' %}" class="tc-mdrawer-link{% if '/accounts/' in request.path %} is-active{% endif %}">👤 My Account</a>
+                {% if user.is_staff %}
+                <a href="/admin/" class="tc-mdrawer-link">⚙️ Admin Panel</a>
+                {% endif %}
+                {% endif %}
+                <a href="/about/" class="tc-mdrawer-link{% if '/about' in request.path %} is-active{% endif %}">ℹ️ About Us</a>
+                <a href="/contact/" class="tc-mdrawer-link{% if '/contact' in request.path %} is-active{% endif %}">📞 Contact Us</a>
+            </nav>
+            <div class="tc-mdrawer-foot">
+                {% if user.is_authenticated %}
+                <form method="post" action="{% url 'logout' %}" style="margin:0;">
+                    {% csrf_token %}
+                    <button type="submit" class="tc-mdrawer-auth-btn tc-mdrawer-logout">Logout</button>
+                </form>
+                {% else %}
+                <a href="{% url 'login' %}" class="tc-mdrawer-auth-btn tc-mdrawer-login">Login</a>
+                <a href="{% url 'register' %}" class="tc-mdrawer-auth-btn tc-mdrawer-register">Register</a>
+                {% endif %}
+            </div>
+        </aside>
     {% endif %}
 
     <script>
@@ -571,6 +627,80 @@
         window.TIPSYCART_MAP_ATTRIBUTION = "{{ map_attribution|escapejs }}";
     </script>
     <script src="{% static 'home/js/common.js' %}?v=5.3"></script>
+    <script>
+        (function () {
+            var menuBtn = document.getElementById('tc-mobile-menu-btn');
+            var drawer = document.getElementById('tc-mobile-drawer');
+            var overlay = document.getElementById('tc-mobile-drawer-overlay');
+            var closeBtn = document.getElementById('tc-mobile-drawer-close');
+            var drawerLocBtn = document.getElementById('tc-mdrawer-loc-btn');
+            var navLocBtn = document.getElementById('nav-location-btn');
+            var navLocLabel = document.getElementById('nav-location-label');
+            var drawerLocLabel = document.getElementById('tc-mdrawer-loc-label');
+
+            function openDrawer() {
+                if (!drawer || !overlay) return;
+                if (navLocLabel && drawerLocLabel) {
+                    drawerLocLabel.textContent = navLocLabel.textContent;
+                }
+                overlay.hidden = false;
+                drawer.classList.add('is-open');
+                drawer.setAttribute('aria-hidden', 'false');
+                if (menuBtn) menuBtn.setAttribute('aria-expanded', 'true');
+                document.body.style.overflow = 'hidden';
+            }
+
+            function closeDrawer() {
+                if (!drawer || !overlay) return;
+                overlay.hidden = true;
+                drawer.classList.remove('is-open');
+                drawer.setAttribute('aria-hidden', 'true');
+                if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false');
+                document.body.style.overflow = '';
+            }
+
+            if (menuBtn) menuBtn.addEventListener('click', openDrawer);
+            if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
+            if (overlay) overlay.addEventListener('click', closeDrawer);
+            if (drawer) {
+                drawer.querySelectorAll('a.tc-mdrawer-link').forEach(function (link) {
+                    link.addEventListener('click', closeDrawer);
+                });
+            }
+            if (drawerLocBtn && navLocBtn) {
+                drawerLocBtn.addEventListener('click', function () {
+                    closeDrawer();
+                    navLocBtn.click();
+                });
+            }
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && drawer && drawer.classList.contains('is-open')) {
+                    closeDrawer();
+                }
+            });
+
+            // Mobile bottom nav instant active pink pill feedback (Home, Categories, Deals, Cart, Account)
+            var bnav = document.querySelector('.tc-mobile-bottom-nav');
+            if (bnav) {
+                var items = Array.prototype.slice.call(bnav.querySelectorAll('.tc-bnav-item'));
+                var defaultActive = bnav.querySelector('.tc-bnav-item.is-active');
+                items.forEach(function (item) {
+                    item.addEventListener('click', function () {
+                        items.forEach(function (el) { el.classList.remove('is-active'); });
+                        item.classList.add('is-active');
+                    });
+                });
+                var closeCartBtn = document.getElementById('close-drawer-btn');
+                var sideCartOverlay = document.getElementById('side-cart-overlay');
+                function restoreDefaultTab() {
+                    items.forEach(function (el) { el.classList.remove('is-active'); });
+                    if (defaultActive) defaultActive.classList.add('is-active');
+                }
+                if (closeCartBtn) closeCartBtn.addEventListener('click', restoreDefaultTab);
+                if (sideCartOverlay) sideCartOverlay.addEventListener('click', restoreDefaultTab);
+            }
+        })();
+    </script>
     {% if not user.is_authenticated %}
     <script src="{% static 'home/js/notifications.js' %}?v=1.1" defer></script>
     {% endif %}
