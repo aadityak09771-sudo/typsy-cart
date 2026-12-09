@@ -487,3 +487,204 @@ class PortalNotificationTests(TestCase):
         self.client.post(f"/staff/packing/{self.order.id}/status/", {"status": "Packed"})
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, "Processing")
+
+    def test_staff_product_submission_approval_and_rejection_notifications(self):
+        from products.models import Category, Product
+        from products.services.catalog_service import (
+            approve_product_submission,
+            create_submitted_product,
+            reject_product_submission,
+        )
+
+        cat = Category.objects.create(name="Snacks Approved", slug="snacks-approved", is_active=True, approval_status="approved")
+        p1 = create_submitted_product(
+            submitted_by_user=self.prod_staff_user,
+            data={
+                "name": "Staff Masala Chips",
+                "category_id": cat.id,
+                "price": "50.00",
+                "stock": 15,
+                "description": "Crispy",
+            },
+        )
+        self.assertEqual(p1.approval_status, "pending")
+        self.assertFalse(p1.is_active)
+
+        req_notif = PortalNotification.objects.filter(
+            recipient=self.admin_user, role="admin", event_type="product_approval_request"
+        ).first()
+        self.assertIsNotNone(req_notif)
+        self.assertEqual(req_notif.action_url, "/admin/approvals/")
+
+        approve_product_submission(self.admin_user, p1)
+        self.assertTrue(
+            PortalNotification.objects.filter(
+                recipient=self.prod_staff_user, role="staff", event_type="product_approved"
+            ).exists()
+        )
+
+        p2 = create_submitted_product(
+            submitted_by_user=self.prod_staff_user,
+            data={
+                "name": "Staff Rejected Chips",
+                "category_id": cat.id,
+                "price": "60.00",
+                "stock": 10,
+                "description": "Crispy",
+            },
+        )
+        reject_product_submission(self.admin_user, p2, "Missing label")
+        rej_notif = PortalNotification.objects.filter(
+            recipient=self.prod_staff_user, role="staff", event_type="product_rejected"
+        ).first()
+        self.assertIsNotNone(rej_notif)
+        self.assertIn("Missing label", rej_notif.message)
+
+    def test_complete_e2e_cart_order_packing_dispatch_pickup_gps_delivery(self):
+        import json
+        from django.test import override_settings
+        from django.utils import timezone
+        from delivery.dispatch_service import respond_to_delivery_offer
+        from products.models import Category, Product
+
+        cat = Category.objects.create(name="E2E Cat", slug="e2e-cat", is_active=True, approval_status="approved")
+        prod = Product.objects.create(
+            name="E2E Juice",
+            category=cat,
+            price=Decimal("120.00"),
+            stock=20,
+            is_active=True,
+            approval_status="approved",
+        )
+
+        now = timezone.now()
+        self.partner_a.current_latitude = Decimal("26.456000")
+        self.partner_a.current_longitude = Decimal("80.335000")
+        self.partner_a.location_updated_at = now
+        self.partner_a.save(update_fields=["current_latitude", "current_longitude", "location_updated_at"])
+
+        self.partner_b.current_latitude = Decimal("26.458000")
+        self.partner_b.current_longitude = Decimal("80.336000")
+        self.partner_b.location_updated_at = now
+        self.partner_b.save(update_fields=["current_latitude", "current_longitude", "location_updated_at"])
+
+        with override_settings(
+            STORE_LATITUDE="26.449900",
+            STORE_LONGITUDE="80.331900",
+            DRIVER_DISPATCH_RADIUS_KM=5.0,
+        ):
+            # 1-3. Customer logs in, adds to cart, places order
+            self.client.force_login(self.customer_a)
+            add_res = self.client.post(
+                "/orders/cart/add/",
+                data=json.dumps({"product_id": prod.id, "quantity": 2}),
+                content_type="application/json",
+            )
+            self.assertEqual(add_res.status_code, 200)
+
+            with self.captureOnCommitCallbacks(execute=True):
+                place_res = self.client.post(
+                    "/orders/checkout/place-order/",
+                    data=json.dumps({
+                        "full_name": "Aarav Sharma",
+                        "phone": "9988776655",
+                        "address": "12 Mall Road",
+                        "city": "Kanpur",
+                        "state": "Uttar Pradesh",
+                        "pincode": "208001",
+                        "delivery_latitude": "26.470000",
+                        "delivery_longitude": "80.340000",
+                        "payment_method": "COD",
+                    }),
+                    content_type="application/json",
+                )
+            self.assertIn(place_res.status_code, (200, 201))
+            order_id = place_res.json()["order_id"]
+
+            # 4-6. Customer, Admin, and Inventory Manager all received notifications
+            self.assertTrue(
+                PortalNotification.objects.filter(
+                    recipient=self.customer_a, role="customer", order_id=order_id, event_type="order_placed"
+                ).exists()
+            )
+            self.assertTrue(
+                PortalNotification.objects.filter(
+                    recipient=self.admin_user, role="admin", order_id=order_id, event_type="new_order"
+                ).exists()
+            )
+            self.assertTrue(
+                PortalNotification.objects.filter(
+                    recipient=self.inv_staff_user, role="staff", order_id=order_id, event_type="staff_packing_new_order"
+                ).exists()
+            )
+
+            # 7-8. Inventory Manager processes -> Packed -> Nearby Driver A offered
+            self.client.force_login(self.inv_user if hasattr(self, "inv_user") else self.inv_staff_user)
+            self.client.post(f"/staff/packing/{order_id}/status/", {"status": "Processing"})
+            self.client.post(f"/staff/packing/{order_id}/status/", {"status": "Packed"})
+            self.assertTrue(
+                PortalNotification.objects.filter(
+                    recipient=self.driver_user_a, role="driver", order_id=order_id, event_type="delivery_offer"
+                ).exists()
+            )
+
+            # 9. Driver A accepts; competing Driver B cannot claim
+            ok_a, _d_a, code_a = respond_to_delivery_offer(self.partner_a, order_id, "accept")
+            self.assertTrue(ok_a)
+            self.assertEqual(code_a, 200)
+            ok_b, _d_b, code_b = respond_to_delivery_offer(self.partner_b, order_id, "accept")
+            self.assertFalse(ok_b)
+            self.assertEqual(code_b, 409)
+
+            # 10-14. Pickup -> Out for Delivery -> GPS -> Customer Track -> Delivered
+            asgn = DeliveryAssignment.objects.get(order_id=order_id, partner=self.partner_a)
+            self.client.force_login(self.driver_user_a)
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(f"/delivery/assignment/{asgn.id}/pickup/")
+                self.client.post(f"/delivery/assignment/{asgn.id}/out-for-delivery/")
+
+            gps_res = self.client.post(
+                "/delivery/api/location/update/",
+                {"latitude": "26.463000", "longitude": "80.337000", "accuracy": "12"},
+            )
+            self.assertEqual(gps_res.status_code, 200)
+
+            self.client.force_login(self.customer_a)
+            track_res = self.client.get(f"/orders/api/track/{order_id}/")
+            self.assertEqual(track_res.status_code, 200)
+            self.assertTrue(track_res.json()["tracking_active"])
+
+            self.client.force_login(self.driver_user_a)
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(f"/delivery/assignment/{asgn.id}/deliver/")
+
+            self.assertTrue(
+                PortalNotification.objects.filter(
+                    recipient=self.admin_user, role="admin", order_id=order_id, event_type="order_delivered"
+                ).exists()
+            )
+            self.assertTrue(
+                PortalNotification.objects.filter(
+                    recipient=self.customer_a, role="customer", order_id=order_id, event_type="order_delivered"
+                ).exists()
+            )
+
+    def test_customer_vs_admin_notification_ui_separation(self):
+        # Customer sees simple bell + Order Updates without Mute/Chime/Mark-all-read controls
+        self.client.force_login(self.customer_a)
+        cust_html = self.client.get("/").content.decode("utf-8")
+        self.assertIn('id="tc-notif-bell-btn"', cust_html)
+        self.assertIn('role: "customer"', cust_html)
+        self.assertIn("Order Updates", cust_html)
+        self.assertNotIn('id="tc-notif-mute-btn"', cust_html)
+        self.assertNotIn('id="tc-notif-vol-select"', cust_html)
+        self.assertNotIn('id="tc-notif-mark-all-btn"', cust_html)
+
+        # Admin retains Mute, Chime volume selector, and Mark all read controls
+        self.client.force_login(self.admin_user)
+        admin_html = self.client.get("/admin/").content.decode("utf-8")
+        self.assertIn('id="tc-notif-bell-btn"', admin_html)
+        self.assertIn('role: "admin"', admin_html)
+        self.assertIn('id="tc-notif-mute-btn"', admin_html)
+        self.assertIn('id="tc-notif-vol-select"', admin_html)
+        self.assertIn('id="tc-notif-mark-all-btn"', admin_html)

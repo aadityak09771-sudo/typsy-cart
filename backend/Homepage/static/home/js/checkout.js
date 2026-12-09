@@ -309,6 +309,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 }, 1200);
             }
 
+            if (window.TipsyCartSound && result.order_id) {
+                window.TipsyCartSound.play("order_success", `order_placed_${result.order_id}`);
+            }
+
             try {
                 localStorage.removeItem("tipsy_cart_website_guest_v1");
                 if (window.updateGlobalCart) window.updateGlobalCart([]);

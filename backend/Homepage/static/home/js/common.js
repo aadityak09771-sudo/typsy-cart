@@ -157,12 +157,21 @@ document.addEventListener("DOMContentLoaded", () => {
         if (drawerCount) drawerCount.textContent = count;
     }
 
+    let lastCartSoundAt = 0;
+
     function showCartToast(itemName) {
         if (!toast) return;
         if (toastText) {
-            toastText.textContent = itemName ? `✓ Added "${itemName}" to Cart!` : `✓ Added to Cart!`;
+            toastText.textContent = itemName
+                ? `Product added to cart successfully! (${itemName})`
+                : `Product added to cart successfully!`;
         }
         toast.classList.add("show");
+        const now = Date.now();
+        if (window.TipsyCartSound && now - lastCartSoundAt > 250) {
+            lastCartSoundAt = now;
+            window.TipsyCartSound.play("cart_add");
+        }
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => {
             toast.classList.remove("show");

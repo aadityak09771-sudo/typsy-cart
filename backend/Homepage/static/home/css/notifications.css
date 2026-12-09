@@ -34,6 +34,24 @@
     border-color: #f97316;
     background: #fff7ed;
     color: #0f172a;
+    animation: tcNotifPulse 2s infinite;
+}
+
+@keyframes tcNotifPulse {
+    0% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.45); }
+    70% { box-shadow: 0 0 0 8px rgba(249, 115, 22, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0); }
+}
+
+.tc-notif-enable-sound-btn {
+    background: #f97316;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
 }
 
 .tc-notif-badge {

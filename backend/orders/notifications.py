@@ -159,6 +159,19 @@ def notify_order_placed(order: Order) -> None:
                 },
             )
 
+        if order.user_id:
+            create_notification(
+                recipient=order.user,
+                role="customer",
+                event_type="order_placed",
+                event_key=f"customer:u{order.user_id}:order:{order.pk}:placed",
+                order=order,
+                title="Order Placed Successfully!",
+                message=f"Order #{order.pk} placed successfully! Total: ₹{total_str} ({order.payment_method}).",
+                action_url=f"/track-order/?order_id={order.pk}",
+                metadata={"order_id": order.pk, "total_amount": total_str, "status": order.status},
+            )
+
         for staff_profile in _active_order_staff_users():
             create_notification(
                 recipient=staff_profile.user,
@@ -504,3 +517,60 @@ def notify_packing_issue(
             )
     except Exception:
         logger.exception("Failed dispatching notify_packing_issue for order #%s", order.pk)
+
+
+def notify_product_approval_requested(product, submitted_by_user=None) -> None:
+    """Notify Admin when staff or vendor submits a product requiring approval."""
+    try:
+        submitter = (
+            getattr(submitted_by_user, "username", "")
+            or getattr(getattr(product, "submitted_by", None), "username", "")
+            or "Portal User"
+        )
+        for admin_user in _active_admin_users():
+            create_notification(
+                recipient=admin_user,
+                role="admin",
+                event_type="product_approval_request",
+                event_key=f"admin:u{admin_user.pk}:product:{product.pk}:approval_req",
+                title="New Product Approval Request",
+                message=f"Product '{product.name}' submitted by {submitter} is awaiting Admin approval.",
+                action_url="/admin/approvals/",
+                metadata={"product_id": product.pk, "product_name": product.name, "submitter": submitter},
+            )
+    except Exception:
+        logger.exception("Failed dispatching notify_product_approval_requested for product #%s", product.pk)
+
+
+def notify_product_approval_decision(product, *, approved: bool, reason: str = "") -> None:
+    """Notify the submitting Staff member when Admin approves or rejects their product."""
+    try:
+        submitter = getattr(product, "submitted_by", None)
+        if not submitter:
+            return
+        from staff_portal.permissions import get_active_staff_profile
+
+        staff_profile = get_active_staff_profile(submitter)
+        if staff_profile is None:
+            return
+
+        ev_type = "product_approved" if approved else "product_rejected"
+        title = "Product Approved" if approved else "Product Rejected"
+        msg = (
+            f"Your submitted product '{product.name}' was approved and published live."
+            if approved
+            else f"Your submitted product '{product.name}' was rejected. Reason: {reason}"
+        )
+        ts_ver = int(timezone.now().timestamp() * 1000)
+        create_notification(
+            recipient=submitter,
+            role="staff",
+            event_type=ev_type,
+            event_key=f"staff:u{submitter.pk}:product:{product.pk}:{ev_type}:{ts_ver}",
+            title=title,
+            message=msg,
+            action_url="/staff/products/",
+            metadata={"product_id": product.pk, "approved": approved},
+        )
+    except Exception:
+        logger.exception("Failed dispatching notify_product_approval_decision for product #%s", product.pk)

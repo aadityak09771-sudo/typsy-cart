@@ -14,14 +14,17 @@
         <div class="tc-notif-panel-head">
             <div class="tc-notif-panel-title">
                 <span>🔔</span>
-                <span>Notifications</span>
+                <span>{% if notif_role == "customer" %}Order Updates{% else %}Notifications{% endif %}</span>
             </div>
+            {% if notif_role != "customer" %}
             <div class="tc-notif-head-actions">
                 <button type="button" id="tc-notif-mute-btn" class="tc-notif-icon-btn">🔊 Mute</button>
                 <button type="button" id="tc-notif-mark-all-btn" class="tc-notif-icon-btn">Mark all read</button>
             </div>
+            {% endif %}
         </div>
 
+        {% if notif_role != "customer" %}
         <div class="tc-notif-toolbar">
             <div class="tc-notif-tabs">
                 <button type="button" class="tc-notif-tab is-active" data-filter="all">All</button>
@@ -40,6 +43,7 @@
         <div class="tc-notif-sound-row">
             <span id="tc-notif-sound-hint">Tap anywhere to enable sound chime</span>
         </div>
+        {% endif %}
 
         <div id="tc-notif-list" class="tc-notif-list">
             <div class="tc-notif-empty">Loading notifications...</div>
@@ -53,4 +57,4 @@
         csrfToken: "{{ csrf_token|escapejs }}"
     };
 </script>
-<script src="{% static 'home/js/notifications.js' %}?v=1.0" defer></script>
+<script src="{% static 'home/js/notifications.js' %}?v=1.1" defer></script>

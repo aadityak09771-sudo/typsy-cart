@@ -616,6 +616,10 @@ def create_submitted_product(
                 product.save(update_fields=update_fields)
         if product.approval_status == "approved" and product.is_active:
             purge_homepage_cache()
+        elif product.approval_status == "pending":
+            from orders.notifications import notify_product_approval_requested
+
+            notify_product_approval_requested(product, submitted_by_user=submitted_by_user)
         return product
 
 
@@ -820,6 +824,9 @@ def approve_product_submission(admin_user, product: Product, *, approve_taxonomy
         locked.reviewed_at = now
         locked.save()
     purge_homepage_cache()
+    from orders.notifications import notify_product_approval_decision
+
+    notify_product_approval_decision(locked, approved=True)
     return locked
 
 
@@ -838,6 +845,9 @@ def reject_product_submission(admin_user, product: Product, rejection_reason: st
         locked.reviewed_at = timezone.now()
         locked.save()
     purge_homepage_cache()
+    from orders.notifications import notify_product_approval_decision
+
+    notify_product_approval_decision(locked, approved=False, reason=clean_reason)
     return locked
 
 

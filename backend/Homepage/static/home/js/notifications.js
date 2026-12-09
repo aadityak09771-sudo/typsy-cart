@@ -2,14 +2,11 @@
     "use strict";
 
     var cfg = window.TIPSYCART_NOTIF_CONFIG || {};
-    if (!cfg.role || !cfg.isAuthenticated) {
-        return;
-    }
-
+    var roleKey = cfg.role || "guest";
     var POLL_INTERVAL_MS = 7000;
     var STORAGE_MUTE_KEY = "tc_notif_muted";
     var STORAGE_VOL_KEY = "tc_notif_volume";
-    var STORAGE_SEEN_SOUND_KEY = "tc_notif_sound_seen_" + cfg.role;
+    var STORAGE_SEEN_SOUND_KEY = "tc_notif_sound_seen_" + roleKey;
 
     var latestId = 0;
     var initialized = false;
@@ -18,6 +15,7 @@
     var cachedItems = [];
     var audioCtx = null;
     var audioUnlocked = false;
+    var lastSoundAt = 0;
 
     function getCookie(name) {
         var value = "; " + document.cookie;
@@ -71,6 +69,9 @@
     }
 
     function markSoundSeen(id) {
+        if (!id) {
+            return;
+        }
         try {
             var arr = getSeenSoundIds();
             if (arr.indexOf(id) === -1) {
@@ -88,33 +89,59 @@
     function unlockAudio() {
         var Ctx = window.AudioContext || window.webkitAudioContext;
         if (!Ctx) {
-            return;
+            return Promise.resolve(false);
         }
         if (!audioCtx) {
             try {
                 audioCtx = new Ctx();
             } catch (e) {
-                return;
+                return Promise.resolve(false);
             }
         }
         if (audioCtx.state === "suspended") {
-            audioCtx.resume().then(function () {
+            return audioCtx.resume().then(function () {
                 audioUnlocked = audioCtx.state === "running";
                 updateSoundHint();
+                return audioUnlocked;
             }).catch(function () {
                 audioUnlocked = false;
+                updateSoundHint();
+                return false;
             });
-        } else if (audioCtx.state === "running") {
-            audioUnlocked = true;
-            updateSoundHint();
+        }
+        audioUnlocked = audioCtx.state === "running";
+        updateSoundHint();
+        return Promise.resolve(audioUnlocked);
+    }
+
+    function getTonePattern(soundType) {
+        switch (soundType) {
+            case "cart_add":
+                return [[1318.5, 0.0, 0.11]];
+            case "order_success":
+                return [[523.25, 0.0, 0.12], [659.25, 0.11, 0.12], [783.99, 0.22, 0.20]];
+            case "new_order":
+                return [[880.0, 0.0, 0.13], [1108.73, 0.12, 0.18]];
+            case "staff_packing_new_order":
+            case "staff_new_order":
+                return [[783.99, 0.0, 0.13], [987.77, 0.12, 0.18]];
+            case "delivery_offer":
+            case "assignment_new":
+                return [[698.46, 0.0, 0.11], [880.0, 0.10, 0.11], [1046.5, 0.20, 0.18]];
+            default:
+                return [[1046.5, 0.0, 0.13], [1318.5, 0.12, 0.18]];
         }
     }
 
-    function playDingDing(notificationId) {
+    function playSound(soundType, dedupKey) {
         if (isMuted()) {
             return false;
         }
-        if (notificationId && getSeenSoundIds().indexOf(notificationId) !== -1) {
+        if (dedupKey && getSeenSoundIds().indexOf(dedupKey) !== -1) {
+            return false;
+        }
+        var nowMs = Date.now();
+        if (nowMs - lastSoundAt < 180) {
             return false;
         }
         var Ctx = window.AudioContext || window.webkitAudioContext;
@@ -135,34 +162,62 @@
 
         var vol = getVolume();
         var now = audioCtx.currentTime;
+        var pattern = getTonePattern(soundType);
 
-        function tone(freq, startOffset, duration) {
+        pattern.forEach(function (step) {
             var osc = audioCtx.createOscillator();
             var gain = audioCtx.createGain();
             osc.type = "sine";
-            osc.frequency.setValueAtTime(freq, now + startOffset);
-            gain.gain.setValueAtTime(0.0001, now + startOffset);
-            gain.gain.exponentialRampToValueAtTime(vol, now + startOffset + 0.015);
-            gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+            osc.frequency.setValueAtTime(step[0], now + step[1]);
+            gain.gain.setValueAtTime(0.0001, now + step[1]);
+            gain.gain.exponentialRampToValueAtTime(vol, now + step[1] + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + step[1] + step[2]);
             osc.connect(gain);
             gain.connect(audioCtx.destination);
-            osc.start(now + startOffset);
-            osc.stop(now + startOffset + duration + 0.02);
-        }
+            osc.start(now + step[1]);
+            osc.stop(now + step[1] + step[2] + 0.02);
+        });
 
-        // Pleasant two-tone "ding-ding" (C6 -> E6)
-        tone(1046.5, 0.0, 0.14);
-        tone(1318.5, 0.13, 0.2);
-        if (notificationId) {
-            markSoundSeen(notificationId);
+        lastSoundAt = nowMs;
+        if (dedupKey) {
+            markSoundSeen(dedupKey);
         }
         return true;
     }
 
     function bindUnlockListeners() {
         ["pointerdown", "touchstart", "keydown"].forEach(function (ev) {
-            document.addEventListener(ev, unlockAudio, { passive: true, once: false });
+            document.addEventListener(ev, function () { unlockAudio(); }, { passive: true });
         });
+    }
+
+    window.TipsyCartSound = {
+        play: function (soundType, dedupKey) {
+            if (isMuted()) {
+                return false;
+            }
+            if (!audioUnlocked) {
+                unlockAudio().then(function (ok) {
+                    if (ok) {
+                        playSound(soundType, dedupKey);
+                    }
+                });
+                return false;
+            }
+            return playSound(soundType, dedupKey);
+        },
+        unlock: unlockAudio,
+        isMuted: isMuted,
+        setMuted: setMuted,
+        getVolume: getVolume,
+        setVolume: setVolume,
+        isUnlocked: function () { return audioUnlocked; }
+    };
+
+    bindUnlockListeners();
+
+    if (!cfg.role || !cfg.isAuthenticated) {
+        return;
     }
 
     function getUiElements() {
@@ -199,7 +254,20 @@
         if (isMuted()) {
             els.soundHint.textContent = "Sound alerts muted";
         } else if (!audioUnlocked) {
-            els.soundHint.textContent = "Tap anywhere to enable sound chime";
+            els.soundHint.innerHTML =
+                '<span>Audio paused by browser</span> ' +
+                '<button type="button" id="tc-enable-sound-btn" class="tc-notif-enable-sound-btn">Enable notification sound</button>';
+            var enableBtn = document.getElementById("tc-enable-sound-btn");
+            if (enableBtn) {
+                enableBtn.addEventListener("click", function (e) {
+                    e.stopPropagation();
+                    unlockAudio().then(function (ok) {
+                        if (ok) {
+                            playSound("default", 0);
+                        }
+                    });
+                });
+            }
         } else {
             els.soundHint.textContent = "Sound chime active";
         }
@@ -326,7 +394,7 @@
 
         els.list.innerHTML = items.map(function (item) {
             var openBtn = item.action_url
-                ? '<a href="' + escapeHtml(item.action_url) + '" class="tc-notif-btn tc-notif-btn-primary" data-notif-open="' + item.id + '">Open Order</a>'
+                ? '<a href="' + escapeHtml(item.action_url) + '" class="tc-notif-btn tc-notif-btn-primary" data-notif-open="' + item.id + '">Open</a>'
                 : "";
             var readBtn = !item.is_read
                 ? '<button type="button" class="tc-notif-btn tc-notif-btn-ghost" data-notif-read="' + item.id + '">Mark read</button>'
@@ -353,7 +421,7 @@
         var toast = document.createElement("div");
         toast.className = "tc-notif-toast";
         var openHtml = item.action_url
-            ? '<a href="' + escapeHtml(item.action_url) + '" class="tc-notif-btn tc-notif-btn-orange" data-notif-open="' + item.id + '">View Order</a>'
+            ? '<a href="' + escapeHtml(item.action_url) + '" class="tc-notif-btn tc-notif-btn-orange" data-notif-open="' + item.id + '">View</a>'
             : "";
         toast.innerHTML =
             '<div class="tc-notif-toast-head">' +
@@ -372,7 +440,6 @@
         bindActionContainer(toast);
         stack.prepend(toast);
 
-        // Keep at most 3 toasts visible on screen
         while (stack.children.length > 3) {
             stack.lastElementChild.remove();
         }
@@ -469,8 +536,7 @@
                     }
                     renderList();
                     if (brandNew.length > 0) {
-                        // Play sound at most once per batch for the newest notification
-                        playDingDing(brandNew[0].id);
+                        playSound(brandNew[0].event_type, brandNew[0].id);
                         brandNew.slice(0, 2).reverse().forEach(showToast);
                     }
                 }
@@ -496,7 +562,6 @@
     });
 
     document.addEventListener("DOMContentLoaded", function () {
-        bindUnlockListeners();
         updateMuteUi();
 
         var els = getUiElements();
@@ -528,23 +593,25 @@
 
         if (els.muteBtn) {
             els.muteBtn.addEventListener("click", function () {
-                unlockAudio();
-                var nextMuted = !isMuted();
-                setMuted(nextMuted);
-                updateMuteUi();
-                if (!nextMuted) {
-                    playDingDing(0);
-                }
+                unlockAudio().then(function (ok) {
+                    var nextMuted = !isMuted();
+                    setMuted(nextMuted);
+                    updateMuteUi();
+                    if (!nextMuted && ok) {
+                        playSound("default", 0);
+                    }
+                });
             });
         }
 
         if (els.volSelect) {
             els.volSelect.addEventListener("change", function () {
-                unlockAudio();
-                setVolume(els.volSelect.value);
-                if (!isMuted()) {
-                    playDingDing(0);
-                }
+                unlockAudio().then(function (ok) {
+                    setVolume(els.volSelect.value);
+                    if (!isMuted() && ok) {
+                        playSound("default", 0);
+                    }
+                });
             });
         }
 
