@@ -271,17 +271,12 @@ def home(request):
         hero_banners = list(hero_banners_qs)
         hero_banner = hero_banners[0] if hero_banners else None
 
-        # Admin-controlled Categories: Fetch all active approved categories where show_on_homepage=True
+        # Fetch ALL active approved categories dynamically for Desktop & Mobile Homepage
         # Ordered by homepage_display_order, display_order, name
         categories_qs = Category.objects.filter(
             is_active=True,
             approval_status="approved",
-            show_on_homepage=True
         ).order_by("homepage_display_order", "display_order", "name")
-
-        # Safe fallback: if show_on_homepage filter is empty, fallback to all active approved
-        if not categories_qs.exists():
-            categories_qs = Category.objects.filter(is_active=True, approval_status="approved").order_by("display_order", "name")
 
         categories_list = list(categories_qs)
 
@@ -1739,6 +1734,8 @@ def robots_txt(request):
         "Disallow: /dashboard/",
         "Disallow: /driver/",
         "Disallow: /delivery/",
+        "Disallow: /staff/",
+        "Disallow: /vendor/",
         "Disallow: /orders/checkout/",
         "Disallow: /orders/cart/",
         "Disallow: /checkout/",

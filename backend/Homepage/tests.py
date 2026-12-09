@@ -939,13 +939,14 @@ class ShoppingUXNavigationTests(TestCase):
     def test_navbar_retains_categories_and_core_links(self):
         for path in ["/", "/shop/?category=beauty-ux"]:
             html = self.client.get(path, HTTP_HOST="tipsycart.in").content.decode("utf-8")
-            nav_m = re.search(r'<nav class="site-nav".*?</nav>', html, re.S)
-            self.assertIsNotNone(nav_m)
-            nav_html = nav_m.group(0)
-            for href in ['href="/"', 'href="/categories/"', 'href="/shop/"', 'href="/about/"', 'href="/contact/"']:
-                self.assertIn(href, nav_html)
+            # Desktop Main navigation links removed; logo, search, location, cart, and mobile bottom nav preserved
+            self.assertNotIn('aria-label="Main navigation"', html)
+            self.assertIn('class="site-logo"', html)
+            self.assertIn('id="nav-location-btn"', html)
+            self.assertIn('id="navbar-search-input"', html)
             self.assertIn('id="nav-cart-btn"', html)
             self.assertIn('/accounts/login/', html)
+            self.assertIn('class="tc-mobile-bottom-nav"', html)
 
     def test_ssr_product_cards_include_full_cart_variant_swatch_attributes(self):
         html = self.client.get("/shop/?category=beauty-ux", HTTP_HOST="tipsycart.in").content.decode("utf-8")

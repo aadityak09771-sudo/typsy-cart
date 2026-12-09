@@ -11,6 +11,56 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 <link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.6">
 {% endblock %}
 
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Home",
+          "item": "{{ canonical_base_url }}/"
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is TipsyCart?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "TipsyCart is a Kanpur-based online e-commerce platform serving Kanpur, Uttar Pradesh, where customers can browse and order everyday products including groceries, fresh cuts, daily essentials, personal care, beauty, fashion, and household items."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Where does TipsyCart deliver?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "TipsyCart currently serves customers across Kanpur, Uttar Pradesh, India. Customers can check serviceability using their Kanpur PIN code in the delivery location selector."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How can I place an order on TipsyCart?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "You can browse categories or search products on tipsycart.in, add items to your cart, and complete checkout online using Cash on Delivery (COD) or supported online payment methods."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
+{% endblock %}
+
 {% block announcement_bar %}{% endblock %}
 
 {% block content %}
@@ -318,6 +368,35 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
         </div>
     </section>
     {% endif %}
+
+    <!-- 6. CRAWLABLE GEO / AEO OVERVIEW & QUICK ANSWERS -->
+    <section class="tc-geo-aeo-section" aria-label="About TipsyCart Kanpur and Quick Answers" style="padding:24px 0 10px;">
+        <div class="tc-home-container">
+            <div style="background:#ffffff;border:1px solid #f1dce6;border-radius:16px;padding:20px 22px;">
+                <h2 style="margin:0 0 8px;font-size:18px;font-weight:800;color:#0f172a;">TipsyCart Online Store — Kanpur, Uttar Pradesh</h2>
+                <p style="margin:0 0 14px;font-size:13.5px;line-height:1.6;color:#475569;">
+                    TipsyCart (tipsycart.in) is a Kanpur-based online shopping platform where customers explore and order groceries, fresh cuts, daily essentials, personal care, beauty, apparel, and household products directly on our website.
+                </p>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px;">
+                    <div style="background:#fdf8fa;border:1px solid #f5e6ee;border-radius:10px;padding:12px;">
+                        <h3 style="margin:0 0 4px;font-size:14px;font-weight:700;color:#9d174d;">Where does TipsyCart serve?</h3>
+                        <p style="margin:0;font-size:12.5px;color:#475569;">Serving Kanpur, Uttar Pradesh. Enter your PIN code in the location selector to verify delivery availability.</p>
+                    </div>
+                    <div style="background:#fdf8fa;border:1px solid #f5e6ee;border-radius:10px;padding:12px;">
+                        <h3 style="margin:0 0 4px;font-size:14px;font-weight:700;color:#9d174d;">How do I place an order?</h3>
+                        <p style="margin:0;font-size:12.5px;color:#475569;">Browse categories, add items to your cart, and place your order through website checkout with Cash on Delivery or online payment.</p>
+                    </div>
+                </div>
+                <nav aria-label="Quick store links" style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;font-weight:700;">
+                    <a href="/categories/" style="color:#a52d55;text-decoration:none;">Browse All Categories &rarr;</a>
+                    <a href="/shop/" style="color:#a52d55;text-decoration:none;">Shop All Products &rarr;</a>
+                    <a href="/about/" style="color:#a52d55;text-decoration:none;">About TipsyCart</a>
+                    <a href="/contact/" style="color:#a52d55;text-decoration:none;">Contact Support</a>
+                    <a href="/faqs/" style="color:#a52d55;text-decoration:none;">FAQs</a>
+                </nav>
+            </div>
+        </div>
+    </section>
 
 </div>
 {% endblock %}
