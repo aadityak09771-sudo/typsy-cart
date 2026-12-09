@@ -2371,37 +2371,13 @@ a {
         margin: 0;
     }
 
-    .site-header:not(.is-driver-header) .tc-desktop-only-action {
-        display: none !important;
-    }
-
-    .site-header:not(.is-driver-header) .tc-mobile-acc-action {
-        background: transparent !important;
-        border: none !important;
-        box-shadow: none !important;
-        color: #334155 !important;
-        padding: 4px 5px !important;
-        min-height: 30px;
-        display: inline-flex !important;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .site-header:not(.is-driver-header) .tc-mobile-acc-action .btn-text-full,
-    .site-header:not(.is-driver-header) .tc-mobile-acc-action .btn-text-short,
-    .site-header:not(.is-driver-header) .tc-mobile-acc-action .tc-desktop-btn-label {
-        display: none !important;
-    }
-
-    .site-header:not(.is-driver-header) .tc-mobile-acc-svg {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        color: #334155;
-    }
-
-    .site-header:not(.is-driver-header) #nav-wishlist-link,
+    .site-header:not(.is-driver-header) .tc-desktop-only-action,
+    .site-header:not(.is-driver-header) .tc-mobile-acc-action,
     .site-header:not(.is-driver-header) #nav-cart-btn {
+        display: none !important;
+    }
+
+    .site-header:not(.is-driver-header) #nav-wishlist-link {
         background: transparent !important;
         border: none !important;
         box-shadow: none !important;
