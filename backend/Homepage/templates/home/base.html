@@ -54,6 +54,7 @@
     <header class="site-header{% if user.is_authenticated and user.delivery_profile %} is-driver-header{% endif %}">
         <a href="{% if user.is_authenticated and user.delivery_profile %}{% url 'delivery:dashboard' %}{% else %}/{% endif %}" class="site-logo" aria-label="TipsyCart home">
             <img src="{% static 'home/images/tipsycart-logo.png' %}" alt="TipsyCart — Online Shopping in Kanpur" width="60" height="60" class="site-logo-img">
+            <span class="site-brand-text" aria-hidden="true"><span class="brand-tipsy">Tipsy</span> <span class="brand-cart">Cart</span></span>
             {% if user.is_authenticated and user.delivery_profile %}
                 <span class="driver-nav-badge">DRIVER</span>
             {% endif %}
@@ -61,10 +62,20 @@
 
         {% if not user.delivery_profile %}
         <button type="button" id="nav-location-btn" class="tc-location-btn" aria-label="Select delivery location">
-            <span class="tc-loc-pin" aria-hidden="true">📍</span>
+            <span class="tc-loc-pin" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                    <circle cx="12" cy="10" r="3"></circle>
+                </svg>
+            </span>
             <span class="tc-loc-text">
                 <small>Deliver to</small>
                 <strong id="nav-location-label">{{ selected_location.display|default:"Kanpur, UP" }}</strong>
+            </span>
+            <span class="tc-loc-chevron" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
             </span>
         </button>
         {% endif %}
@@ -84,7 +95,7 @@
                     name="q"
                     id="navbar-search-input"
                     class="nav-search-input"
-                    placeholder="Search for products, groceries, brands..."
+                    placeholder="Search for groceries, daily essentials, cosmetics and more..."
                     autocomplete="off"
                     aria-label="Search for products"
                     value="{{ query|default:'' }}"

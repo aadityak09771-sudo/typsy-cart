@@ -81,19 +81,38 @@ a {
 .site-logo {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-shrink: 0;
     text-decoration: none;
     vertical-align: middle;
 }
 
 .site-logo-img {
-    height: 60px;
+    height: 54px;
     width: auto;
-    max-width: 220px;
+    max-width: 180px;
     object-fit: contain;
     display: block;
     transition: transform 0.2s ease, filter 0.2s ease;
+}
+
+.site-brand-text {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.brand-tipsy {
+    color: #1E3A8A;
+}
+
+.brand-cart {
+    color: #F59E0B;
 }
 
 .site-logo:hover .site-logo-img {
@@ -140,9 +159,9 @@ a {
    NAVBAR PROMINENT SEARCH (BLINKIT STYLE)
    ------------------------------------------------------------------------- */
 .nav-search-container {
-    flex: 1 1 250px;
-    max-width: 460px;
-    min-width: 240px;
+    flex: 1 1 280px;
+    max-width: 680px;
+    min-width: 200px;
     position: relative;
     margin: 0 4px;
 }
@@ -153,16 +172,17 @@ a {
     position: relative;
     width: 100%;
     background: #f8fafc;
-    border: 1.5px solid #f1e2e9;
-    border-radius: 12px;
-    padding: 0 12px;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 999px;
+    padding: 0 14px;
+    min-height: 42px;
     transition: all 0.22s ease;
 }
 
 .nav-search-form:focus-within {
     background: #ffffff;
-    border-color: #a51655;
-    box-shadow: 0 0 0 3px rgba(165, 22, 85, 0.12), 0 4px 14px rgba(165, 22, 85, 0.08);
+    border-color: #1E3A8A;
+    box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.1), 0 4px 14px rgba(15, 23, 42, 0.06);
 }
 
 .nav-search-icon {
@@ -878,14 +898,29 @@ a {
     display: inline;
 }
 
+@media (max-width: 1199px) {
+    .site-header {
+        gap: 10px;
+        padding: 10px 2.5%;
+    }
+
+    .site-brand-text {
+        font-size: 18px;
+    }
+
+    .site-logo-img {
+        height: 46px;
+    }
+}
+
 @media (max-width: 1000px) {
     .site-header {
         display: grid;
-        grid-template-columns: auto 1fr;
-        grid-template-rows: auto auto auto;
+        grid-template-columns: auto auto minmax(0, 1fr);
+        grid-template-rows: auto auto;
         align-items: center;
         gap: 8px 10px;
-        padding: 10px 4%;
+        padding: 10px 3%;
     }
 
     .site-logo {
@@ -895,8 +930,16 @@ a {
         margin: 0;
     }
 
-    .account-links {
+    .tc-location-btn {
         grid-column: 2;
+        grid-row: 1;
+        justify-self: start;
+        width: fit-content;
+        padding: 5px 10px;
+    }
+
+    .account-links {
+        grid-column: 3;
         grid-row: 1;
         justify-self: end;
         display: flex;
@@ -908,15 +951,9 @@ a {
         max-width: 100%;
     }
 
-    .tc-location-btn {
-        grid-column: 1 / -1;
-        grid-row: 2;
-        width: fit-content;
-    }
-
     .nav-search-container {
         grid-column: 1 / -1;
-        grid-row: 3;
+        grid-row: 2;
         max-width: 100%;
         min-width: 0;
         margin: 2px 0;
@@ -1941,27 +1978,39 @@ a {
 .tc-location-btn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border-radius: 10px;
-    border: 1px solid #f1dde6;
-    background: #fff9fb;
-    color: #30242c;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    color: #0f172a;
     cursor: pointer;
     text-align: left;
     flex-shrink: 0;
-    transition: background 0.15s ease, border-color 0.15s ease;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.tc-location-btn:hover {
-    background: #fff0f5;
-    border-color: #f472b6;
+.tc-location-btn:hover,
+.tc-location-btn:focus-visible {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.08);
+}
+
+.tc-loc-pin {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #1E3A8A;
+    flex-shrink: 0;
 }
 
 .tc-loc-text {
     display: flex;
     flex-direction: column;
     line-height: 1.15;
+    min-width: 0;
 }
 
 .tc-loc-text small {
@@ -1971,12 +2020,21 @@ a {
 }
 
 .tc-loc-text strong {
-    font-size: 12px;
-    color: #9d174d;
-    max-width: 135px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0f172a;
+    max-width: 155px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.tc-loc-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #64748b;
+    flex-shrink: 0;
 }
 
 .tc-location-modal-backdrop {
@@ -2244,29 +2302,41 @@ a {
         grid-column: 1;
         grid-row: 1;
         margin: 0;
+        gap: 5px;
     }
 
     .site-header:not(.is-driver-header) .site-logo-img {
-        height: 30px;
-        max-width: 96px;
+        height: 28px;
+        max-width: 72px;
+    }
+
+    .site-header:not(.is-driver-header) .site-brand-text {
+        font-size: 14.5px;
+        gap: 3px;
     }
 
     .site-header:not(.is-driver-header) .tc-location-btn {
         grid-column: 2;
         grid-row: 1;
-        width: 100%;
+        width: auto;
+        max-width: 100%;
         min-width: 0;
-        background: transparent;
-        border: none;
-        padding: 2px 4px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 999px;
+        padding: 4px 8px;
         gap: 4px;
         justify-self: start;
     }
 
     .site-header:not(.is-driver-header) .tc-loc-pin {
-        font-size: 13px;
         line-height: 1;
         flex-shrink: 0;
+    }
+
+    .site-header:not(.is-driver-header) .tc-loc-pin svg {
+        width: 13px;
+        height: 13px;
     }
 
     .site-header:not(.is-driver-header) .tc-loc-text {
@@ -2274,21 +2344,20 @@ a {
     }
 
     .site-header:not(.is-driver-header) .tc-loc-text small {
-        font-size: 9.5px;
-        line-height: 1.1;
+        font-size: 9px;
+        line-height: 1.05;
     }
 
     .site-header:not(.is-driver-header) .tc-loc-text strong {
         font-size: 11px;
-        font-weight: 750;
-        color: #1e293b;
+        font-weight: 700;
+        color: #0f172a;
         max-width: 100%;
     }
 
-    .site-header:not(.is-driver-header) .tc-loc-text strong::after {
-        content: " ▾";
-        font-size: 10px;
-        color: #64748b;
+    .site-header:not(.is-driver-header) .tc-loc-chevron svg {
+        width: 11px;
+        height: 11px;
     }
 
     .site-header:not(.is-driver-header) .account-links {
