@@ -81,7 +81,7 @@ a {
 .site-logo {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
     flex-shrink: 0;
     text-decoration: none;
     vertical-align: middle;
@@ -105,6 +105,7 @@ a {
     letter-spacing: -0.025em;
     line-height: 1;
     white-space: nowrap;
+    transform: translateY(5px);
 }
 
 .site-logo .brand-tipsy {
@@ -2324,7 +2325,7 @@ a {
         grid-column: 2;
         grid-row: 1;
         margin: 0;
-        gap: 4px;
+        gap: 2px;
     }
 
     .site-header:not(.is-driver-header) .site-logo-img {
@@ -2335,6 +2336,7 @@ a {
     .site-header:not(.is-driver-header) .site-brand-text {
         font-size: 13.5px;
         gap: 2px;
+        transform: translateY(3px);
     }
 
     .site-header:not(.is-driver-header) .tc-location-btn {
