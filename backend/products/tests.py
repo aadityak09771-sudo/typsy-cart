@@ -257,6 +257,53 @@ class SmartSearchMultilingualTypoTests(TestCase):
                 self.assertNotContains(shop_res, "Freshwrapp Aluminium Kitchen Foil")
                 self.assertNotContains(shop_res, "Whisper Choice Super Saver Pack")
 
+    def test_related_multiword_fallback_in_website_and_admin(self):
+        from django.contrib.auth.models import User
+
+        p1 = Product.objects.create(
+            name="Britannia Good Day Butter Cookies",
+            brand="Britannia",
+            category=self.hh_cat.name,
+            category_ref=self.hh_cat,
+            price=Decimal("30.00"),
+            stock=25,
+            is_active=True,
+            approval_status="approved",
+        )
+        p2 = Product.objects.create(
+            name="Marie Gold Biscuits",
+            brand="Britannia",
+            category=self.hh_cat.name,
+            category_ref=self.hh_cat,
+            price=Decimal("20.00"),
+            stock=15,
+            is_active=True,
+            approval_status="approved",
+        )
+        client = Client()
+
+        # Website API + SSR search should return related Britannia products instead of empty results
+        api_res = client.get("/api/search/", {"q": "Britannia Choco Bakes"})
+        self.assertEqual(api_res.status_code, 200)
+        api_names = [item["name"] for item in api_res.json()["results"]]
+        self.assertIn(p1.name, api_names)
+        self.assertIn(p2.name, api_names)
+        self.assertNotIn("Onion", api_names)
+
+        ssr_res = client.get("/search/", {"q": "Britannia Choco Bakes"})
+        self.assertEqual(ssr_res.status_code, 200)
+        self.assertContains(ssr_res, p1.name)
+        self.assertContains(ssr_res, p2.name)
+
+        # Admin changelist search should also return related Britannia products instead of 0 results
+        admin_user = User.objects.create_superuser("search_admin", "search_admin@example.com", "AdminPass123!")
+        client.force_login(admin_user)
+        admin_res = client.get("/admin/products/product/", {"q": "Britannia Choco Bakes"})
+        self.assertEqual(admin_res.status_code, 200)
+        self.assertContains(admin_res, p1.name)
+        self.assertContains(admin_res, p2.name)
+        self.assertNotContains(admin_res, "0 products")
+
 
 class Stage4DeltaSyncSafetyTests(TestCase):
     """Verify sync_initial_data.run_sync is delta-only, idempotent, and preserves existing valid data."""

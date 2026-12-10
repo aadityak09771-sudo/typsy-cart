@@ -307,6 +307,57 @@ def execute_smart_search(
                 "helpful_suggestions": [],
             }
 
+    # Tier 4: Related / Partial Multi-Word Match (e.g. "Britannia Choco Bakes" -> all Britannia products)
+    stopwords = {"a", "an", "and", "by", "for", "in", "of", "on", "or", "the", "to", "with", "ka", "ki", "ke"}
+    sig_words = [w for w in words if len(w) >= 2 and w not in stopwords] or words
+    if len(sig_words) >= 2 or (len(sig_words) == 1 and len(sig_words[0]) >= 3):
+        related_q = Q()
+        for w in sig_words:
+            related_q |= _word_match_q(w, include_secondary_fields=True)
+            for alt in syn_map.get(w, []):
+                if alt != w:
+                    related_q |= _word_match_q(alt, include_secondary_fields=True)
+
+        candidate_ids = list(base_qs.filter(related_q).values_list("id", flat=True).distinct())
+        if candidate_ids:
+            score_expr = Value(0, output_field=IntegerField())
+            for w in sig_words:
+                direct_w_q = (
+                    Q(name__icontains=w)
+                    | Q(brand__icontains=w)
+                    | Q(category__icontains=w)
+                    | Q(subcategory__icontains=w)
+                )
+                secondary_w_q = (
+                    Q(description__icontains=w)
+                    | Q(ingredients__icontains=w)
+                    | Q(product_number__icontains=w)
+                    | Q(barcode__icontains=w)
+                )
+                score_expr = score_expr + Case(
+                    When(Q(brand__icontains=w) | Q(name__icontains=w), then=Value(3)),
+                    When(direct_w_q, then=Value(2)),
+                    When(secondary_w_q, then=Value(1)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                )
+
+            tier4_qs = base_qs.filter(id__in=candidate_ids).annotate(_rel_score=score_expr)
+            if sort in ("featured", "relevance", ""):
+                ordered = tier4_qs.order_by("-_rel_score", "-is_featured", "-created_at")
+            else:
+                ordered = _apply_sort(tier4_qs, sort)
+            products = list(ordered[:limit] if limit is not None else ordered)
+            return {
+                "products": products,
+                "queryset": ordered,
+                "match_tier": "related",
+                "matched_synonym": "",
+                "suggested_query": "",
+                "did_you_mean": "",
+                "helpful_suggestions": [],
+            }
+
     # No unrelated fallback results — instead provide helpful clickable query/category hints
     popular_terms = list(
         Product.objects.filter(is_active=True, approval_status="approved")

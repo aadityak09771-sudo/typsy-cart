@@ -1482,6 +1482,62 @@ class ProductAdmin(admin.ModelAdmin):
 
     change_list_template = "admin/products/product/change_list.html"
 
+    def get_search_results(self, request, queryset, search_term):
+        qs, use_distinct = super().get_search_results(request, queryset, search_term)
+        cleaned = (search_term or "").strip()
+        if qs.exists() or not cleaned:
+            return qs, use_distinct
+
+        from django.db.models import Case, IntegerField, Q, Value, When
+
+        stopwords = {"a", "an", "and", "by", "for", "in", "of", "on", "or", "the", "to", "with", "ka", "ki", "ke"}
+        raw_words = [w.strip() for w in cleaned.split() if w.strip()]
+        words = [w for w in raw_words if len(w) >= 2 and w.lower() not in stopwords] or raw_words
+        if not words:
+            return qs, use_distinct
+
+        or_q = Q()
+        for w in words[:6]:
+            or_q |= (
+                Q(product_number__icontains=w)
+                | Q(barcode__icontains=w)
+                | Q(name__icontains=w)
+                | Q(brand__icontains=w)
+                | Q(description__icontains=w)
+                | Q(category__icontains=w)
+                | Q(subcategory__icontains=w)
+                | Q(variants__sku__icontains=w)
+                | Q(variants__variant_name__icontains=w)
+            )
+
+        matched_ids = list(queryset.filter(or_q).values_list("id", flat=True).distinct())
+        if not matched_ids:
+            return qs, use_distinct
+
+        score_expr = Value(0, output_field=IntegerField())
+        for w in words[:6]:
+            direct_q = Q(name__icontains=w) | Q(brand__icontains=w)
+            other_q = (
+                Q(category__icontains=w)
+                | Q(subcategory__icontains=w)
+                | Q(description__icontains=w)
+                | Q(product_number__icontains=w)
+                | Q(barcode__icontains=w)
+            )
+            score_expr = score_expr + Case(
+                When(direct_q, then=Value(3)),
+                When(other_q, then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            )
+
+        related_qs = (
+            queryset.filter(id__in=matched_ids)
+            .annotate(_admin_rel_score=score_expr)
+            .order_by("-_admin_rel_score", "-created_at")
+        )
+        return related_qs, False
+
     fieldsets = (
         (
             "1. Basic Information",
