@@ -411,3 +411,15 @@ STORE_LATITUDE = os.getenv("STORE_LATITUDE", "").strip() or None
 STORE_LONGITUDE = os.getenv("STORE_LONGITUDE", "").strip() or None
 DRIVER_DISPATCH_RADIUS_KM = float(os.getenv("DRIVER_DISPATCH_RADIUS_KM", "5.0"))
 DRIVER_DISPATCH_TIMEOUT_SECONDS = int(os.getenv("DRIVER_DISPATCH_TIMEOUT_SECONDS", "120"))
+
+# KANPUR-ONLY DELIVERY SERVICEABILITY (ENV-DRIVEN; NO INVENTED PIN CODES)
+# Set APPROVED_KANPUR_PINCODES="208001,208002,..." in environment to enforce the allowlist.
+APPROVED_KANPUR_PINCODES = tuple(
+    p.strip()
+    for p in os.getenv("APPROVED_KANPUR_PINCODES", "").split(",")
+    if p.strip()
+)
+KANPUR_DELIVERY_RESTRICTION_ACTIVE = os.getenv(
+    "KANPUR_DELIVERY_RESTRICTION_ACTIVE",
+    "true" if APPROVED_KANPUR_PINCODES else "false",
+).strip().lower() in ("1", "true", "yes")

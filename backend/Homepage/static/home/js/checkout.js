@@ -154,25 +154,45 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             let total = 0;
+            let hasOutOfStock = false;
 
             cartItems.forEach(item => {
                 const price = Number(item.price);
                 const quantity = Number(item.quantity);
                 total += price * quantity;
+                const itemInStock = item.in_stock !== false;
+                if (!itemInStock) hasOutOfStock = true;
 
                 const row = document.createElement("div");
                 row.className = "checkout-item";
+
+                const nameWrap = document.createElement("span");
+                nameWrap.style.display = "inline-flex";
+                nameWrap.style.flexDirection = "column";
+                nameWrap.style.gap = "3px";
 
                 const name = document.createElement("span");
                 const itemLabel = item.variant_title ? `${item.name} (${item.variant_title})` : (item.full_name || item.name);
                 name.textContent = `${itemLabel} × ${quantity}`;
 
+                const badge = document.createElement("span");
+                badge.className = `tc-stock-badge ${itemInStock ? "in-stock" : "out-of-stock"}`;
+                badge.style.width = "fit-content";
+                badge.textContent = itemInStock ? "IN STOCK" : "OUT OF STOCK";
+
+                nameWrap.append(name, badge);
+
                 const subtotal = document.createElement("span");
                 subtotal.textContent = `₹${(price * quantity).toFixed(2)}`;
 
-                row.append(name, subtotal);
+                row.append(nameWrap, subtotal);
                 itemsContainer.appendChild(row);
             });
+
+            if (hasOutOfStock) {
+                submitButton.disabled = true;
+                showMessage("Some items in your cart are currently OUT OF STOCK. Please remove them before placing your order.");
+            }
 
             currentRawTotal = total;
             if (appliedCoupon) {

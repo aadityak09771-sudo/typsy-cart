@@ -97,6 +97,12 @@ def validate_delivery_details(data):
     if not re.fullmatch(r"[0-9]{6}", values["pincode"]):
         return None, "Enter a valid 6-digit PIN code."
 
+    from accounts.serviceability import is_pincode_serviceable
+
+    ok, err_msg = is_pincode_serviceable(values["pincode"], values.get("city", ""))
+    if not ok:
+        return None, err_msg
+
     raw_lat = data.get("delivery_latitude") if "delivery_latitude" in data else data.get("latitude")
     raw_lng = data.get("delivery_longitude") if "delivery_longitude" in data else data.get("longitude")
     if raw_lat not in (None, "") or raw_lng not in (None, ""):
@@ -368,6 +374,16 @@ def cart_json(request):
             total_count += item.quantity
             var_title = item.variant.get_title() if item.variant else ""
             var_img = item.variant.get_image_url() if item.variant else item.product.get_image_url()
+            item_in_stock = bool(
+                item.product.is_active
+                and item.product.approval_status == "approved"
+                and item.product.is_available
+                and (
+                    (item.variant.is_active and item.variant.stock >= item.quantity)
+                    if item.variant
+                    else (item.product.stock >= item.quantity)
+                )
+            )
             items.append({
                 "product_id": item.product_id,
                 "id": item.product_id,
@@ -384,6 +400,7 @@ def cart_json(request):
                 "quantity": item.quantity,
                 "subtotal": str(sub),
                 "image_url": var_img,
+                "in_stock": item_in_stock,
             })
 
     return JsonResponse({
@@ -465,9 +482,15 @@ def add_to_cart(request):
 
             new_quantity = item.quantity + quantity
 
+            if max_stock < 1 or not product.is_available:
+                return JsonResponse(
+                    {"error": "This product is currently out of stock."},
+                    status=400,
+                )
+
             if new_quantity > max_stock:
                 return JsonResponse(
-                    {"error": f"Not enough stock available. Only {max_stock} units available."},
+                    {"error": "Not enough stock available for the requested quantity."},
                     status=400,
                 )
 
@@ -820,7 +843,7 @@ def place_order(request):
                         {
                             "error": (
                                 f"Insufficient stock for {item_label}. "
-                                f"Only {available_stock} available. Please update your cart."
+                                "Please update your cart."
                             )
                         },
                         status=400,

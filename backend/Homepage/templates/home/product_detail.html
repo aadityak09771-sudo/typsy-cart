@@ -1233,9 +1233,9 @@
                     <span>●</span>
                     <span>
                         {% if product.is_available and product.stock > 0 %}
-                            In Stock ({{ product.stock }} units available)
+                            IN STOCK
                         {% else %}
-                            Currently Out of Stock
+                            OUT OF STOCK
                         {% endif %}
                     </span>
                 </div>
@@ -1370,6 +1370,13 @@
                             {% if sp.original_price and sp.original_price > sp.price %}
                                 <span class="tc-similar-mrp">₹{{ sp.original_price }}</span>
                             {% endif %}
+                        {% endif %}
+                    </div>
+                    <div class="tc-card-stock-row">
+                        {% if sp.is_available and sp.total_stock > 0 %}
+                            <span class="tc-stock-badge in-stock">IN STOCK</span>
+                        {% else %}
+                            <span class="tc-stock-badge out-of-stock">OUT OF STOCK</span>
                         {% endif %}
                     </div>
                     {% if sp.is_variable and sp.has_variants %}
@@ -1835,13 +1842,13 @@ document.addEventListener("DOMContentLoaded", function () {
         // Update Stock Status
         if (match.stock > 0) {
             stockIndicator.className = "tc-stock-indicator in-stock";
-            stockText.textContent = `✓ In Stock (${match.stock} units available)`;
+            stockText.textContent = "IN STOCK";
             addBtn.disabled = false;
             addBtn.textContent = "🛒 Add to Cart";
             if (noticeEl) noticeEl.style.display = "none";
         } else {
             stockIndicator.className = "tc-stock-indicator out-of-stock";
-            stockText.textContent = "✕ Out of Stock in this combination";
+            stockText.textContent = "OUT OF STOCK";
             addBtn.disabled = true;
             addBtn.textContent = "Out of Stock";
         }
@@ -1992,7 +1999,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 stockIndicator.className = "tc-stock-indicator in-stock";
             }
             if (stockText) {
-                stockText.textContent = "✓ In Stock";
+                stockText.textContent = "IN STOCK";
             }
         }
     }

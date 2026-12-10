@@ -312,6 +312,12 @@
                     </div>
                 </div>
 
+                <div class="tc-card-stock-row">
+                    <span class="tc-stock-badge {% if product.in_stock %}in-stock{% else %}out-of-stock{% endif %}">
+                        {% if product.in_stock %}IN STOCK{% else %}OUT OF STOCK{% endif %}
+                    </span>
+                </div>
+
                 <div class="tc-card-action-wrap">
                     {% if product.in_stock %}
                         <button type="button" class="tc-card-add-btn">Add to Cart 🛒</button>

@@ -106,6 +106,15 @@ def guest_place_order(request):
             status=400,
         )
 
+    from accounts.serviceability import is_pincode_serviceable
+
+    ok, err_msg = is_pincode_serviceable(pincode, city)
+    if not ok:
+        return JsonResponse(
+            {"success": False, "message": err_msg},
+            status=400,
+        )
+
     if payment_method not in ("COD", "UPI"):
         return JsonResponse(
             {"success": False, "message": "Payment method must be COD or UPI."},
@@ -214,7 +223,7 @@ def guest_place_order(request):
                             "success": False,
                             "message": (
                                 f"Insufficient stock for {product.name}. "
-                                f"Available: {product.stock}."
+                                "Please update your cart."
                             ),
                         },
                         status=400,

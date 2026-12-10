@@ -35,7 +35,7 @@
     <script type="application/ld+json">{{ global_schema_json }}</script>
     {% block structured_data %}{% endblock %}
 
-    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=6.1">
+    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=6.2">
     {% if user.is_authenticated %}
     <link rel="stylesheet" href="{% static 'home/css/notifications.css' %}?v=1.0">
     {% endif %}
@@ -513,6 +513,14 @@
                     🎯 Use Current Location
                 </button>
                 <div id="tc-loc-status" class="tc-loc-status" aria-live="polite"></div>
+                <div id="tc-loc-restriction-box" style="display:none;margin:8px 0;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;">
+                    <div id="tc-loc-restriction-text" style="font-weight:700;margin-bottom:6px;">
+                        Sorry! TipsyCart currently delivers only in selected areas of Kanpur.
+                    </div>
+                    <button type="button" id="tc-loc-change-btn" class="tc-loc-sec-btn" style="padding:5px 10px;font-size:12px;">
+                        Change Location / Enter Another Address
+                    </button>
+                </div>
 
                 <!-- Embedded Interactive Map (No external redirect) -->
                 <div id="tc-loc-map-wrap" class="tc-loc-map-wrap">
@@ -649,8 +657,13 @@
         window.TIPSYCART_WISHLIST_IDS = [{% for wid in wishlist_product_ids %}{{ wid }}{% if not forloop.last %},{% endif %}{% endfor %}];
         window.TIPSYCART_MAP_TILE_URL = "{{ map_tile_url|escapejs }}";
         window.TIPSYCART_MAP_ATTRIBUTION = "{{ map_attribution|escapejs }}";
+        window.TIPSYCART_SELECTED_LOCATION = {
+            pincode: "{{ selected_location.pincode|default:''|escapejs }}",
+            city: "{{ selected_location.city|default:''|escapejs }}",
+            display: "{{ selected_location.display|default:''|escapejs }}"
+        };
     </script>
-    <script src="{% static 'home/js/common.js' %}?v=5.3"></script>
+    <script src="{% static 'home/js/common.js' %}?v=5.4"></script>
     <script>
         (function () {
             var menuBtn = document.getElementById('tc-mobile-menu-btn');

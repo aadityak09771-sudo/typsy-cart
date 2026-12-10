@@ -274,6 +274,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     <div class="drawer-item-meta">
                         <strong>${item.name}</strong>
                         ${item.variant_title ? `<span style="display:block; font-size:12px; color:#a51655; font-weight:600; margin:1px 0;">Option: ${item.variant_title}</span>` : ""}
+                        <span class="tc-stock-badge ${item.in_stock === false ? "out-of-stock" : "in-stock"}" style="margin:2px 0;">${item.in_stock === false ? "OUT OF STOCK" : "IN STOCK"}</span>
                         <span class="drawer-item-price">₹${price.toFixed(2)} each</span>
                         <div class="drawer-qty-stepper">
                             <button type="button" class="btn-qty-minus" data-id="${item.id}" ${vIdAttr} aria-label="Decrease quantity">−</button>
@@ -1450,21 +1451,75 @@ document.addEventListener("DOMContentLoaded", () => {
         if (locFormActions) locFormActions.style.display = show ? "none" : "flex";
     }
 
-    if (locBtn && locModal) {
-        locBtn.addEventListener("click", () => {
-            locModal.style.display = "flex";
+    const FIRST_VISIT_LOC_KEY = "tc_location_selected_v1";
+    const locRestrictionBox = document.getElementById("tc-loc-restriction-box");
+    const locRestrictionText = document.getElementById("tc-loc-restriction-text");
+    const locChangeBtn = document.getElementById("tc-loc-change-btn");
+
+    function showRestrictionBox(msg) {
+        if (!locRestrictionBox) return;
+        if (locRestrictionText && msg) {
+            locRestrictionText.textContent = msg;
+        }
+        locRestrictionBox.style.display = "block";
+    }
+
+    function hideRestrictionBox() {
+        if (locRestrictionBox) locRestrictionBox.style.display = "none";
+    }
+
+    function markLocationSelectedLocally(locObj) {
+        try {
+            localStorage.setItem(FIRST_VISIT_LOC_KEY, JSON.stringify(locObj || { dismissed: true }));
+        } catch (e) {}
+    }
+
+    function openLocationModal() {
+        if (!locModal) return;
+        hideRestrictionBox();
+        locModal.style.display = "flex";
+        showConfirmStep(false);
+        initEmbeddedLocationMap();
+        loadSavedAddressesIntoModal();
+    }
+
+    if (locChangeBtn) {
+        locChangeBtn.addEventListener("click", () => {
+            hideRestrictionBox();
             showConfirmStep(false);
-            initEmbeddedLocationMap();
-            loadSavedAddressesIntoModal();
+            if (locPinInput) locPinInput.focus();
         });
+    }
+
+    if (locBtn && locModal) {
+        locBtn.addEventListener("click", openLocationModal);
         if (locCloseBtn) {
             locCloseBtn.addEventListener("click", () => {
                 locModal.style.display = "none";
+                markLocationSelectedLocally({ dismissed: true });
             });
         }
         locModal.addEventListener("click", (e) => {
-            if (e.target === locModal) locModal.style.display = "none";
+            if (e.target === locModal) {
+                locModal.style.display = "none";
+                markLocationSelectedLocally({ dismissed: true });
+            }
         });
+
+        // First-visit centered location modal (no automatic GPS permission prompt)
+        (function checkFirstVisitLocation() {
+            const path = window.location.pathname || "/";
+            const skipPaths = ["/accounts/", "/admin/", "/delivery/", "/staff/"];
+            if (skipPaths.some(prefix => path.startsWith(prefix))) return;
+            const hasServerPin = Boolean(window.TIPSYCART_SELECTED_LOCATION && window.TIPSYCART_SELECTED_LOCATION.pincode);
+            let hasSavedFlag = false;
+            try {
+                hasSavedFlag = Boolean(localStorage.getItem(FIRST_VISIT_LOC_KEY));
+            } catch (e) {}
+            if (!hasServerPin && !hasSavedFlag) {
+                openLocationModal();
+            }
+        })();
 
         if (locSaveAccountChk && locAccountExtra) {
             locSaveAccountChk.addEventListener("change", () => {
@@ -1582,8 +1637,14 @@ document.addEventListener("DOMContentLoaded", () => {
                             },
                             body: JSON.stringify({ address_id: addrId }),
                         });
-                        if (!res.ok) return;
                         const data = await res.json();
+                        if (!res.ok || !data.success) {
+                            showRestrictionBox(data.error || "Sorry! TipsyCart currently delivers only in selected areas of Kanpur.");
+                            setLocStatus(data.error || "Location unavailable for delivery.", "error");
+                            return;
+                        }
+                        hideRestrictionBox();
+                        markLocationSelectedLocally(data.location);
                         if (locLabelSpan && data.location) {
                             locLabelSpan.textContent = data.location.display || "Kanpur, UP";
                         }
@@ -1699,10 +1760,15 @@ document.addEventListener("DOMContentLoaded", () => {
                     });
                     const data = await res.json();
                     if (!res.ok || !data.success) {
+                        if (data && data.serviceable === false) {
+                            showRestrictionBox(data.error || "Sorry! TipsyCart currently delivers only in selected areas of Kanpur.");
+                        }
                         setLocStatus(data.error || "Could not save delivery location.", "error");
                         showConfirmStep(false);
                         return;
                     }
+                    hideRestrictionBox();
+                    markLocationSelectedLocally(data.location);
                     if (locLabelSpan && data.location) {
                         locLabelSpan.textContent = data.location.display || cityVal;
                     }

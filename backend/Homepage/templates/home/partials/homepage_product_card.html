@@ -75,6 +75,11 @@
                     {% endif %}
                 </div>
             {% endif %}
+            <div class="tc-card-stock-row">
+                <span class="tc-stock-badge {% if p.in_stock %}in-stock{% else %}out-of-stock{% endif %}">
+                    {% if p.in_stock %}IN STOCK{% else %}OUT OF STOCK{% endif %}
+                </span>
+            </div>
             <div class="tc-card-bottom">
                 <div class="tc-card-price-row">
                     <span class="tc-card-curr-price tc-current-price tc-price-current">₹{{ p.price }}</span>

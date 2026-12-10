@@ -48,8 +48,14 @@ def _validate_address_payload(data: dict, partial: bool = False):
 
     if "phone" in cleaned and not re.fullmatch(r"[0-9]{10}", cleaned["phone"]):
         return None, "Enter a valid 10-digit phone number."
-    if "pincode" in cleaned and not re.fullmatch(r"[0-9]{6}", cleaned["pincode"]):
-        return None, "Enter a valid 6-digit PIN code."
+    if "pincode" in cleaned:
+        from accounts.serviceability import is_pincode_serviceable
+
+        if not re.fullmatch(r"[0-9]{6}", cleaned["pincode"]):
+            return None, "Enter a valid 6-digit PIN code."
+        ok, err_msg = is_pincode_serviceable(cleaned["pincode"], cleaned.get("city", ""))
+        if not ok:
+            return None, err_msg
     if "label" in data:
         lbl = str(data.get("label") or "Home").strip()
         cleaned["label"] = lbl if lbl in ("Home", "Work", "Other") else "Other"
@@ -171,6 +177,11 @@ def select_delivery_location(request):
         if not request.user.is_authenticated:
             return JsonResponse({"success": False, "error": "Authentication required for saved addresses."}, status=401)
         addr = get_object_or_404(CustomerAddress, pk=address_id, user=request.user)
+        from accounts.serviceability import is_pincode_serviceable
+
+        ok, err_msg = is_pincode_serviceable(addr.pincode, addr.city)
+        if not ok:
+            return JsonResponse({"success": False, "serviceable": False, "error": err_msg}, status=400)
         loc_payload = {
             "address_id": addr.id,
             "label": addr.label,
@@ -185,13 +196,19 @@ def select_delivery_location(request):
             "display": f"{addr.city} {addr.pincode}".strip(),
         }
         request.session["tipsycart_delivery_location"] = loc_payload
-        return JsonResponse({"success": True, "location": loc_payload})
+        return JsonResponse({"success": True, "serviceable": True, "location": loc_payload})
 
     city = str(data.get("city") or "Kanpur").strip()[:100]
     state = str(data.get("state") or "Uttar Pradesh").strip()[:100]
     pincode = str(data.get("pincode") or "").strip()[:10]
-    if pincode and not re.fullmatch(r"[0-9]{6}", pincode):
-        return JsonResponse({"success": False, "error": "Enter a valid 6-digit PIN code."}, status=400)
+    if pincode:
+        from accounts.serviceability import is_pincode_serviceable
+
+        if not re.fullmatch(r"[0-9]{6}", pincode):
+            return JsonResponse({"success": False, "serviceable": False, "error": "Enter a valid 6-digit PIN code."}, status=400)
+        ok, err_msg = is_pincode_serviceable(pincode, city)
+        if not ok:
+            return JsonResponse({"success": False, "serviceable": False, "error": err_msg}, status=400)
 
     try:
         lat, lng = validate_lat_lng_pair(data.get("latitude"), data.get("longitude"))
@@ -212,7 +229,7 @@ def select_delivery_location(request):
         "display": f"{city} {pincode}".strip() if pincode else city,
     }
     request.session["tipsycart_delivery_location"] = loc_payload
-    return JsonResponse({"success": True, "location": loc_payload})
+    return JsonResponse({"success": True, "serviceable": True, "location": loc_payload})
 
 
 def reverse_geocode_location(request):

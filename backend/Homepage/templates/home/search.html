@@ -381,8 +381,16 @@
                     {% endif %}
                 </div>
 
+                <div class="tc-card-stock-row">
+                    {% if p.is_available and p.total_stock > 0 %}
+                        <span class="tc-stock-badge in-stock">IN STOCK</span>
+                    {% else %}
+                        <span class="tc-stock-badge out-of-stock">OUT OF STOCK</span>
+                    {% endif %}
+                </div>
+
                 <div class="tc-card-action-wrap">
-                    {% if p.is_available and p.stock > 0 %}
+                    {% if p.is_available and p.total_stock > 0 %}
                         <button type="button" class="tc-card-add-btn">
                             Add to Cart 🛒
                         </button>

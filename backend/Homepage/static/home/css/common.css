@@ -2284,6 +2284,35 @@ a {
     display: none;
 }
 
+.tc-stock-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 2px 7px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    line-height: 1.2;
+}
+
+.tc-stock-badge.in-stock {
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+}
+
+.tc-stock-badge.out-of-stock {
+    background: #fee2e2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+}
+
+.tc-card-stock-row {
+    margin: 4px 0 6px;
+}
+
 .tc-mobile-menu-btn,
 .tc-mobile-drawer,
 .tc-mobile-drawer-overlay,
