@@ -14,3 +14,243 @@
     </li>
     {{ block.super }}
 {% endblock %}
+
+{% block extrahead %}
+    {{ block.super }}
+    <style>
+        .tc-qe-box {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            min-width: 240px;
+            padding: 6px 8px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            background: #f8fafc;
+        }
+        .tc-qe-variant {
+            width: 100%;
+            font-size: 11px;
+            padding: 3px 6px;
+            border-radius: 5px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+        }
+        .tc-qe-inputs {
+            display: flex;
+            align-items: flex-end;
+            gap: 4px;
+            flex-wrap: nowrap;
+        }
+        .tc-qe-inputs label {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            font-size: 10px;
+            font-weight: 700;
+            color: #475569;
+            margin: 0;
+        }
+        .tc-qe-inputs input[type="number"] {
+            width: 62px;
+            padding: 3px 5px;
+            font-size: 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 5px;
+            background: #ffffff;
+        }
+        .tc-qe-inputs input.tc-qe-stock {
+            width: 52px;
+        }
+        .tc-qe-disc-type {
+            padding: 3px 4px;
+            font-size: 11px;
+            border: 1px solid #cbd5e1;
+            border-radius: 5px;
+            background: #ffffff;
+            height: 25px;
+        }
+        .tc-qe-actions {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            flex-wrap: wrap;
+        }
+        .tc-qe-save.button {
+            background: #15803d !important;
+            color: #ffffff !important;
+            border: none !important;
+            padding: 3px 9px !important;
+            font-size: 11px !important;
+            font-weight: 700 !important;
+            border-radius: 5px !important;
+            cursor: pointer;
+        }
+        .tc-qe-cancel.button {
+            background: #e2e8f0 !important;
+            color: #334155 !important;
+            border: none !important;
+            padding: 3px 8px !important;
+            font-size: 11px !important;
+            border-radius: 5px !important;
+            cursor: pointer;
+        }
+        .tc-qe-msg {
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .tc-qe-msg.ok { color: #15803d; }
+        .tc-qe-msg.err { color: #b91c1c; }
+    </style>
+{% endblock %}
+
+{% block content %}
+    {{ block.super }}
+    <script>
+        (function () {
+            function getCsrfToken() {
+                var input = document.querySelector('#changelist-form input[name="csrfmiddlewaretoken"]');
+                if (input && input.value) return input.value;
+                var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+                return match ? decodeURIComponent(match[1]) : "";
+            }
+
+            function renderStockBadgeHtml(stock) {
+                if (stock === 0) {
+                    return '<span style="background: #fee2e2; color: #991b1b; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">OUT OF STOCK</span>';
+                }
+                if (stock <= 10) {
+                    return '<span style="background: #fef3c7; color: #92400e; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">LOW: ' + stock + ' left</span>';
+                }
+                return '<span style="background: #dcfce7; color: #166534; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">' + stock + ' units</span>';
+            }
+
+            function renderPricingHtml(origPrice, sellPrice, discPct) {
+                var oNum = Number(origPrice);
+                var pNum = Number(sellPrice);
+                if (Number.isFinite(oNum) && Number.isFinite(pNum) && oNum > pNum) {
+                    return '<del style="color: #94a3b8; font-size: 11px;">₹' + origPrice + '</del> ' +
+                        '<strong style="color: #15803d; font-size: 13px;">₹' + sellPrice + '</strong> ' +
+                        '<span style="background: #fee2e2; color: #b91c1c; font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 4px;">' + discPct + '% OFF</span>';
+                }
+                return '<strong style="color: #1e293b; font-size: 13px;">₹' + sellPrice + '</strong>';
+            }
+
+            document.querySelectorAll(".tc-qe-box").forEach(function (box) {
+                var mrpEl = box.querySelector(".tc-qe-mrp");
+                var discEl = box.querySelector(".tc-qe-disc");
+                var discTypeEl = box.querySelector(".tc-qe-disc-type");
+                var stockEl = box.querySelector(".tc-qe-stock");
+                var variantEl = box.querySelector(".tc-qe-variant");
+                var saveBtn = box.querySelector(".tc-qe-save");
+                var cancelBtn = box.querySelector(".tc-qe-cancel");
+                var msgEl = box.querySelector(".tc-qe-msg");
+
+                function setMsg(text, isErr) {
+                    if (!msgEl) return;
+                    msgEl.textContent = text || "";
+                    msgEl.className = "tc-qe-msg" + (text ? (isErr ? " err" : " ok") : "");
+                }
+
+                if (variantEl) {
+                    variantEl.addEventListener("change", function () {
+                        var opt = variantEl.options[variantEl.selectedIndex];
+                        if (!opt) return;
+                        mrpEl.value = opt.dataset.orig || "";
+                        mrpEl.dataset.orig = mrpEl.value;
+                        discEl.value = opt.dataset.disc || "0";
+                        discEl.dataset.orig = discEl.value;
+                        discTypeEl.value = opt.dataset.discType || "percentage";
+                        discTypeEl.dataset.orig = discTypeEl.value;
+                        stockEl.value = opt.dataset.stock || "0";
+                        stockEl.dataset.orig = stockEl.value;
+                        setMsg("", false);
+                    });
+                }
+
+                [mrpEl, discEl, stockEl].forEach(function (inp) {
+                    if (!inp) return;
+                    inp.addEventListener("keydown", function (e) {
+                        if (e.key === "Enter") {
+                            e.preventDefault();
+                            if (saveBtn) saveBtn.click();
+                        }
+                    });
+                });
+
+                if (cancelBtn) {
+                    cancelBtn.addEventListener("click", function () {
+                        mrpEl.value = mrpEl.dataset.orig || "";
+                        discEl.value = discEl.dataset.orig || "0";
+                        discTypeEl.value = discTypeEl.dataset.orig || "percentage";
+                        stockEl.value = stockEl.dataset.orig || "0";
+                        setMsg("", false);
+                    });
+                }
+
+                if (saveBtn) {
+                    saveBtn.addEventListener("click", async function () {
+                        saveBtn.disabled = true;
+                        setMsg("Saving...", false);
+                        var payload = {
+                            original_price: mrpEl.value,
+                            discount_value: discEl.value,
+                            discount_type: discTypeEl.value,
+                            stock: stockEl.value,
+                            variant_id: variantEl ? variantEl.value : null
+                        };
+                        try {
+                            var res = await fetch(box.dataset.url, {
+                                method: "POST",
+                                credentials: "same-origin",
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "X-CSRFToken": getCsrfToken()
+                                },
+                                body: JSON.stringify(payload)
+                            });
+                            var data = await res.json();
+                            if (!res.ok || !data.success) {
+                                setMsg(data.error || "Update failed.", true);
+                                return;
+                            }
+                            mrpEl.value = data.original_price;
+                            mrpEl.dataset.orig = data.original_price;
+                            discEl.value = data.discount_value;
+                            discEl.dataset.orig = data.discount_value;
+                            discTypeEl.value = data.discount_type;
+                            discTypeEl.dataset.orig = data.discount_type;
+                            stockEl.value = data.stock;
+                            stockEl.dataset.orig = String(data.stock);
+
+                            if (variantEl) {
+                                var opt = variantEl.options[variantEl.selectedIndex];
+                                if (opt) {
+                                    opt.dataset.orig = data.original_price;
+                                    opt.dataset.disc = data.discount_value;
+                                    opt.dataset.discType = data.discount_type;
+                                    opt.dataset.stock = String(data.stock);
+                                }
+                            }
+
+                            var pid = box.dataset.productId;
+                            var stockCell = document.querySelector('[data-tc-stock-cell="' + pid + '"]');
+                            if (stockCell) {
+                                stockCell.innerHTML = renderStockBadgeHtml(Number(data.parent_stock));
+                            }
+                            var priceCell = document.querySelector('[data-tc-pricing-cell="' + pid + '"]');
+                            if (priceCell && !data.is_variable) {
+                                priceCell.innerHTML = renderPricingHtml(data.original_price, data.price, data.discount_percentage);
+                            }
+                            setMsg("✓ Saved (₹" + data.price + ")", false);
+                        } catch (err) {
+                            setMsg("Network error while saving.", true);
+                        } finally {
+                            saveBtn.disabled = false;
+                        }
+                    });
+                }
+            });
+        })();
+    </script>
+{% endblock %}

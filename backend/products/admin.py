@@ -1428,6 +1428,7 @@ class ProductAdmin(admin.ModelAdmin):
         "product_type_badge",
         "pricing_display",
         "stock_badge",
+        "quick_edit_panel",
         "units_sold_display",
         "sales_revenue_display",
         "status_badge",
@@ -1804,28 +1805,116 @@ class ProductAdmin(admin.ModelAdmin):
         if has_discount and obj.original_price and obj.original_price > obj.price:
             pct = obj.discount_percentage
             return format_html(
+                '<span data-tc-pricing-cell="{}">'
                 '<del style="color: #94a3b8; font-size: 11px;">₹{}</del> '
                 '<strong style="color: #15803d; font-size: 13px;">₹{}</strong> '
-                '<span style="background: #fee2e2; color: #b91c1c; font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 4px;">{}% OFF</span>',
-                obj.original_price, obj.price, pct
+                '<span style="background: #fee2e2; color: #b91c1c; font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 4px;">{}% OFF</span>'
+                '</span>',
+                obj.pk, obj.original_price, obj.price, pct
             )
-        return format_html('<strong style="color: #1e293b; font-size: 13px;">₹{}</strong>', obj.price)
+        return format_html('<span data-tc-pricing-cell="{}"><strong style="color: #1e293b; font-size: 13px;">₹{}</strong></span>', obj.pk, obj.price)
 
     @admin.display(description="Stock", ordering="stock")
     def stock_badge(self, obj):
         if obj.stock == 0:
             return format_html(
-                '<span style="background: #fee2e2; color: #991b1b; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">{}</span>',
-                "OUT OF STOCK"
+                '<span data-tc-stock-cell="{}"><span style="background: #fee2e2; color: #991b1b; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">{}</span></span>',
+                obj.pk, "OUT OF STOCK"
             )
         elif obj.stock <= 10:
             return format_html(
-                '<span style="background: #fef3c7; color: #92400e; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">LOW: {} left</span>',
-                obj.stock,
+                '<span data-tc-stock-cell="{}"><span style="background: #fef3c7; color: #92400e; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">LOW: {} left</span></span>',
+                obj.pk, obj.stock,
             )
         return format_html(
-            '<span style="background: #dcfce7; color: #166534; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">{} units</span>',
-            obj.stock,
+            '<span data-tc-stock-cell="{}"><span style="background: #dcfce7; color: #166534; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: 700;">{} units</span></span>',
+            obj.pk, obj.stock,
+        )
+
+    @admin.display(description="Quick Edit (MRP / Disc / Stock)")
+    def quick_edit_panel(self, obj):
+        from django.utils.html import format_html_join
+
+        active_variants = list(obj.variants.filter(is_active=True).order_by("id"))
+        if obj.product_type == "variable" and active_variants:
+            first_v = active_variants[0]
+            orig_val = first_v.original_price or first_v.price
+            disc_val = first_v.discount_value if first_v.discount_enabled else Decimal("0.00")
+            disc_type = first_v.discount_type or "percentage"
+            stock_val = first_v.stock
+            options_html = format_html_join(
+                "",
+                '<option value="{}" data-orig="{}" data-disc="{}" data-disc-type="{}" data-stock="{}">{}</option>',
+                (
+                    (
+                        v.pk,
+                        v.original_price or v.price,
+                        v.discount_value if v.discount_enabled else Decimal("0.00"),
+                        v.discount_type or "percentage",
+                        v.stock,
+                        v.get_title() or v.sku or f"Variant #{v.pk}",
+                    )
+                    for v in active_variants
+                ),
+            )
+            return format_html(
+                '<div class="tc-qe-box" data-product-id="{}" data-is-variable="1" data-url="{}">'
+                '<select class="tc-qe-variant" aria-label="Select variant for {}">{}</select>'
+                '<div class="tc-qe-inputs">'
+                '<label title="MRP (₹)"><span>MRP</span><input type="number" class="tc-qe-mrp" step="0.01" min="0.01" value="{}" data-orig="{}"></label>'
+                '<label title="Discount"><span>Disc</span><input type="number" class="tc-qe-disc" step="0.01" min="0" value="{}" data-orig="{}"></label>'
+                '<select class="tc-qe-disc-type" aria-label="Discount type" data-orig="{}">'
+                '<option value="percentage"{}>%</option>'
+                '<option value="fixed"{}>₹</option>'
+                '</select>'
+                '<label title="Variant Stock"><span>Qty</span><input type="number" class="tc-qe-stock" step="1" min="0" value="{}" data-orig="{}"></label>'
+                '</div>'
+                '<div class="tc-qe-actions">'
+                '<button type="button" class="tc-qe-save button">Save</button>'
+                '<button type="button" class="tc-qe-cancel button">Cancel</button>'
+                '<span class="tc-qe-msg" aria-live="polite"></span>'
+                '</div>'
+                '</div>',
+                obj.pk,
+                reverse("admin:products_product_quick_update", args=[obj.pk]),
+                obj.name,
+                options_html,
+                orig_val, orig_val,
+                disc_val, disc_val,
+                disc_type,
+                " selected" if disc_type == "percentage" else "",
+                " selected" if disc_type == "fixed" else "",
+                stock_val, stock_val,
+            )
+
+        orig_val = obj.original_price or obj.price
+        disc_val = obj.discount_value if obj.discount_enabled else Decimal("0.00")
+        disc_type = obj.discount_type or "percentage"
+        return format_html(
+            '<div class="tc-qe-box" data-product-id="{}" data-is-variable="0" data-url="{}">'
+            '<div class="tc-qe-inputs">'
+            '<label title="MRP (₹)"><span>MRP</span><input type="number" class="tc-qe-mrp" step="0.01" min="0.01" value="{}" data-orig="{}"></label>'
+            '<label title="Discount"><span>Disc</span><input type="number" class="tc-qe-disc" step="0.01" min="0" value="{}" data-orig="{}"></label>'
+            '<select class="tc-qe-disc-type" aria-label="Discount type" data-orig="{}">'
+            '<option value="percentage"{}>%</option>'
+            '<option value="fixed"{}>₹</option>'
+            '</select>'
+            '<label title="Stock Quantity"><span>Qty</span><input type="number" class="tc-qe-stock" step="1" min="0" value="{}" data-orig="{}"></label>'
+            '</div>'
+            '<div class="tc-qe-actions">'
+            '<button type="button" class="tc-qe-save button">Save</button>'
+            '<button type="button" class="tc-qe-cancel button">Cancel</button>'
+            '<span class="tc-qe-msg" aria-live="polite"></span>'
+            '</div>'
+            '</div>',
+            obj.pk,
+            reverse("admin:products_product_quick_update", args=[obj.pk]),
+            orig_val, orig_val,
+            disc_val, disc_val,
+            disc_type,
+            " selected" if disc_type == "percentage" else "",
+            " selected" if disc_type == "fixed" else "",
+            obj.stock, obj.stock,
         )
 
     @admin.display(description="Units Sold", ordering="units_sold_annotated")
@@ -2222,6 +2311,11 @@ class ProductAdmin(admin.ModelAdmin):
                 name="products_product_import_errors",
             ),
             path(
+                "<int:product_id>/quick-update/",
+                self.admin_site.admin_view(self.quick_update_view),
+                name="products_product_quick_update",
+            ),
+            path(
                 "<int:product_id>/generate-variants/",
                 self.admin_site.admin_view(self.generate_variants_view),
                 name="products_product_generate_variants",
@@ -2243,6 +2337,184 @@ class ProductAdmin(admin.ModelAdmin):
             ),
         ]
         return custom_urls + urls
+
+    def quick_update_view(self, request, product_id):
+        """
+        Secure, atomic inline quick-editor endpoint for Product (or ProductVariant)
+        MRP, Discount, and Stock Quantity from the Django Admin Products List.
+        """
+        from decimal import InvalidOperation
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.db import transaction
+
+        if request.method != "POST":
+            return JsonResponse({"success": False, "error": "POST method required."}, status=405)
+
+        try:
+            data = json.loads(request.body.decode("utf-8")) if request.body else request.POST
+        except Exception:
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        try:
+            raw_mrp = Decimal(str(data.get("original_price", "")).strip())
+            raw_disc = Decimal(str(data.get("discount_value", "0") or "0").strip())
+            raw_stock_str = str(data.get("stock", "")).strip()
+            if not raw_stock_str or not re.fullmatch(r"-?\d+", raw_stock_str):
+                return JsonResponse({"success": False, "error": "Stock must be a whole integer."}, status=400)
+            raw_stock = int(raw_stock_str)
+        except (InvalidOperation, ValueError, TypeError):
+            return JsonResponse({"success": False, "error": "Enter valid numeric values for MRP, Discount, and Stock."}, status=400)
+
+        if raw_mrp <= 0:
+            return JsonResponse({"success": False, "error": "MRP must be greater than zero."}, status=400)
+        if raw_stock < 0:
+            return JsonResponse({"success": False, "error": "Stock quantity cannot be negative."}, status=400)
+        if raw_disc < 0:
+            return JsonResponse({"success": False, "error": "Discount cannot be negative."}, status=400)
+
+        raw_disc_type = str(data.get("discount_type") or "").strip().lower()
+        if raw_disc_type and raw_disc_type not in ("percentage", "fixed"):
+            return JsonResponse({"success": False, "error": "Invalid discount type."}, status=400)
+
+        variant_id = data.get("variant_id")
+        if variant_id in ("", None):
+            variant_id = None
+        else:
+            try:
+                variant_id = int(variant_id)
+            except (ValueError, TypeError):
+                return JsonResponse({"success": False, "error": "Invalid variant ID."}, status=400)
+
+        try:
+            with transaction.atomic():
+                product = Product.objects.select_for_update().filter(pk=product_id).first()
+                if product is None:
+                    return JsonResponse({"success": False, "error": "Product not found."}, status=404)
+
+                if not self.has_change_permission(request, product):
+                    return JsonResponse({"success": False, "error": "You do not have permission to edit this product."}, status=403)
+
+                active_variants_qs = product.variants.filter(is_active=True)
+                is_variable = product.product_type == "variable" and active_variants_qs.exists()
+
+                if is_variable:
+                    if variant_id is None:
+                        return JsonResponse(
+                            {"success": False, "error": "Variant selection is required for variable products."},
+                            status=400,
+                        )
+                    variant = ProductVariant.objects.select_for_update().filter(
+                        pk=variant_id,
+                        product=product,
+                        is_active=True,
+                    ).first()
+                    if variant is None:
+                        return JsonResponse({"success": False, "error": "Selected active variant not found."}, status=404)
+
+                    disc_type = raw_disc_type or (variant.discount_type or "percentage")
+                    if disc_type == "percentage" and raw_disc > Decimal("99"):
+                        return JsonResponse({"success": False, "error": "Percentage discount cannot exceed 99%."}, status=400)
+                    if disc_type == "fixed" and raw_disc >= raw_mrp:
+                        return JsonResponse({"success": False, "error": "Fixed discount must be less than MRP."}, status=400)
+
+                    variant.original_price = round(raw_mrp, 2)
+                    variant.discount_type = disc_type
+                    if raw_disc > 0:
+                        variant.discount_enabled = True
+                        variant.discount_value = round(raw_disc, 2)
+                        if disc_type == "percentage":
+                            pct = min(Decimal("99.00"), max(Decimal("0.00"), variant.discount_value))
+                            calc_price = variant.original_price * (Decimal("100.00") - pct) / Decimal("100.00")
+                        else:
+                            calc_price = variant.original_price - variant.discount_value
+                        variant.price = max(Decimal("1.00"), round(calc_price, 2))
+                    else:
+                        variant.discount_enabled = False
+                        variant.discount_value = Decimal("0.00")
+                        variant.price = variant.original_price
+                    variant.stock = raw_stock
+                    variant.full_clean()
+                    variant.save()
+
+                    parent_stock = sum(
+                        v.stock for v in ProductVariant.objects.filter(product=product, is_active=True)
+                    )
+                    product.stock = parent_stock
+                    product.is_available = parent_stock > 0
+                    product.save(update_fields=["stock", "is_available"])
+
+                    saved_orig = variant.original_price
+                    saved_price = variant.price
+                    saved_disc_enabled = variant.discount_enabled
+                    saved_disc_type = variant.discount_type
+                    saved_disc_val = variant.discount_value
+                    saved_pct = variant.discount_percentage
+                    saved_stock = variant.stock
+                else:
+                    disc_type = raw_disc_type or (product.discount_type or "percentage")
+                    if disc_type == "percentage" and raw_disc > Decimal("99"):
+                        return JsonResponse({"success": False, "error": "Percentage discount cannot exceed 99%."}, status=400)
+                    if disc_type == "fixed" and raw_disc >= raw_mrp:
+                        return JsonResponse({"success": False, "error": "Fixed discount must be less than MRP."}, status=400)
+
+                    product.original_price = round(raw_mrp, 2)
+                    product.discount_type = disc_type
+                    if raw_disc > 0:
+                        product.discount_enabled = True
+                        product.discount_value = round(raw_disc, 2)
+                        if disc_type == "percentage":
+                            pct = min(Decimal("99.00"), max(Decimal("0.00"), product.discount_value))
+                            calc_price = product.original_price * (Decimal("100.00") - pct) / Decimal("100.00")
+                        else:
+                            calc_price = product.original_price - product.discount_value
+                        product.price = max(Decimal("1.00"), round(calc_price, 2))
+                    else:
+                        product.discount_enabled = False
+                        product.discount_value = Decimal("0.00")
+                        product.price = product.original_price
+                    product.stock = raw_stock
+                    product.is_available = raw_stock > 0
+                    product.full_clean()
+                    product.save()
+
+                    parent_stock = product.stock
+                    saved_orig = product.original_price
+                    saved_price = product.price
+                    saved_disc_enabled = product.discount_enabled
+                    saved_disc_type = product.discount_type
+                    saved_disc_val = product.discount_value
+                    saved_pct = product.discount_percentage
+                    saved_stock = product.stock
+        except DjangoValidationError as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            return JsonResponse({"success": False, "error": msg}, status=400)
+
+        if parent_stock == 0:
+            stock_status = "OUT OF STOCK"
+        elif parent_stock <= 10:
+            stock_status = "LOW STOCK"
+        else:
+            stock_status = "IN STOCK"
+
+        return JsonResponse({
+            "success": True,
+            "product_id": product.pk,
+            "variant_id": variant_id,
+            "is_variable": is_variable,
+            "original_price": str(saved_orig),
+            "price": str(saved_price),
+            "parent_original_price": str(product.original_price),
+            "parent_price": str(product.price),
+            "parent_discount_pct": product.discount_percentage,
+            "discount_enabled": saved_disc_enabled,
+            "discount_type": saved_disc_type,
+            "discount_value": str(saved_disc_val),
+            "discount_percentage": saved_pct,
+            "stock": saved_stock,
+            "parent_stock": parent_stock,
+            "stock_status": stock_status,
+            "is_available": product.is_available,
+        })
 
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
