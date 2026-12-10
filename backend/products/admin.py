@@ -1831,7 +1831,7 @@ class ProductAdmin(admin.ModelAdmin):
             obj.pk, obj.stock,
         )
 
-    @admin.display(description="Quick Edit (MRP / Disc / Stock)")
+    @admin.display(description="Quick Edit (MRP / Sell / Disc / Stock)")
     def quick_edit_panel(self, obj):
         from django.utils.html import format_html_join
 
@@ -1839,16 +1839,18 @@ class ProductAdmin(admin.ModelAdmin):
         if obj.product_type == "variable" and active_variants:
             first_v = active_variants[0]
             orig_val = first_v.original_price or first_v.price
+            sell_val = first_v.price
             disc_val = first_v.discount_value if first_v.discount_enabled else Decimal("0.00")
             disc_type = first_v.discount_type or "percentage"
             stock_val = first_v.stock
             options_html = format_html_join(
                 "",
-                '<option value="{}" data-orig="{}" data-disc="{}" data-disc-type="{}" data-stock="{}">{}</option>',
+                '<option value="{}" data-orig="{}" data-sell="{}" data-disc="{}" data-disc-type="{}" data-stock="{}">{}</option>',
                 (
                     (
                         v.pk,
                         v.original_price or v.price,
+                        v.price,
                         v.discount_value if v.discount_enabled else Decimal("0.00"),
                         v.discount_type or "percentage",
                         v.stock,
@@ -1862,11 +1864,12 @@ class ProductAdmin(admin.ModelAdmin):
                 '<select class="tc-qe-variant" aria-label="Select variant for {}">{}</select>'
                 '<div class="tc-qe-inputs">'
                 '<label title="MRP (₹)"><span>MRP</span><input type="number" class="tc-qe-mrp" step="0.01" min="0.01" value="{}" data-orig="{}"></label>'
-                '<label title="Discount"><span>Disc</span><input type="number" class="tc-qe-disc" step="0.01" min="0" value="{}" data-orig="{}"></label>'
+                '<label title="Selling Price (₹)"><span>Sell</span><input type="number" class="tc-qe-sell" step="0.01" min="1.00" value="{}" data-orig="{}"></label>'
+                '<label title="Discount"><span>Disc</span><div class="tc-qe-disc-row"><input type="number" class="tc-qe-disc" step="0.01" min="0" value="{}" data-orig="{}">'
                 '<select class="tc-qe-disc-type" aria-label="Discount type" data-orig="{}">'
                 '<option value="percentage"{}>%</option>'
                 '<option value="fixed"{}>₹</option>'
-                '</select>'
+                '</select></div></label>'
                 '<label title="Variant Stock"><span>Qty</span><input type="number" class="tc-qe-stock" step="1" min="0" value="{}" data-orig="{}"></label>'
                 '</div>'
                 '<div class="tc-qe-actions">'
@@ -1880,6 +1883,7 @@ class ProductAdmin(admin.ModelAdmin):
                 obj.name,
                 options_html,
                 orig_val, orig_val,
+                sell_val, sell_val,
                 disc_val, disc_val,
                 disc_type,
                 " selected" if disc_type == "percentage" else "",
@@ -1888,17 +1892,19 @@ class ProductAdmin(admin.ModelAdmin):
             )
 
         orig_val = obj.original_price or obj.price
+        sell_val = obj.price
         disc_val = obj.discount_value if obj.discount_enabled else Decimal("0.00")
         disc_type = obj.discount_type or "percentage"
         return format_html(
             '<div class="tc-qe-box" data-product-id="{}" data-is-variable="0" data-url="{}">'
             '<div class="tc-qe-inputs">'
             '<label title="MRP (₹)"><span>MRP</span><input type="number" class="tc-qe-mrp" step="0.01" min="0.01" value="{}" data-orig="{}"></label>'
-            '<label title="Discount"><span>Disc</span><input type="number" class="tc-qe-disc" step="0.01" min="0" value="{}" data-orig="{}"></label>'
+            '<label title="Selling Price (₹)"><span>Sell</span><input type="number" class="tc-qe-sell" step="0.01" min="1.00" value="{}" data-orig="{}"></label>'
+            '<label title="Discount"><span>Disc</span><div class="tc-qe-disc-row"><input type="number" class="tc-qe-disc" step="0.01" min="0" value="{}" data-orig="{}">'
             '<select class="tc-qe-disc-type" aria-label="Discount type" data-orig="{}">'
             '<option value="percentage"{}>%</option>'
             '<option value="fixed"{}>₹</option>'
-            '</select>'
+            '</select></div></label>'
             '<label title="Stock Quantity"><span>Qty</span><input type="number" class="tc-qe-stock" step="1" min="0" value="{}" data-orig="{}"></label>'
             '</div>'
             '<div class="tc-qe-actions">'
@@ -1910,6 +1916,7 @@ class ProductAdmin(admin.ModelAdmin):
             obj.pk,
             reverse("admin:products_product_quick_update", args=[obj.pk]),
             orig_val, orig_val,
+            sell_val, sell_val,
             disc_val, disc_val,
             disc_type,
             " selected" if disc_type == "percentage" else "",
@@ -2358,15 +2365,23 @@ class ProductAdmin(admin.ModelAdmin):
         try:
             raw_mrp = Decimal(str(data.get("original_price", "")).strip())
             raw_disc = Decimal(str(data.get("discount_value", "0") or "0").strip())
+            raw_sell_input = data.get("selling_price")
+            has_sell_override = bool(data.get("use_selling_price")) and raw_sell_input not in (None, "")
+            raw_sell = Decimal(str(raw_sell_input).strip()) if has_sell_override else None
             raw_stock_str = str(data.get("stock", "")).strip()
             if not raw_stock_str or not re.fullmatch(r"-?\d+", raw_stock_str):
                 return JsonResponse({"success": False, "error": "Stock must be a whole integer."}, status=400)
             raw_stock = int(raw_stock_str)
         except (InvalidOperation, ValueError, TypeError):
-            return JsonResponse({"success": False, "error": "Enter valid numeric values for MRP, Discount, and Stock."}, status=400)
+            return JsonResponse({"success": False, "error": "Enter valid numeric values for MRP, Selling Price, Discount, and Stock."}, status=400)
 
         if raw_mrp <= 0:
             return JsonResponse({"success": False, "error": "MRP must be greater than zero."}, status=400)
+        if raw_sell is not None:
+            if raw_sell < Decimal("1.00"):
+                return JsonResponse({"success": False, "error": "Selling price must be at least ₹1.00."}, status=400)
+            if raw_sell > raw_mrp:
+                return JsonResponse({"success": False, "error": "Selling price cannot exceed MRP."}, status=400)
         if raw_stock < 0:
             return JsonResponse({"success": False, "error": "Stock quantity cannot be negative."}, status=400)
         if raw_disc < 0:
@@ -2419,7 +2434,18 @@ class ProductAdmin(admin.ModelAdmin):
 
                     variant.original_price = round(raw_mrp, 2)
                     variant.discount_type = disc_type
-                    if raw_disc > 0:
+                    if raw_sell is not None:
+                        variant.price = round(raw_sell, 2)
+                        if variant.original_price > variant.price:
+                            variant.discount_enabled = True
+                            if disc_type == "fixed":
+                                variant.discount_value = round(variant.original_price - variant.price, 2)
+                            else:
+                                variant.discount_value = round(((variant.original_price - variant.price) / variant.original_price) * Decimal("100.00"), 2)
+                        else:
+                            variant.discount_enabled = False
+                            variant.discount_value = Decimal("0.00")
+                    elif raw_disc > 0:
                         variant.discount_enabled = True
                         variant.discount_value = round(raw_disc, 2)
                         if disc_type == "percentage":
@@ -2459,7 +2485,18 @@ class ProductAdmin(admin.ModelAdmin):
 
                     product.original_price = round(raw_mrp, 2)
                     product.discount_type = disc_type
-                    if raw_disc > 0:
+                    if raw_sell is not None:
+                        product.price = round(raw_sell, 2)
+                        if product.original_price > product.price:
+                            product.discount_enabled = True
+                            if disc_type == "fixed":
+                                product.discount_value = round(product.original_price - product.price, 2)
+                            else:
+                                product.discount_value = round(((product.original_price - product.price) / product.original_price) * Decimal("100.00"), 2)
+                        else:
+                            product.discount_enabled = False
+                            product.discount_value = Decimal("0.00")
+                    elif raw_disc > 0:
                         product.discount_enabled = True
                         product.discount_value = round(raw_disc, 2)
                         if disc_type == "percentage":

@@ -151,6 +151,23 @@ class AdminInlineQuickEditTests(TestCase):
         self.assertIn("250", detail_html)
         self.assertIn("IN STOCK", detail_html)
 
+        # 2b. Direct selling_price edit auto-calculates discount
+        res_sell = self.client.post(
+            url,
+            data=json.dumps({
+                "original_price": "200.00",
+                "selling_price": "150.00",
+                "use_selling_price": True,
+                "discount_value": "0",
+                "discount_type": "percentage",
+                "stock": "15",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res_sell.status_code, 200)
+        self.assertEqual(Decimal(res_sell.json()["price"]), Decimal("150.00"))
+        self.assertEqual(Decimal(res_sell.json()["discount_value"]), Decimal("25.00"))
+
         # 3. Set stock to 0 -> OUT OF STOCK & customer blocked from cart/ordering
         res0 = self.client.post(
             url,

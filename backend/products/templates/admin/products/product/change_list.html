@@ -21,26 +21,29 @@
         .tc-qe-box {
             display: flex;
             flex-direction: column;
-            gap: 5px;
-            min-width: 240px;
-            padding: 6px 8px;
+            gap: 6px;
+            min-width: 210px;
+            max-width: 240px;
+            padding: 7px 8px;
             border: 1px solid #e2e8f0;
             border-radius: 8px;
             background: #f8fafc;
+            box-sizing: border-box;
         }
         .tc-qe-variant {
-            width: 100%;
+            width: 100% !important;
+            max-width: 100% !important;
             font-size: 11px;
             padding: 3px 6px;
             border-radius: 5px;
             border: 1px solid #cbd5e1;
             background: #ffffff;
+            box-sizing: border-box;
         }
         .tc-qe-inputs {
-            display: flex;
-            align-items: flex-end;
-            gap: 4px;
-            flex-wrap: nowrap;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px;
         }
         .tc-qe-inputs label {
             display: flex;
@@ -50,25 +53,38 @@
             font-weight: 700;
             color: #475569;
             margin: 0;
+            min-width: 0;
         }
         .tc-qe-inputs input[type="number"] {
-            width: 62px;
-            padding: 3px 5px;
-            font-size: 12px;
-            border: 1px solid #cbd5e1;
-            border-radius: 5px;
-            background: #ffffff;
+            width: 100% !important;
+            min-width: 0 !important;
+            padding: 3px 5px !important;
+            font-size: 12px !important;
+            border: 1px solid #cbd5e1 !important;
+            border-radius: 5px !important;
+            background: #ffffff !important;
+            box-sizing: border-box !important;
         }
-        .tc-qe-inputs input.tc-qe-stock {
-            width: 52px;
+        .tc-qe-disc-row {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            min-width: 0;
+        }
+        .tc-qe-disc-row input.tc-qe-disc {
+            flex: 1 1 0;
+            min-width: 0 !important;
         }
         .tc-qe-disc-type {
-            padding: 3px 4px;
-            font-size: 11px;
-            border: 1px solid #cbd5e1;
-            border-radius: 5px;
-            background: #ffffff;
+            flex-shrink: 0;
+            width: 38px !important;
+            padding: 2px 2px !important;
+            font-size: 11px !important;
+            border: 1px solid #cbd5e1 !important;
+            border-radius: 5px !important;
+            background: #ffffff !important;
             height: 25px;
+            box-sizing: border-box;
         }
         .tc-qe-actions {
             display: flex;
@@ -138,6 +154,7 @@
 
             document.querySelectorAll(".tc-qe-box").forEach(function (box) {
                 var mrpEl = box.querySelector(".tc-qe-mrp");
+                var sellEl = box.querySelector(".tc-qe-sell");
                 var discEl = box.querySelector(".tc-qe-disc");
                 var discTypeEl = box.querySelector(".tc-qe-disc-type");
                 var stockEl = box.querySelector(".tc-qe-stock");
@@ -145,6 +162,7 @@
                 var saveBtn = box.querySelector(".tc-qe-save");
                 var cancelBtn = box.querySelector(".tc-qe-cancel");
                 var msgEl = box.querySelector(".tc-qe-msg");
+                var useSellingPrice = false;
 
                 function setMsg(text, isErr) {
                     if (!msgEl) return;
@@ -152,12 +170,69 @@
                     msgEl.className = "tc-qe-msg" + (text ? (isErr ? " err" : " ok") : "");
                 }
 
+                function syncSellFromDisc() {
+                    var mrp = parseFloat(mrpEl.value);
+                    var disc = parseFloat(discEl.value || "0");
+                    if (!Number.isFinite(mrp) || mrp <= 0 || !Number.isFinite(disc) || disc < 0) return;
+                    var sell = mrp;
+                    if (disc > 0) {
+                        sell = discTypeEl.value === "fixed" ? (mrp - disc) : (mrp * (100 - Math.min(99, disc)) / 100);
+                    }
+                    sellEl.value = Math.max(1, sell).toFixed(2);
+                }
+
+                function syncDiscFromSell() {
+                    var mrp = parseFloat(mrpEl.value);
+                    var sell = parseFloat(sellEl.value);
+                    if (!Number.isFinite(mrp) || mrp <= 0 || !Number.isFinite(sell) || sell < 0) return;
+                    if (sell >= mrp) {
+                        discEl.value = "0.00";
+                        return;
+                    }
+                    var disc = discTypeEl.value === "fixed" ? (mrp - sell) : (((mrp - sell) / mrp) * 100);
+                    discEl.value = Math.max(0, disc).toFixed(2);
+                }
+
+                if (mrpEl) {
+                    mrpEl.addEventListener("input", function () {
+                        if (useSellingPrice) {
+                            syncDiscFromSell();
+                        } else {
+                            syncSellFromDisc();
+                        }
+                    });
+                }
+                if (discEl) {
+                    discEl.addEventListener("input", function () {
+                        useSellingPrice = false;
+                        syncSellFromDisc();
+                    });
+                }
+                if (discTypeEl) {
+                    discTypeEl.addEventListener("change", function () {
+                        if (useSellingPrice) {
+                            syncDiscFromSell();
+                        } else {
+                            syncSellFromDisc();
+                        }
+                    });
+                }
+                if (sellEl) {
+                    sellEl.addEventListener("input", function () {
+                        useSellingPrice = true;
+                        syncDiscFromSell();
+                    });
+                }
+
                 if (variantEl) {
                     variantEl.addEventListener("change", function () {
                         var opt = variantEl.options[variantEl.selectedIndex];
                         if (!opt) return;
+                        useSellingPrice = false;
                         mrpEl.value = opt.dataset.orig || "";
                         mrpEl.dataset.orig = mrpEl.value;
+                        sellEl.value = opt.dataset.sell || mrpEl.value;
+                        sellEl.dataset.orig = sellEl.value;
                         discEl.value = opt.dataset.disc || "0";
                         discEl.dataset.orig = discEl.value;
                         discTypeEl.value = opt.dataset.discType || "percentage";
@@ -168,7 +243,7 @@
                     });
                 }
 
-                [mrpEl, discEl, stockEl].forEach(function (inp) {
+                [mrpEl, sellEl, discEl, stockEl].forEach(function (inp) {
                     if (!inp) return;
                     inp.addEventListener("keydown", function (e) {
                         if (e.key === "Enter") {
@@ -180,7 +255,9 @@
 
                 if (cancelBtn) {
                     cancelBtn.addEventListener("click", function () {
+                        useSellingPrice = false;
                         mrpEl.value = mrpEl.dataset.orig || "";
+                        sellEl.value = sellEl.dataset.orig || "";
                         discEl.value = discEl.dataset.orig || "0";
                         discTypeEl.value = discTypeEl.dataset.orig || "percentage";
                         stockEl.value = stockEl.dataset.orig || "0";
@@ -194,6 +271,8 @@
                         setMsg("Saving...", false);
                         var payload = {
                             original_price: mrpEl.value,
+                            selling_price: sellEl ? sellEl.value : "",
+                            use_selling_price: useSellingPrice,
                             discount_value: discEl.value,
                             discount_type: discTypeEl.value,
                             stock: stockEl.value,
@@ -214,8 +293,11 @@
                                 setMsg(data.error || "Update failed.", true);
                                 return;
                             }
+                            useSellingPrice = false;
                             mrpEl.value = data.original_price;
                             mrpEl.dataset.orig = data.original_price;
+                            sellEl.value = data.price;
+                            sellEl.dataset.orig = data.price;
                             discEl.value = data.discount_value;
                             discEl.dataset.orig = data.discount_value;
                             discTypeEl.value = data.discount_type;
@@ -227,6 +309,7 @@
                                 var opt = variantEl.options[variantEl.selectedIndex];
                                 if (opt) {
                                     opt.dataset.orig = data.original_price;
+                                    opt.dataset.sell = data.price;
                                     opt.dataset.disc = data.discount_value;
                                     opt.dataset.discType = data.discount_type;
                                     opt.dataset.stock = String(data.stock);
