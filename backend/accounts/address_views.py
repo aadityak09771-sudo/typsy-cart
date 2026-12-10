@@ -339,25 +339,39 @@ def reverse_geocode_location(request):
 
 def _extract_geo_fields(display_name: str, addr: dict) -> dict:
     locality = (
-        addr.get("suburb")
-        or addr.get("neighbourhood")
+        addr.get("neighbourhood")
+        or addr.get("suburb")
         or addr.get("residential")
         or addr.get("quarter")
         or addr.get("road")
         or ""
     )
+    area = (
+        addr.get("suburb")
+        or addr.get("city_district")
+        or addr.get("county")
+        or addr.get("town")
+        or ""
+    )
+    if area and area.lower() == locality.lower():
+        area = ""
     road = addr.get("road") or ""
     house = addr.get("house_number") or ""
-    parts = [p for p in (house, road, locality) if p]
+    parts = [p for p in (house, road, locality, area) if p]
     dedup_parts = list(dict.fromkeys(parts))
     city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district") or ""
     state = addr.get("state") or ""
     raw_pin = re.sub(r"\D", "", str(addr.get("postcode") or ""))
     pincode = raw_pin[:6] if len(raw_pin) >= 6 else ""
+    readable_parts = list(dict.fromkeys(p for p in (locality, area, city, state) if p))
+    readable = ", ".join(readable_parts)
+    if pincode and readable:
+        readable = f"{readable} - {pincode}"
     return {
-        "display_name": str(display_name or "")[:240],
+        "display_name": str(readable or display_name or "")[:240],
         "address_line": ", ".join(dedup_parts)[:220],
         "locality": str(locality)[:120],
+        "area": str(area)[:120],
         "city": str(city)[:100],
         "state": str(state)[:100],
         "pincode": pincode,

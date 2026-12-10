@@ -1283,9 +1283,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const locAccountExtra = document.getElementById("tc-loc-account-extra");
     const locNewSavedBtn = document.getElementById("tc-loc-new-saved-btn");
 
-    const DEFAULT_KANPUR_LAT = 26.483057;
-    const DEFAULT_KANPUR_LNG = 80.288212;
+    const STORE_KANPUR_LAT = 26.483057;
+    const STORE_KANPUR_LNG = 80.288212;
     let locMap = null;
+    let storeMarker = null;
     let locMarker = null;
     let revGeoTimer = null;
     let cachedAddresses = [];
@@ -1334,12 +1335,25 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await fetch(`/api/location/reverse-geocode/?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`, {
                 credentials: "same-origin",
             });
-            if (!res.ok) return;
+            if (!res.ok) {
+                if (locResolvedBox && locResolvedText) {
+                    locResolvedText.textContent = "Address lookup unavailable — please enter your address manually below.";
+                    locResolvedBox.style.display = "block";
+                }
+                return;
+            }
             const data = await res.json();
             const addr = data && data.address ? data.address : {};
-            if (data.available && (addr.display_name || addr.address_line)) {
+            const readableParts = [addr.locality, addr.area, addr.city, addr.state].filter(Boolean);
+            const dedupParts = readableParts.filter((p, i) => readableParts.indexOf(p) === i);
+            let readable = dedupParts.join(", ");
+            if (addr.pincode && readable) {
+                readable += ` - ${addr.pincode}`;
+            }
+            const finalText = readable || addr.display_name || "";
+            if (data.available && (finalText || addr.address_line)) {
                 if (locResolvedBox && locResolvedText) {
-                    locResolvedText.textContent = addr.display_name || `${addr.address_line}, ${addr.city} ${addr.pincode}`;
+                    locResolvedText.textContent = finalText || addr.address_line;
                     locResolvedBox.style.display = "block";
                 }
                 if (locCityInput && addr.city && (overwriteFields || !locCityInput.value.trim())) {
@@ -1351,9 +1365,31 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (locAddrInput && addr.address_line && (overwriteFields || !locAddrInput.value.trim())) {
                     locAddrInput.value = addr.address_line;
                 }
+            } else if (locResolvedBox && locResolvedText) {
+                locResolvedText.textContent = "Coordinates pinned — address details unavailable, please fill in below.";
+                locResolvedBox.style.display = "block";
             }
         } catch (err) {
             console.warn("Reverse geocode fallback:", err);
+            if (locResolvedBox && locResolvedText) {
+                locResolvedText.textContent = "Coordinates pinned — address lookup unavailable, please fill in below.";
+                locResolvedBox.style.display = "block";
+            }
+        }
+    }
+
+    function ensureCustomerMarker(numLat, numLng) {
+        if (!locMap || typeof window.L === "undefined") return;
+        if (!locMarker) {
+            locMarker = window.L.marker([numLat, numLng], { draggable: true }).addTo(locMap);
+            locMarker.bindTooltip("Your Delivery Location", { direction: "top" });
+            locMarker.on("dragend", () => {
+                const pos = locMarker.getLatLng();
+                setModalCoordinates(pos.lat, pos.lng, true, true);
+                setLocStatus("Delivery pin updated. Review address details below and confirm.", "active");
+            });
+        } else {
+            locMarker.setLatLng([numLat, numLng]);
         }
     }
 
@@ -1365,8 +1401,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const fixedLng = numLng.toFixed(6);
         if (locLatInput) locLatInput.value = fixedLat;
         if (locLngInput) locLngInput.value = fixedLng;
-        if (locMap && locMarker) {
-            locMarker.setLatLng([numLat, numLng]);
+        if (locMap) {
+            ensureCustomerMarker(numLat, numLng);
             locMap.setView([numLat, numLng], Math.max(locMap.getZoom(), 15));
         }
         if (shouldReverseGeocode) {
@@ -1385,10 +1421,13 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         locMapEl.style.display = "block";
         if (locMapFallback) locMapFallback.style.display = "none";
-        const initLat = parseFloat(locLatInput?.value || "") || DEFAULT_KANPUR_LAT;
-        const initLng = parseFloat(locLngInput?.value || "") || DEFAULT_KANPUR_LNG;
+        const custLat = parseFloat(locLatInput?.value || "");
+        const custLng = parseFloat(locLngInput?.value || "");
+        const hasCustomerCoords = Number.isFinite(custLat) && Number.isFinite(custLng);
+        const viewLat = hasCustomerCoords ? custLat : STORE_KANPUR_LAT;
+        const viewLng = hasCustomerCoords ? custLng : STORE_KANPUR_LNG;
         if (!locMap) {
-            locMap = window.L.map(locMapEl).setView([initLat, initLng], 14);
+            locMap = window.L.map(locMapEl).setView([viewLat, viewLng], hasCustomerCoords ? 15 : 13);
             const tileUrl = window.TIPSYCART_MAP_TILE_URL || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
             const tileAttr = window.TIPSYCART_MAP_ATTRIBUTION || "&copy; OpenStreetMap contributors";
             const tileLayer = window.L.tileLayer(tileUrl, {
@@ -1399,19 +1438,26 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (locMapFallback) locMapFallback.style.display = "block";
             });
             tileLayer.addTo(locMap);
-            locMarker = window.L.marker([initLat, initLng], { draggable: true }).addTo(locMap);
-            locMarker.on("dragend", () => {
-                const pos = locMarker.getLatLng();
-                setModalCoordinates(pos.lat, pos.lng, true, true);
-                setLocStatus("Map pin updated. Review address details below and confirm.", "active");
-            });
+            storeMarker = window.L.circleMarker([STORE_KANPUR_LAT, STORE_KANPUR_LNG], {
+                radius: 7,
+                color: "#1E3A8A",
+                fillColor: "#F59E0B",
+                fillOpacity: 0.9,
+                weight: 2,
+            }).addTo(locMap);
+            storeMarker.bindTooltip("TipsyCart Store (Geeta Nagar)", { direction: "top" });
+            if (hasCustomerCoords) {
+                ensureCustomerMarker(custLat, custLng);
+            }
             locMap.on("click", (ev) => {
                 setModalCoordinates(ev.latlng.lat, ev.latlng.lng, true, true);
-                setLocStatus("Map pin moved. Review address details below and confirm.", "active");
+                setLocStatus("Delivery pin placed on map. Review address details below and confirm.", "active");
             });
         } else {
-            locMarker.setLatLng([initLat, initLng]);
-            locMap.setView([initLat, initLng], 14);
+            if (hasCustomerCoords) {
+                ensureCustomerMarker(custLat, custLng);
+            }
+            locMap.setView([viewLat, viewLng], hasCustomerCoords ? 15 : 13);
         }
         setTimeout(() => { if (locMap) locMap.invalidateSize(); }, 180);
     }
@@ -1452,6 +1498,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const FIRST_VISIT_LOC_KEY = "tc_location_selected_v1";
+    const SESSION_DISMISS_LOC_KEY = "tc_location_dismissed_session_v1";
     const locRestrictionBox = document.getElementById("tc-loc-restriction-box");
     const locRestrictionText = document.getElementById("tc-loc-restriction-text");
     const locChangeBtn = document.getElementById("tc-loc-change-btn");
@@ -1468,9 +1515,35 @@ document.addEventListener("DOMContentLoaded", () => {
         if (locRestrictionBox) locRestrictionBox.style.display = "none";
     }
 
-    function markLocationSelectedLocally(locObj) {
+    function getSavedLocalLocation() {
         try {
-            localStorage.setItem(FIRST_VISIT_LOC_KEY, JSON.stringify(locObj || { dismissed: true }));
+            const raw = localStorage.getItem(FIRST_VISIT_LOC_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || parsed.dismissed) return null;
+            const lat = Number(parsed.latitude);
+            const lng = Number(parsed.longitude);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            return parsed;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function markLocationSelectedLocally(locObj) {
+        if (!locObj || locObj.dismissed) return;
+        const lat = Number(locObj.latitude);
+        const lng = Number(locObj.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        try {
+            localStorage.setItem(FIRST_VISIT_LOC_KEY, JSON.stringify(locObj));
+            sessionStorage.removeItem(SESSION_DISMISS_LOC_KEY);
+        } catch (e) {}
+    }
+
+    function markLocationDismissedForSession() {
+        try {
+            sessionStorage.setItem(SESSION_DISMISS_LOC_KEY, "1");
         } catch (e) {}
     }
 
@@ -1496,13 +1569,13 @@ document.addEventListener("DOMContentLoaded", () => {
         if (locCloseBtn) {
             locCloseBtn.addEventListener("click", () => {
                 locModal.style.display = "none";
-                markLocationSelectedLocally({ dismissed: true });
+                markLocationDismissedForSession();
             });
         }
         locModal.addEventListener("click", (e) => {
             if (e.target === locModal) {
                 locModal.style.display = "none";
-                markLocationSelectedLocally({ dismissed: true });
+                markLocationDismissedForSession();
             }
         });
 
@@ -1511,12 +1584,42 @@ document.addEventListener("DOMContentLoaded", () => {
             const path = window.location.pathname || "/";
             const skipPaths = ["/accounts/", "/admin/", "/delivery/", "/staff/"];
             if (skipPaths.some(prefix => path.startsWith(prefix))) return;
+
             const hasServerPin = Boolean(window.TIPSYCART_SELECTED_LOCATION && window.TIPSYCART_SELECTED_LOCATION.pincode);
-            let hasSavedFlag = false;
+            const savedLoc = getSavedLocalLocation();
+            if (savedLoc && !hasServerPin) {
+                if (locLabelSpan && savedLoc.display) {
+                    locLabelSpan.textContent = savedLoc.display;
+                }
+                if (locLatInput && savedLoc.latitude) locLatInput.value = String(savedLoc.latitude);
+                if (locLngInput && savedLoc.longitude) locLngInput.value = String(savedLoc.longitude);
+                if (locCityInput && savedLoc.city) locCityInput.value = savedLoc.city;
+                if (locPinInput && savedLoc.pincode) locPinInput.value = savedLoc.pincode;
+                if (locAddrInput && savedLoc.address_line) locAddrInput.value = savedLoc.address_line;
+                fetch("/api/location/select/", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRFToken": getCookieValue("csrftoken"),
+                    },
+                    body: JSON.stringify({
+                        city: savedLoc.city || "Kanpur",
+                        state: savedLoc.state || "Uttar Pradesh",
+                        pincode: savedLoc.pincode || "",
+                        address_line: savedLoc.address_line || "",
+                        latitude: savedLoc.latitude,
+                        longitude: savedLoc.longitude,
+                    }),
+                }).catch(() => {});
+                return;
+            }
+
+            let dismissedSession = false;
             try {
-                hasSavedFlag = Boolean(localStorage.getItem(FIRST_VISIT_LOC_KEY));
+                dismissedSession = sessionStorage.getItem(SESSION_DISMISS_LOC_KEY) === "1";
             } catch (e) {}
-            if (!hasServerPin && !hasSavedFlag) {
+
+            if (!hasServerPin && !savedLoc && !dismissedSession) {
                 openLocationModal();
             }
         })();
@@ -1553,8 +1656,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     (pos) => {
                         locGpsBtn.disabled = false;
                         locGpsBtn.textContent = "🎯 Use Current Location";
+                        const accMeters = Number.isFinite(pos?.coords?.accuracy) ? Math.round(pos.coords.accuracy) : null;
                         setModalCoordinates(pos.coords.latitude, pos.coords.longitude, true, true);
-                        setLocStatus("Location pinned on map! Adjust pin or address if needed, then confirm.", "active");
+                        const accText = accMeters !== null ? ` (±${accMeters} m accuracy)` : "";
+                        setLocStatus(`📍 GPS detected${accText}! Adjust pin or address if needed, then confirm.`, "active");
                     },
                     (err) => {
                         locGpsBtn.disabled = false;
@@ -1569,7 +1674,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         }
                         setLocStatus(msg, "error");
                     },
-                    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+                    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
                 );
             });
         }
