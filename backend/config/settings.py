@@ -406,20 +406,14 @@ GEOCODING_PROVIDER = os.getenv("GEOCODING_PROVIDER", "nominatim").strip().lower(
 GEOCODING_API_KEY = os.getenv("GEOCODING_API_KEY", "").strip()
 GEOCODING_USER_AGENT = os.getenv("GEOCODING_USER_AGENT", "TipsyCart/1.0 (+https://tipsycart.in)")
 
-# AUTOMATIC NEARBY DRIVER DISPATCH (ENV-DRIVEN; NO HARDCODED COORDINATES)
-STORE_LATITUDE = os.getenv("STORE_LATITUDE", "").strip() or None
-STORE_LONGITUDE = os.getenv("STORE_LONGITUDE", "").strip() or None
+# STORE LOCATION & 10 KM KANPUR GEOFENCING (ENV-CONFIGURABLE)
+STORE_LATITUDE = os.getenv("STORE_LATITUDE", "26.483057").strip() or "26.483057"
+STORE_LONGITUDE = os.getenv("STORE_LONGITUDE", "80.288212").strip() or "80.288212"
+DELIVERY_RADIUS_KM = float(os.getenv("DELIVERY_RADIUS_KM", "10"))
 DRIVER_DISPATCH_RADIUS_KM = float(os.getenv("DRIVER_DISPATCH_RADIUS_KM", "5.0"))
 DRIVER_DISPATCH_TIMEOUT_SECONDS = int(os.getenv("DRIVER_DISPATCH_TIMEOUT_SECONDS", "120"))
 
-# KANPUR-ONLY DELIVERY SERVICEABILITY (ENV-DRIVEN; NO INVENTED PIN CODES)
-# Set APPROVED_KANPUR_PINCODES="208001,208002,..." in environment to enforce the allowlist.
-APPROVED_KANPUR_PINCODES = tuple(
-    p.strip()
-    for p in os.getenv("APPROVED_KANPUR_PINCODES", "").split(",")
-    if p.strip()
-)
 KANPUR_DELIVERY_RESTRICTION_ACTIVE = os.getenv(
     "KANPUR_DELIVERY_RESTRICTION_ACTIVE",
-    "true" if APPROVED_KANPUR_PINCODES else "false",
+    "true",
 ).strip().lower() in ("1", "true", "yes")

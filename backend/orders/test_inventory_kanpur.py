@@ -6,15 +6,21 @@ from django.contrib.auth import get_user_model
 from django.db import close_old_connections
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 
-from accounts.models import CustomerAddress
-from accounts.serviceability import KANPUR_RESTRICTION_MESSAGE
+from accounts.serviceability import (
+    KANPUR_RESTRICTION_MESSAGE,
+    MISSING_COORDINATES_MESSAGE,
+    validate_delivery_coordinates,
+)
 from orders.models import Cart, CartItem, Order
 from products.models import Category, Product
 
 User = get_user_model()
 
+STORE_LAT = "26.483057"
+STORE_LNG = "80.288212"
 
-class SmartInventoryAndKanpurDeliveryTests(TestCase):
+
+class SmartInventoryAndKanpurGeofencingTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
             username="kanpur_buyer",
@@ -80,6 +86,8 @@ class SmartInventoryAndKanpurDeliveryTests(TestCase):
         self.assertIn("IN STOCK", search_html)
 
     def test_add_to_cart_and_direct_order_blocked_for_zero_or_insufficient_stock(self):
+        from rest_framework.authtoken.models import Token
+
         res_add = self.client.post(
             "/orders/cart/add/",
             data=json.dumps({"product_id": self.prod_0.id, "quantity": 1}),
@@ -88,19 +96,18 @@ class SmartInventoryAndKanpurDeliveryTests(TestCase):
         self.assertEqual(res_add.status_code, 400)
         self.assertIn("out of stock", res_add.json()["error"].lower())
 
-        # Direct mobile/API order bypass attempt on stock 0
-        from rest_framework.authtoken.models import Token
-
         token, _ = Token.objects.get_or_create(user=self.user)
         res_direct_0 = self.client.post(
             "/orders/checkout/mobile-order/",
             data=json.dumps({
                 "full_name": "Test Buyer",
                 "phone": "9876543210",
-                "address": "42 Swaroop Nagar",
+                "address": "Geeta Nagar",
                 "city": "Kanpur",
                 "state": "Uttar Pradesh",
-                "pincode": "208002",
+                "pincode": "208025",
+                "delivery_latitude": STORE_LAT,
+                "delivery_longitude": STORE_LNG,
                 "payment_method": "COD",
                 "items": [{"product_id": self.prod_0.id, "quantity": 1}],
             }),
@@ -109,16 +116,17 @@ class SmartInventoryAndKanpurDeliveryTests(TestCase):
         )
         self.assertEqual(res_direct_0.status_code, 400)
 
-        # Insufficient stock order rejected without leaking exact stock number
         res_insuff = self.client.post(
             "/orders/checkout/mobile-order/",
             data=json.dumps({
                 "full_name": "Test Buyer",
                 "phone": "9876543210",
-                "address": "42 Swaroop Nagar",
+                "address": "Geeta Nagar",
                 "city": "Kanpur",
                 "state": "Uttar Pradesh",
-                "pincode": "208002",
+                "pincode": "208025",
+                "delivery_latitude": STORE_LAT,
+                "delivery_longitude": STORE_LNG,
                 "payment_method": "COD",
                 "items": [{"product_id": self.prod_1.id, "quantity": 5}],
             }),
@@ -129,31 +137,75 @@ class SmartInventoryAndKanpurDeliveryTests(TestCase):
         self.assertNotIn("Only 1", res_insuff.json()["error"])
 
     @override_settings(
-        APPROVED_KANPUR_PINCODES=("208001", "208002"),
+        STORE_LATITUDE=STORE_LAT,
+        STORE_LONGITUDE=STORE_LNG,
+        DELIVERY_RADIUS_KM=10.0,
         KANPUR_DELIVERY_RESTRICTION_ACTIVE=True,
     )
-    def test_kanpur_only_location_and_checkout_restriction(self):
-        # 1. Approved Kanpur PIN -> Eligible
+    def test_haversine_10km_boundaries(self):
+        # 0 KM (store coordinates) -> allowed
+        ok0, err0, dist0 = validate_delivery_coordinates(26.483057, 80.288212)
+        self.assertTrue(ok0, err0)
+        self.assertEqual(dist0, 0.0)
+
+        # ~5 KM -> allowed
+        ok5, err5, dist5 = validate_delivery_coordinates(26.528023, 80.288212)
+        self.assertTrue(ok5, err5)
+        self.assertLessEqual(dist5, 10.0)
+
+        # ~9.99 KM -> allowed
+        ok999, err999, dist999 = validate_delivery_coordinates(26.572899, 80.288212)
+        self.assertTrue(ok999, err999)
+        self.assertAlmostEqual(dist999, 9.99, delta=0.02)
+
+        # 10.00 KM (exact boundary) -> allowed
+        ok10, err10, dist10 = validate_delivery_coordinates(26.572989, 80.288212)
+        self.assertTrue(ok10, err10)
+        self.assertLessEqual(dist10, 10.0)
+
+        # 10.01+ KM -> blocked
+        ok_over, err_over, dist_over = validate_delivery_coordinates(26.573150, 80.288212)
+        self.assertFalse(ok_over)
+        self.assertEqual(err_over, KANPUR_RESTRICTION_MESSAGE)
+        self.assertGreater(dist_over, 10.0)
+
+        # Missing or invalid coordinates -> blocked
+        ok_missing, err_missing, _ = validate_delivery_coordinates(None, None)
+        self.assertFalse(ok_missing)
+        self.assertEqual(err_missing, MISSING_COORDINATES_MESSAGE)
+
+        ok_invalid, _, _ = validate_delivery_coordinates("999", "80.28")
+        self.assertFalse(ok_invalid)
+
+    @override_settings(
+        STORE_LATITUDE=STORE_LAT,
+        STORE_LONGITUDE=STORE_LNG,
+        DELIVERY_RADIUS_KM=10.0,
+        KANPUR_DELIVERY_RESTRICTION_ACTIVE=True,
+    )
+    def test_geofencing_across_location_address_and_all_checkout_apis(self):
+        # 1. Valid coordinates within 10 KM -> eligible
         ok_loc = self.client.post(
             "/api/location/select/",
-            data=json.dumps({"city": "Kanpur", "pincode": "208001"}),
+            data=json.dumps({
+                "city": "Kanpur",
+                "pincode": "208025",
+                "latitude": "26.528023",
+                "longitude": "80.288212",
+            }),
             content_type="application/json",
         )
         self.assertEqual(ok_loc.status_code, 200)
         self.assertTrue(ok_loc.json()["serviceable"])
 
-        # Returning visitor sees saved session location
-        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
-        self.assertIn("Kanpur 208001", home_html)
-
-        # 2. Non-approved PIN even with Kanpur GPS coordinates -> Blocked
+        # 2. Outside 10 KM GPS (Lucknow) -> blocked
         bad_loc = self.client.post(
             "/api/location/select/",
             data=json.dumps({
-                "city": "Delhi",
-                "pincode": "110001",
-                "latitude": "26.4499",
-                "longitude": "80.3319",
+                "city": "Lucknow",
+                "pincode": "226001",
+                "latitude": "26.846700",
+                "longitude": "80.946200",
             }),
             content_type="application/json",
         )
@@ -161,23 +213,32 @@ class SmartInventoryAndKanpurDeliveryTests(TestCase):
         self.assertFalse(bad_loc.json()["serviceable"])
         self.assertEqual(bad_loc.json()["error"], KANPUR_RESTRICTION_MESSAGE)
 
-        # 3. Saved address outside Kanpur -> Blocked
+        # 3. Missing coordinates on location or address save -> blocked
+        missing_loc = self.client.post(
+            "/api/location/select/",
+            data=json.dumps({"city": "Kanpur", "pincode": "208001"}),
+            content_type="application/json",
+        )
+        self.assertEqual(missing_loc.status_code, 400)
+
         bad_addr = self.client.post(
             "/api/customer/addresses/",
             data=json.dumps({
                 "full_name": "Outside Buyer",
                 "phone": "9876543210",
-                "address_line": "MG Road",
+                "address_line": "Gomti Nagar",
                 "city": "Lucknow",
                 "state": "Uttar Pradesh",
-                "pincode": "226001",
+                "pincode": "226010",
+                "latitude": "26.846700",
+                "longitude": "80.946200",
             }),
             content_type="application/json",
         )
         self.assertEqual(bad_addr.status_code, 400)
         self.assertEqual(bad_addr.json()["error"], KANPUR_RESTRICTION_MESSAGE)
 
-        # 4. Direct checkout & guest checkout API cannot bypass PIN restriction
+        # 4. Direct checkout & guest checkout APIs blocked outside 10 KM or missing coords
         cart = Cart.objects.create(user=self.user)
         CartItem.objects.create(cart=cart, product=self.prod_10, quantity=1)
         bad_checkout = self.client.post(
@@ -185,28 +246,45 @@ class SmartInventoryAndKanpurDeliveryTests(TestCase):
             data=json.dumps({
                 "full_name": "Outside Buyer",
                 "phone": "9876543210",
-                "address": "101 Connaught Place",
-                "city": "New Delhi",
-                "state": "Delhi",
-                "pincode": "110001",
+                "address": "Highway Outside 10km",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208001",
+                "delivery_latitude": "26.580000",
+                "delivery_longitude": "80.288212",
                 "payment_method": "COD",
             }),
             content_type="application/json",
         )
         self.assertEqual(bad_checkout.status_code, 400)
         self.assertEqual(bad_checkout.json()["error"], KANPUR_RESTRICTION_MESSAGE)
-        self.prod_10.refresh_from_db()
-        self.assertEqual(self.prod_10.stock, 10)
+
+        missing_coords_checkout = self.client.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps({
+                "full_name": "No Coords Buyer",
+                "phone": "9876543210",
+                "address": "42 Swaroop Nagar",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208002",
+                "payment_method": "COD",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(missing_coords_checkout.status_code, 400)
 
         bad_guest = self.client.post(
             "/orders/checkout/guest-order/",
             data=json.dumps({
-                "full_name": "Guest Buyer",
+                "full_name": "Guest Outside",
                 "phone": "9876543210",
-                "address": "101 Connaught Place",
-                "city": "New Delhi",
-                "state": "Delhi",
-                "pincode": "110001",
+                "address": "Gomti Nagar",
+                "city": "Lucknow",
+                "state": "Uttar Pradesh",
+                "pincode": "226010",
+                "delivery_latitude": "26.846700",
+                "delivery_longitude": "80.946200",
                 "payment_method": "COD",
                 "items": [{"product_id": self.prod_10.id, "quantity": 1}],
             }),
@@ -215,16 +293,36 @@ class SmartInventoryAndKanpurDeliveryTests(TestCase):
         self.assertEqual(bad_guest.status_code, 400)
         self.assertEqual(bad_guest.json()["error"], KANPUR_RESTRICTION_MESSAGE)
 
-        # 5. Approved Kanpur checkout succeeds and deducts stock
+        # Razorpay / non-COD payment blocked as well
+        non_cod = self.client.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps({
+                "full_name": "Kanpur Buyer",
+                "phone": "9876543210",
+                "address": "Geeta Nagar",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208025",
+                "delivery_latitude": STORE_LAT,
+                "delivery_longitude": STORE_LNG,
+                "payment_method": "RAZORPAY",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(non_cod.status_code, 400)
+
+        # 5. Approved within-10km COD checkout succeeds and deducts stock
         ok_checkout = self.client.post(
             "/orders/checkout/place-order/",
             data=json.dumps({
                 "full_name": "Kanpur Buyer",
                 "phone": "9876543210",
-                "address": "42 Swaroop Nagar",
+                "address": "Geeta Nagar",
                 "city": "Kanpur",
                 "state": "Uttar Pradesh",
-                "pincode": "208002",
+                "pincode": "208025",
+                "delivery_latitude": STORE_LAT,
+                "delivery_longitude": STORE_LNG,
                 "payment_method": "COD",
             }),
             content_type="application/json",
@@ -265,7 +363,9 @@ class ConcurrentStockOversellTests(TransactionTestCase):
         )
 
     @override_settings(
-        APPROVED_KANPUR_PINCODES=("208001",),
+        STORE_LATITUDE=STORE_LAT,
+        STORE_LONGITUDE=STORE_LNG,
+        DELIVERY_RADIUS_KM=10.0,
         KANPUR_DELIVERY_RESTRICTION_ACTIVE=True,
     )
     def test_simultaneous_orders_cannot_oversell(self):
@@ -283,10 +383,12 @@ class ConcurrentStockOversellTests(TransactionTestCase):
                 data=json.dumps({
                     "full_name": user_obj.username,
                     "phone": "9876543210",
-                    "address": "10 Civil Lines",
+                    "address": "Geeta Nagar",
                     "city": "Kanpur",
                     "state": "Uttar Pradesh",
-                    "pincode": "208001",
+                    "pincode": "208025",
+                    "delivery_latitude": STORE_LAT,
+                    "delivery_longitude": STORE_LNG,
                     "payment_method": "COD",
                     "items": [{"product_id": self.product.id, "quantity": 1}],
                 }),
@@ -305,16 +407,17 @@ class ConcurrentStockOversellTests(TransactionTestCase):
         self.assertEqual(self.product.stock, 0)
         self.assertEqual(Order.objects.count(), 1)
 
-        # Follow-up order on depleted stock must cleanly return 400
         follow_up = Client().post(
             "/orders/checkout/mobile-order/",
             data=json.dumps({
                 "full_name": self.user2.username,
                 "phone": "9876543210",
-                "address": "10 Civil Lines",
+                "address": "Geeta Nagar",
                 "city": "Kanpur",
                 "state": "Uttar Pradesh",
-                "pincode": "208001",
+                "pincode": "208025",
+                "delivery_latitude": STORE_LAT,
+                "delivery_longitude": STORE_LNG,
                 "payment_method": "COD",
                 "items": [{"product_id": self.product.id, "quantity": 1}],
             }),

@@ -1,37 +1,73 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
+
+from accounts.models import validate_lat_lng_pair
+from delivery.tracking_service import haversine_km
 
 KANPUR_RESTRICTION_MESSAGE = (
     "Sorry! TipsyCart currently delivers only in selected areas of Kanpur."
 )
+MISSING_COORDINATES_MESSAGE = (
+    "Please pin your delivery location on the map or share GPS so we can verify 10 km Kanpur delivery eligibility."
+)
 
 
-def get_approved_kanpur_pincodes():
-    """Return the configured set of approved Kanpur 6-digit PIN codes."""
-    raw = getattr(settings, "APPROVED_KANPUR_PINCODES", ()) or ()
-    return {str(pin).strip() for pin in raw if str(pin).strip()}
+def get_store_coordinates():
+    """Return configured (latitude, longitude) floats for the store, or None if invalid/unset."""
+    raw_lat = getattr(settings, "STORE_LATITUDE", None)
+    raw_lng = getattr(settings, "STORE_LONGITUDE", None)
+    try:
+        lat, lng = validate_lat_lng_pair(raw_lat, raw_lng)
+    except ValidationError:
+        return None
+    if lat is None or lng is None:
+        return None
+    return float(lat), float(lng)
+
+
+def get_delivery_radius_km():
+    """Return configured delivery radius in kilometers (default 10.0 km)."""
+    try:
+        radius = float(getattr(settings, "DELIVERY_RADIUS_KM", 10.0))
+    except (TypeError, ValueError):
+        radius = 10.0
+    return max(0.0, radius)
 
 
 def is_delivery_restriction_active():
-    """Return True when the Kanpur PIN-code allowlist restriction is active."""
-    active = bool(getattr(settings, "KANPUR_DELIVERY_RESTRICTION_ACTIVE", False))
-    return active and bool(get_approved_kanpur_pincodes())
+    """Return True when Kanpur 10 km geofencing is active."""
+    return bool(getattr(settings, "KANPUR_DELIVERY_RESTRICTION_ACTIVE", True))
 
 
-def is_pincode_serviceable(pincode, city=""):
+def validate_delivery_coordinates(latitude, longitude):
     """
-    Validate whether a 6-digit PIN code is eligible for Kanpur delivery.
+    Validate customer delivery coordinates against the configured store radius using Haversine distance.
 
-    Returns (True, "") when eligible, or (False, KANPUR_RESTRICTION_MESSAGE) when blocked.
-    GPS coordinates alone never bypass this server-side PIN-code check.
+    Returns (is_eligible: bool, error_message: str, distance_km: float | None).
+    Never invents or approximates coordinates when missing or invalid.
     """
-    clean_pin = str(pincode or "").strip()
-    if not clean_pin.isdigit() or len(clean_pin) != 6:
-        return False, "Enter a valid 6-digit PIN code."
+    try:
+        lat, lng = validate_lat_lng_pair(latitude, longitude)
+    except ValidationError as exc:
+        if not is_delivery_restriction_active():
+            return True, "", None
+        return False, exc.messages[0], None
 
-    if not is_delivery_restriction_active():
-        return True, ""
+    store_coords = get_store_coordinates()
+    if lat is None or lng is None:
+        if not is_delivery_restriction_active():
+            return True, "", None
+        return False, MISSING_COORDINATES_MESSAGE, None
 
-    if clean_pin not in get_approved_kanpur_pincodes():
-        return False, KANPUR_RESTRICTION_MESSAGE
+    if store_coords is None:
+        if not is_delivery_restriction_active():
+            return True, "", None
+        return False, KANPUR_RESTRICTION_MESSAGE, None
 
-    return True, ""
+    dist_km = haversine_km(store_coords[0], store_coords[1], float(lat), float(lng))
+    rounded_km = round(dist_km, 2)
+
+    if is_delivery_restriction_active() and dist_km > get_delivery_radius_km():
+        return False, KANPUR_RESTRICTION_MESSAGE, rounded_km
+
+    return True, "", rounded_km

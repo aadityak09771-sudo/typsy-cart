@@ -1283,8 +1283,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const locAccountExtra = document.getElementById("tc-loc-account-extra");
     const locNewSavedBtn = document.getElementById("tc-loc-new-saved-btn");
 
-    const DEFAULT_KANPUR_LAT = 26.4499;
-    const DEFAULT_KANPUR_LNG = 80.3319;
+    const DEFAULT_KANPUR_LAT = 26.483057;
+    const DEFAULT_KANPUR_LNG = 80.288212;
     let locMap = null;
     let locMarker = null;
     let revGeoTimer = null;
@@ -1677,6 +1677,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }
                 const hasPin = Boolean((locLatInput?.value || "").trim() && (locLngInput?.value || "").trim());
+                if (!hasPin) {
+                    setLocStatus("Please click Use Current Location or tap/drag the pin on the map to verify 10 km Kanpur delivery eligibility.", "error");
+                    return;
+                }
                 const nearText = landmarkVal ? (/^near\s+/i.test(landmarkVal) ? landmarkVal : `Near ${landmarkVal}`) : "";
                 if (locConfirmSummary) {
                     locConfirmSummary.innerHTML =

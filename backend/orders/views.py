@@ -54,7 +54,7 @@ def get_cart_count(cart):
     return sum(item.quantity for item in cart.items.all())
 
 
-def validate_delivery_details(data):
+def validate_delivery_details(data, *, require_coordinates=True):
     """Validate delivery fields shared by checkout endpoints."""
     fields = (
         "full_name",
@@ -97,12 +97,6 @@ def validate_delivery_details(data):
     if not re.fullmatch(r"[0-9]{6}", values["pincode"]):
         return None, "Enter a valid 6-digit PIN code."
 
-    from accounts.serviceability import is_pincode_serviceable
-
-    ok, err_msg = is_pincode_serviceable(values["pincode"], values.get("city", ""))
-    if not ok:
-        return None, err_msg
-
     raw_lat = data.get("delivery_latitude") if "delivery_latitude" in data else data.get("latitude")
     raw_lng = data.get("delivery_longitude") if "delivery_longitude" in data else data.get("longitude")
     if raw_lat not in (None, "") or raw_lng not in (None, ""):
@@ -114,6 +108,16 @@ def validate_delivery_details(data):
             return None, exc.messages[0]
         values["delivery_latitude"] = lat
         values["delivery_longitude"] = lng
+
+    if require_coordinates:
+        from accounts.serviceability import validate_delivery_coordinates
+
+        ok, err_msg, _ = validate_delivery_coordinates(
+            values.get("delivery_latitude"),
+            values.get("delivery_longitude"),
+        )
+        if not ok:
+            return None, err_msg
 
     return values, None
 
@@ -735,7 +739,7 @@ def place_order(request):
             status=400,
         )
 
-    delivery, error = validate_delivery_details(data)
+    delivery, error = validate_delivery_details(data, require_coordinates=False)
 
     if error:
         return JsonResponse({"error": error}, status=400)
@@ -750,6 +754,15 @@ def place_order(request):
         if "delivery_latitude" not in delivery and addr_obj.latitude is not None and addr_obj.longitude is not None:
             delivery["delivery_latitude"] = addr_obj.latitude
             delivery["delivery_longitude"] = addr_obj.longitude
+
+    from accounts.serviceability import validate_delivery_coordinates
+
+    ok, err_msg, _ = validate_delivery_coordinates(
+        delivery.get("delivery_latitude"),
+        delivery.get("delivery_longitude"),
+    )
+    if not ok:
+        return JsonResponse({"error": err_msg}, status=400)
 
     raw_coupon_input = data.get("coupon_codes") if "coupon_codes" in data else data.get("coupon_code", "")
     if has_non_empty_coupon_input(raw_coupon_input):
@@ -979,7 +992,7 @@ def mobile_place_order(request):
             status=400,
         )
 
-    delivery, error = validate_delivery_details(data)
+    delivery, error = validate_delivery_details(data, require_coordinates=False)
 
     if error:
         return JsonResponse({"error": error}, status=400)
@@ -994,6 +1007,15 @@ def mobile_place_order(request):
         if "delivery_latitude" not in delivery and addr_obj.latitude is not None and addr_obj.longitude is not None:
             delivery["delivery_latitude"] = addr_obj.latitude
             delivery["delivery_longitude"] = addr_obj.longitude
+
+    from accounts.serviceability import validate_delivery_coordinates
+
+    ok, err_msg, _ = validate_delivery_coordinates(
+        delivery.get("delivery_latitude"),
+        delivery.get("delivery_longitude"),
+    )
+    if not ok:
+        return JsonResponse({"error": err_msg}, status=400)
 
     requested_items, error = validate_mobile_order_items(
         data.get("items")
@@ -1187,7 +1209,7 @@ def guest_place_order(request):
             status=400,
         )
 
-    delivery, error = validate_delivery_details(data)
+    delivery, error = validate_delivery_details(data, require_coordinates=False)
 
     if error:
         return JsonResponse({"error": error}, status=400)
@@ -1202,6 +1224,15 @@ def guest_place_order(request):
         if "delivery_latitude" not in delivery and addr_obj.latitude is not None and addr_obj.longitude is not None:
             delivery["delivery_latitude"] = addr_obj.latitude
             delivery["delivery_longitude"] = addr_obj.longitude
+
+    from accounts.serviceability import validate_delivery_coordinates
+
+    ok, err_msg, _ = validate_delivery_coordinates(
+        delivery.get("delivery_latitude"),
+        delivery.get("delivery_longitude"),
+    )
+    if not ok:
+        return JsonResponse({"error": err_msg}, status=400)
 
     requested_items, error = validate_mobile_order_items(
         data.get("items")

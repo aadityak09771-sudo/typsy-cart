@@ -106,9 +106,18 @@ def guest_place_order(request):
             status=400,
         )
 
-    from accounts.serviceability import is_pincode_serviceable
+    from accounts.models import validate_lat_lng_pair
+    from accounts.serviceability import validate_delivery_coordinates
+    from django.core.exceptions import ValidationError
 
-    ok, err_msg = is_pincode_serviceable(pincode, city)
+    raw_lat = data.get("delivery_latitude") if "delivery_latitude" in data else data.get("latitude")
+    raw_lng = data.get("delivery_longitude") if "delivery_longitude" in data else data.get("longitude")
+    try:
+        delivery_lat, delivery_lng = validate_lat_lng_pair(raw_lat, raw_lng)
+    except ValidationError as exc:
+        return JsonResponse({"success": False, "message": exc.messages[0]}, status=400)
+
+    ok, err_msg, _ = validate_delivery_coordinates(delivery_lat, delivery_lng)
     if not ok:
         return JsonResponse(
             {"success": False, "message": err_msg},
@@ -250,6 +259,8 @@ def guest_place_order(request):
                 city=city,
                 state=state,
                 pincode=pincode,
+                delivery_latitude=delivery_lat,
+                delivery_longitude=delivery_lng,
                 total_amount=total_amount,
                 payment_method=payment_method,
                 status="Pending",
