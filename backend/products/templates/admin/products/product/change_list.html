@@ -18,105 +18,144 @@
 {% block extrahead %}
     {{ block.super }}
     <style>
-        .tc-qe-box {
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            min-width: 210px;
-            max-width: 240px;
-            padding: 7px 8px;
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            background: #f8fafc;
-            box-sizing: border-box;
+        #changelist table tbody td.field-quick_edit_panel {
+            white-space: nowrap !important;
+            vertical-align: middle !important;
         }
-        .tc-qe-variant {
-            width: 100% !important;
-            max-width: 100% !important;
-            font-size: 11px;
-            padding: 3px 6px;
-            border-radius: 5px;
-            border: 1px solid #cbd5e1;
-            background: #ffffff;
-            box-sizing: border-box;
+        #changelist .tc-qe-box {
+            display: inline-flex !important;
+            flex-direction: row !important;
+            align-items: flex-end !important;
+            flex-wrap: nowrap !important;
+            gap: 6px !important;
+            padding: 6px 8px !important;
+            border: 1px solid #e2e8f0 !important;
+            border-radius: 8px !important;
+            background: #f8fafc !important;
+            box-sizing: border-box !important;
+            width: max-content !important;
         }
-        .tc-qe-inputs {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 6px;
+        #changelist .tc-qe-variant {
+            width: 96px !important;
+            min-width: 84px !important;
+            max-width: 115px !important;
+            height: 28px !important;
+            font-size: 11px !important;
+            padding: 2px 5px !important;
+            margin: 0 !important;
+            border-radius: 5px !important;
+            border: 1px solid #cbd5e1 !important;
+            background: #ffffff !important;
+            box-sizing: border-box !important;
+            flex-shrink: 0 !important;
         }
-        .tc-qe-inputs label {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-            font-size: 10px;
-            font-weight: 700;
-            color: #475569;
-            margin: 0;
-            min-width: 0;
+        #changelist .tc-qe-inputs {
+            display: inline-flex !important;
+            flex-direction: row !important;
+            align-items: flex-end !important;
+            flex-wrap: nowrap !important;
+            gap: 6px !important;
+            margin: 0 !important;
         }
-        .tc-qe-inputs input[type="number"] {
-            width: 100% !important;
+        #changelist .tc-qe-inputs label {
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: flex-start !important;
+            float: none !important;
+            width: auto !important;
             min-width: 0 !important;
-            padding: 3px 5px !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            gap: 2px !important;
+            font-size: 10px !important;
+            font-weight: 700 !important;
+            line-height: 1.1 !important;
+            color: #475569 !important;
+        }
+        #changelist .tc-qe-inputs input[type="number"] {
+            width: 64px !important;
+            min-width: 64px !important;
+            max-width: 64px !important;
+            height: 28px !important;
+            padding: 3px 6px !important;
+            margin: 0 !important;
             font-size: 12px !important;
+            line-height: 1.2 !important;
             border: 1px solid #cbd5e1 !important;
             border-radius: 5px !important;
             background: #ffffff !important;
             box-sizing: border-box !important;
         }
-        .tc-qe-disc-row {
-            display: flex;
-            align-items: center;
-            gap: 3px;
-            min-width: 0;
+        #changelist .tc-qe-inputs input.tc-qe-disc {
+            width: 54px !important;
+            min-width: 54px !important;
+            max-width: 54px !important;
         }
-        .tc-qe-disc-row input.tc-qe-disc {
-            flex: 1 1 0;
-            min-width: 0 !important;
+        #changelist .tc-qe-inputs input.tc-qe-stock {
+            width: 50px !important;
+            min-width: 50px !important;
+            max-width: 50px !important;
         }
-        .tc-qe-disc-type {
-            flex-shrink: 0;
-            width: 38px !important;
-            padding: 2px 2px !important;
+        #changelist .tc-qe-disc-row {
+            display: inline-flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            gap: 3px !important;
+            flex-wrap: nowrap !important;
+        }
+        #changelist .tc-qe-disc-type {
+            flex-shrink: 0 !important;
+            width: 40px !important;
+            min-width: 40px !important;
+            height: 28px !important;
+            padding: 2px 3px !important;
+            margin: 0 !important;
             font-size: 11px !important;
             border: 1px solid #cbd5e1 !important;
             border-radius: 5px !important;
             background: #ffffff !important;
-            height: 25px;
-            box-sizing: border-box;
+            box-sizing: border-box !important;
         }
-        .tc-qe-actions {
-            display: flex;
-            align-items: center;
-            gap: 5px;
-            flex-wrap: wrap;
+        #changelist .tc-qe-actions {
+            display: inline-flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            gap: 4px !important;
+            flex-wrap: nowrap !important;
+            margin: 0 !important;
         }
-        .tc-qe-save.button {
+        #changelist .tc-qe-save.button {
             background: #15803d !important;
             color: #ffffff !important;
             border: none !important;
-            padding: 3px 9px !important;
+            height: 28px !important;
+            padding: 0 10px !important;
+            margin: 0 !important;
             font-size: 11px !important;
             font-weight: 700 !important;
             border-radius: 5px !important;
             cursor: pointer;
+            line-height: 28px !important;
         }
-        .tc-qe-cancel.button {
+        #changelist .tc-qe-cancel.button {
             background: #e2e8f0 !important;
             color: #334155 !important;
             border: none !important;
-            padding: 3px 8px !important;
+            height: 28px !important;
+            padding: 0 9px !important;
+            margin: 0 !important;
             font-size: 11px !important;
             border-radius: 5px !important;
             cursor: pointer;
+            line-height: 28px !important;
         }
-        .tc-qe-msg {
+        #changelist .tc-qe-msg {
             font-size: 11px;
             font-weight: 700;
+            white-space: nowrap;
         }
-        .tc-qe-msg.ok { color: #15803d; }
-        .tc-qe-msg.err { color: #b91c1c; }
+        #changelist .tc-qe-msg.ok { color: #15803d; }
+        #changelist .tc-qe-msg.err { color: #b91c1c; }
     </style>
 {% endblock %}
 
