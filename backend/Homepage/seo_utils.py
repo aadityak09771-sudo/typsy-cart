@@ -1,6 +1,7 @@
 import json
 import re
 from decimal import Decimal
+from urllib.parse import quote
 from django.conf import settings
 from django.utils.safestring import mark_safe
 
@@ -121,8 +122,71 @@ def format_unit_label(unit_value, unit):
     return " ".join(part for part in (val_str, unit_str) if part)
 
 
+def _abs_url(url, base_url):
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    return raw if raw.startswith("http") else f"{base_url}{raw if raw.startswith('/') else '/' + raw}"
+
+
+def _build_offer_dict(
+    *,
+    url,
+    price,
+    original_price=None,
+    availability_url="https://schema.org/InStock",
+    base_url="https://tipsycart.in",
+    sku=None,
+    name=None,
+    image=None,
+):
+    offer = {
+        "@type": "Offer",
+        "url": url,
+        "priceCurrency": "INR",
+        "price": f"{Decimal(str(price)):.2f}",
+        "itemCondition": "https://schema.org/NewCondition",
+        "availability": availability_url,
+        "seller": {"@id": f"{base_url}/#organization"},
+        "hasMerchantReturnPolicy": {"@id": f"{base_url}/#return-policy"},
+    }
+    if sku:
+        offer["sku"] = str(sku)
+    if name:
+        offer["name"] = str(name)
+    if image:
+        offer["image"] = image
+    if original_price is not None:
+        try:
+            orig_dec = Decimal(str(original_price))
+            price_dec = Decimal(str(price))
+            if orig_dec > price_dec:
+                offer["priceSpecification"] = {
+                    "@type": "UnitPriceSpecification",
+                    "priceType": "https://schema.org/StrikethroughPrice",
+                    "price": f"{orig_dec:.2f}",
+                    "priceCurrency": "INR",
+                }
+        except Exception:
+            pass
+    return offer
+
+
 def build_global_schema(base_url):
     """Build OnlineStore + WebSite JSON-LD using verified TipsyCart business facts only."""
+    try:
+        store_lat = float(getattr(settings, "STORE_LATITUDE", "26.483057"))
+    except (TypeError, ValueError):
+        store_lat = 26.483057
+    try:
+        store_lng = float(getattr(settings, "STORE_LONGITUDE", "80.288212"))
+    except (TypeError, ValueError):
+        store_lng = 80.288212
+    try:
+        radius_meters = str(int(float(getattr(settings, "DELIVERY_RADIUS_KM", 10)) * 1000))
+    except (TypeError, ValueError):
+        radius_meters = "10000"
+
     return {
         "@context": "https://schema.org",
         "@graph": [
@@ -134,17 +198,51 @@ def build_global_schema(base_url):
                 "logo": f"{base_url}/static/home/images/tipsycart-logo.png",
                 "email": SUPPORT_EMAIL,
                 "description": BRAND_OVERVIEW_TEXT,
-                "areaServed": {
-                    "@type": "City",
-                    "name": PRIMARY_CITY,
-                    "containedInPlace": {
-                        "@type": "State",
-                        "name": PRIMARY_STATE,
+                "address": {
+                    "@type": "PostalAddress",
+                    "addressLocality": "Geeta Nagar, Kanpur",
+                    "addressRegion": PRIMARY_STATE,
+                    "addressCountry": PRIMARY_COUNTRY,
+                },
+                "geo": {
+                    "@type": "GeoCoordinates",
+                    "latitude": store_lat,
+                    "longitude": store_lng,
+                },
+                "areaServed": [
+                    {
+                        "@type": "GeoCircle",
+                        "geoMidpoint": {
+                            "@type": "GeoCoordinates",
+                            "latitude": store_lat,
+                            "longitude": store_lng,
+                        },
+                        "geoRadius": radius_meters,
+                    },
+                    {
+                        "@type": "City",
+                        "name": PRIMARY_CITY,
                         "containedInPlace": {
-                            "@type": "Country",
-                            "name": PRIMARY_COUNTRY,
+                            "@type": "State",
+                            "name": PRIMARY_STATE,
+                            "containedInPlace": {
+                                "@type": "Country",
+                                "name": PRIMARY_COUNTRY,
+                            },
                         },
                     },
+                ],
+                "hasMerchantReturnPolicy": {
+                    "@type": "MerchantReturnPolicy",
+                    "@id": f"{base_url}/#return-policy",
+                    "applicableCountry": PRIMARY_COUNTRY,
+                    "merchantReturnLink": f"{base_url}/returns-refunds/",
+                    "returnPolicyCategory": "https://schema.org/MerchantReturnUnspecified",
+                    "description": (
+                        "Damaged, defective, or incorrect items can be reported with Order ID to "
+                        f"{SUPPORT_EMAIL} for replacement or refund review. Opened personal care and "
+                        "hygiene products are not eligible for return unless damaged or defective."
+                    ),
                 },
                 "contactPoint": {
                     "@type": "ContactPoint",
@@ -162,7 +260,7 @@ def build_global_schema(base_url):
                 "publisher": {"@id": f"{base_url}/#organization"},
                 "potentialAction": {
                     "@type": "SearchAction",
-                    "target": f"{base_url}/shop/?search={{search_term_string}}",
+                    "target": f"{base_url}/search/?q={{search_term_string}}",
                     "query-input": "required name=search_term_string",
                 },
             },
@@ -257,9 +355,20 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
             max_len=165,
         )
 
-    # Image URL & descriptive alt
-    img_url = product.get_image_url()
-    full_img_url = img_url if img_url.startswith("http") else f"{base_url}{img_url}"
+    # Image URLs (collect all valid gallery images, preserving order without duplicates)
+    gallery_urls = []
+    seen_imgs = set()
+    if hasattr(product, "get_all_images"):
+        for img_item in product.get_all_images():
+            raw_u = img_item.get("url") if isinstance(img_item, dict) else str(img_item)
+            abs_u = _abs_url(raw_u, base_url)
+            if abs_u and abs_u not in seen_imgs:
+                seen_imgs.add(abs_u)
+                gallery_urls.append(abs_u)
+    if not gallery_urls:
+        full_img_url = _abs_url(product.get_image_url(), base_url)
+        if full_img_url:
+            gallery_urls.append(full_img_url)
     canonical_product_url = f"{base_url}/product/{product.id}/"
 
     # BreadcrumbList JSON-LD (canonical lowercase slugs)
@@ -294,38 +403,103 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
     })
 
     availability_url = "https://schema.org/InStock" if in_stock else "https://schema.org/OutOfStock"
-    if is_variable and variants and min_price < max_price:
-        offer_schema = {
-            "@type": "AggregateOffer",
-            "url": canonical_product_url,
-            "priceCurrency": "INR",
-            "lowPrice": f"{Decimal(str(min_price)):.2f}",
-            "highPrice": f"{Decimal(str(max_price)):.2f}",
-            "offerCount": len(variants),
-            "availability": availability_url,
-            "seller": {"@type": "Organization", "name": BRAND_NAME},
-        }
-    else:
-        offer_schema = {
-            "@type": "Offer",
-            "url": canonical_product_url,
-            "priceCurrency": "INR",
-            "price": f"{Decimal(str(min_price)):.2f}",
-            "itemCondition": "https://schema.org/NewCondition",
-            "availability": availability_url,
-            "seller": {"@type": "Organization", "name": BRAND_NAME},
-        }
+    raw_barcode = (getattr(product, "barcode", "") or "").strip()
+    valid_gtin = raw_barcode if (raw_barcode.isdigit() and len(raw_barcode) in (8, 12, 13, 14)) else ""
+    group_sku = str(product.product_number or product.id)
 
-    product_schema = {
-        "@type": "Product",
-        "name": product.name.strip(),
-        "image": [full_img_url],
-        "description": body_description,
-        "sku": str(product.product_number or product.id),
-        "category": cat_name,
-        "brand": {"@type": "Brand", "name": brand_clean or BRAND_NAME},
-        "offers": offer_schema,
-    }
+    if is_variable and variants:
+        has_colour_variation = any(getattr(v, "colour_id", None) for v in variants)
+        has_size_variation = any(
+            getattr(v, "size_id", None) or getattr(v, "variant_name", "") or getattr(v, "unit_value", None)
+            for v in variants
+        )
+        varies_by = []
+        if has_colour_variation:
+            varies_by.append("https://schema.org/color")
+        if has_size_variation or not varies_by:
+            varies_by.append("https://schema.org/size")
+
+        variant_products = []
+        for v in variants:
+            v_in_stock = bool(getattr(v, "is_in_stock", True) and v.stock > 0)
+            v_avail = "https://schema.org/InStock" if v_in_stock else "https://schema.org/OutOfStock"
+            v_url = (
+                f"{canonical_product_url}?colour={quote(v.colour.name)}"
+                if getattr(v, "colour", None) and v.colour.name
+                else canonical_product_url
+            )
+            v_img = _abs_url(v.get_image_url(), base_url) if hasattr(v, "get_image_url") else ""
+            v_title = v.get_title() if hasattr(v, "get_title") else (v.variant_name or product.name.strip())
+            v_sku = str(v.sku or f"{product.id}-{v.id}")
+            v_name = product.name.strip() if v_title == product.name.strip() else f"{product.name.strip()} - {v_title}"
+
+            v_node = {
+                "@type": "Product",
+                "name": v_name,
+                "url": v_url,
+                "image": [v_img] if v_img else gallery_urls,
+                "description": body_description,
+                "sku": v_sku,
+                "inProductGroupWithID": group_sku,
+                "offers": _build_offer_dict(
+                    url=v_url,
+                    price=v.price,
+                    original_price=v.original_price,
+                    availability_url=v_avail,
+                    base_url=base_url,
+                    sku=v_sku,
+                ),
+            }
+            if getattr(v, "colour", None) and v.colour.name:
+                v_node["color"] = v.colour.name
+            size_val = (
+                v.size.name
+                if getattr(v, "size", None) and v.size.name
+                else (v.variant_name or format_unit_label(getattr(v, "unit_value", None), getattr(v, "unit", "")))
+            )
+            if size_val:
+                v_node["size"] = size_val
+            v_barcode = (getattr(v, "barcode", "") or "").strip()
+            if v_barcode.isdigit() and len(v_barcode) in (8, 12, 13, 14):
+                v_node["gtin"] = v_barcode
+            variant_products.append(v_node)
+
+        product_schema = {
+            "@type": "ProductGroup",
+            "name": product.name.strip(),
+            "url": canonical_product_url,
+            "image": gallery_urls,
+            "description": body_description,
+            "productGroupID": group_sku,
+            "variesBy": varies_by,
+            "category": cat_name,
+            "brand": {"@type": "Brand", "name": brand_clean or BRAND_NAME},
+            "hasVariant": variant_products,
+        }
+        if valid_gtin:
+            product_schema["gtin"] = valid_gtin
+    else:
+        offer_schema = _build_offer_dict(
+            url=canonical_product_url,
+            price=min_price,
+            original_price=product.original_price,
+            availability_url=availability_url,
+            base_url=base_url,
+            sku=group_sku,
+        )
+        product_schema = {
+            "@type": "Product",
+            "name": product.name.strip(),
+            "url": canonical_product_url,
+            "image": gallery_urls,
+            "description": body_description,
+            "sku": group_sku,
+            "category": cat_name,
+            "brand": {"@type": "Brand", "name": brand_clean or BRAND_NAME},
+            "offers": offer_schema,
+        }
+        if valid_gtin:
+            product_schema["gtin"] = valid_gtin
 
     structured_data = {
         "@context": "https://schema.org",

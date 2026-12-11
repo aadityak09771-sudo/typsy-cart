@@ -536,26 +536,119 @@ class StageBSEOAndGEOTests(TestCase):
         self.assertEqual(product_schema["offers"]["availability"], "https://schema.org/InStock")
         self.assertNotIn("aggregateRating", product_schema)
 
-        # Variable product with & category, parent stock=0, and 1 in-stock variant
+        # Variable product with & category, parent stock=0, and 1 in-stock variant -> ProductGroup + hasVariant
         v_resp = self.client.get(f"/product/{self.variable_product.id}/", HTTP_HOST="tipsycart.in")
         self.assertEqual(v_resp.status_code, 200)
         v_html = v_resp.content.decode("utf-8")
         v_schemas = self._extract_json_ld_blocks(v_html)
-        v_prod_schema = self._find_schema_node(v_schemas, "Product")
+        v_prod_schema = self._find_schema_node(v_schemas, "ProductGroup")
         self.assertIsNotNone(v_prod_schema)
         self.assertEqual(v_prod_schema["category"], "Beauty & Care Kanpur")
-        self.assertEqual(v_prod_schema["offers"]["@type"], "AggregateOffer")
-        self.assertEqual(v_prod_schema["offers"]["lowPrice"], "120.00")
-        self.assertEqual(v_prod_schema["offers"]["highPrice"], "250.00")
-        self.assertEqual(v_prod_schema["offers"]["availability"], "https://schema.org/InStock")
+        self.assertEqual(v_prod_schema["productGroupID"], str(self.variable_product.product_number or self.variable_product.id))
+        self.assertEqual(len(v_prod_schema["hasVariant"]), 2)
+        variant_by_sku = {vp["sku"]: vp for vp in v_prod_schema["hasVariant"]}
+        self.assertEqual(variant_by_sku[self.var_sm.sku]["offers"]["price"], "120.00")
+        self.assertEqual(variant_by_sku[self.var_sm.sku]["offers"]["availability"], "https://schema.org/OutOfStock")
+        self.assertEqual(variant_by_sku[self.var_lg.sku]["offers"]["price"], "250.00")
+        self.assertEqual(variant_by_sku[self.var_lg.sku]["offers"]["availability"], "https://schema.org/InStock")
 
-        # When all variants go out of stock -> OutOfStock in Product JSON-LD
+        # When all variants go out of stock -> all hasVariant offers become OutOfStock
         self.var_lg.stock = 0
         self.var_lg.save()
         v_resp_oos = self.client.get(f"/product/{self.variable_product.id}/", HTTP_HOST="tipsycart.in")
         v_oos_schemas = self._extract_json_ld_blocks(v_resp_oos.content.decode("utf-8"))
-        v_oos_schema = self._find_schema_node(v_oos_schemas, "Product")
-        self.assertEqual(v_oos_schema["offers"]["availability"], "https://schema.org/OutOfStock")
+        v_oos_schema = self._find_schema_node(v_oos_schemas, "ProductGroup")
+        self.assertTrue(
+            all(vp["offers"]["availability"] == "https://schema.org/OutOfStock" for vp in v_oos_schema["hasVariant"])
+        )
+
+    def test_organization_local_geocircle_return_policy_and_product_merchant_schema(self):
+        import json as _json
+
+        # 1. Organization & WebSite schema on Homepage (single OnlineStore & WebSite, no duplicates)
+        home_resp = self.client.get("/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(home_resp.status_code, 200)
+        home_html = home_resp.content.decode("utf-8")
+        home_schemas = self._extract_json_ld_blocks(home_html)
+
+        online_stores = []
+        websites = []
+        for block in home_schemas:
+            for node in (block.get("@graph") or [block]):
+                if node.get("@type") == "OnlineStore":
+                    online_stores.append(node)
+                if node.get("@type") == "WebSite":
+                    websites.append(node)
+        self.assertEqual(len(online_stores), 1)
+        self.assertEqual(len(websites), 1)
+
+        org = online_stores[0]
+        self.assertEqual(org["@id"], "https://tipsycart.in/#organization")
+        self.assertEqual(org["address"]["addressLocality"], "Geeta Nagar, Kanpur")
+        self.assertAlmostEqual(org["geo"]["latitude"], 26.483057, places=5)
+        self.assertAlmostEqual(org["geo"]["longitude"], 80.288212, places=5)
+
+        geo_circles = [a for a in org["areaServed"] if a.get("@type") == "GeoCircle"]
+        self.assertEqual(len(geo_circles), 1)
+        self.assertEqual(geo_circles[0]["geoRadius"], "10000")
+        self.assertAlmostEqual(geo_circles[0]["geoMidpoint"]["latitude"], 26.483057, places=5)
+        self.assertAlmostEqual(geo_circles[0]["geoMidpoint"]["longitude"], 80.288212, places=5)
+
+        ret_policy = org["hasMerchantReturnPolicy"]
+        self.assertEqual(ret_policy["@id"], "https://tipsycart.in/#return-policy")
+        self.assertEqual(ret_policy["merchantReturnLink"], "https://tipsycart.in/returns-refunds/")
+        self.assertEqual(ret_policy["returnPolicyCategory"], "https://schema.org/MerchantReturnUnspecified")
+        self.assertNotIn("merchantReturnDays", ret_policy)
+        self.assertNotIn("returnFees", ret_policy)
+
+        self.assertEqual(websites[0]["potentialAction"]["target"], "https://tipsycart.in/search/?q={search_term_string}")
+        self.assertEqual(self.client.get("/search/?q=Kanpur", HTTP_HOST="tipsycart.in").status_code, 200)
+
+        # 2. Simple Product with MRP > selling price & valid GTIN barcode
+        simple_prod = self.products[1]
+        simple_prod.original_price = Decimal("150.00")
+        simple_prod.price = Decimal("100.00")
+        simple_prod.barcode = "8901234567890"
+        simple_prod.save()
+
+        s_resp = self.client.get(f"/product/{simple_prod.id}/?colour=Red", HTTP_HOST="tipsycart.in")
+        self.assertEqual(s_resp.status_code, 200)
+        s_html = s_resp.content.decode("utf-8")
+        self.assertIn(f'<link rel="canonical" href="https://tipsycart.in/product/{simple_prod.id}/">', s_html)
+
+        s_schemas = self._extract_json_ld_blocks(s_html)
+        p_node = self._find_schema_node(s_schemas, "Product")
+        self.assertEqual(p_node["url"], f"https://tipsycart.in/product/{simple_prod.id}/")
+        self.assertEqual(p_node["gtin"], "8901234567890")
+        self.assertEqual(p_node["offers"]["price"], "100.00")
+        self.assertEqual(p_node["offers"]["priceSpecification"]["price"], "150.00")
+        self.assertEqual(p_node["offers"]["priceSpecification"]["priceType"], "https://schema.org/StrikethroughPrice")
+        self.assertEqual(p_node["offers"]["seller"], {"@id": "https://tipsycart.in/#organization"})
+        self.assertEqual(p_node["offers"]["hasMerchantReturnPolicy"], {"@id": "https://tipsycart.in/#return-policy"})
+        self.assertNotIn("review", p_node)
+        self.assertNotIn("aggregateRating", p_node)
+
+        # 3. Variable Product uses Google ProductGroup + hasVariant + productGroupID + variesBy
+        v_resp = self.client.get(f"/product/{self.variable_product.id}/", HTTP_HOST="tipsycart.in")
+        v_html = v_resp.content.decode("utf-8")
+        v_schemas = self._extract_json_ld_blocks(v_html)
+        vp_node = self._find_schema_node(v_schemas, "ProductGroup")
+        self.assertIsNotNone(vp_node)
+        self.assertEqual(vp_node["productGroupID"], str(self.variable_product.product_number or self.variable_product.id))
+        self.assertTrue(vp_node["variesBy"])
+        self.assertEqual(len(vp_node["hasVariant"]), 2)
+        skus = {vp["sku"]: vp for vp in vp_node["hasVariant"]}
+        self.assertIn(self.var_sm.sku, skus)
+        self.assertIn(self.var_lg.sku, skus)
+        self.assertEqual(skus[self.var_sm.sku]["inProductGroupWithID"], vp_node["productGroupID"])
+        self.assertEqual(skus[self.var_sm.sku]["offers"]["availability"], "https://schema.org/OutOfStock")
+        self.assertEqual(skus[self.var_lg.sku]["offers"]["availability"], "https://schema.org/InStock")
+        self.assertNotIn("gtin", vp_node)
+
+        # Strict Phase 4 check: no shipping schema fields anywhere in JSON-LD
+        raw_ld = _json.dumps(s_schemas + v_schemas)
+        for forbidden in ("shippingDetails", "OfferShippingDetails", "ShippingService", "shippingRate", "deliveryTime"):
+            self.assertNotIn(forbidden, raw_ld)
 
     def test_private_delivery_dashboard_template_has_noindex_nofollow(self):
         fake_request = RequestFactory().get("/delivery/dashboard/", HTTP_HOST="tipsycart.in")
