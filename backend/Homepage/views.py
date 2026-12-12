@@ -644,6 +644,32 @@ def categories(request):
     })
 
 
+ALLOWED_INDEXABLE_SHOP_PARAMS = {"category", "subcategory", "page"}
+DEFAULT_MIN_INDEXABLE_SUBCATEGORY_PRODUCTS = 3
+MIN_INDEXABLE_SUBCATEGORY_DESC_LEN = 40
+
+
+def _is_subcategory_indexable(sub, product_count: int) -> bool:
+    """
+    Evaluate whether a subcategory page should be indexed and included in sitemap.xml.
+    Uses MIN_INDEXABLE_SUBCATEGORY_PRODUCTS as a baseline, while preserving 1-2 product
+    subcategories that carry substantive unique descriptive copy.
+    """
+    from django.conf import settings
+
+    if not sub or not getattr(sub, "is_active", False):
+        return False
+    if getattr(sub, "approval_status", "approved") != "approved":
+        return False
+    if product_count <= 0:
+        return False
+    min_products = int(getattr(settings, "MIN_INDEXABLE_SUBCATEGORY_PRODUCTS", DEFAULT_MIN_INDEXABLE_SUBCATEGORY_PRODUCTS))
+    if product_count >= min_products:
+        return True
+    cleaned_desc = clean_seo_copy(getattr(sub, "description", ""))
+    return len(cleaned_desc) >= MIN_INDEXABLE_SUBCATEGORY_DESC_LEN
+
+
 def shop(request):
     base_url = get_canonical_base_url()
     category_slug = request.GET.get("category", "").strip().lower()
@@ -807,9 +833,37 @@ def shop(request):
         total_products_count = 0
 
     # Dynamic SEO metadata, H1, intro copy, canonical (lowercase slugs), and robots rules
-    has_sort_or_search = bool(search_query or (sort and sort != "default"))
+    has_noncanonical_param = any(k not in ALLOWED_INDEXABLE_SHOP_PARAMS for k in request.GET.keys())
+    has_all_slug_param = category_slug == "all" or subcategory_slug == "all"
+    total_pages = page_obj.paginator.num_pages if page_obj else 1
+    page_explicitly_set = "page" in request.GET
+    is_invalid_page_param = False
+    if page_explicitly_set:
+        if not page_param.isdigit():
+            is_invalid_page_param = True
+        else:
+            parsed_page = int(page_param)
+            if parsed_page < 1 or parsed_page > total_pages:
+                is_invalid_page_param = True
+
+    has_unresolved_filter = bool(
+        (category_slug and category_slug != "all" and not selected_category)
+        or (subcategory_slug and subcategory_slug != "all" and not selected_subcategory)
+    )
+    has_sort_or_search = bool(
+        search_query
+        or max_price_val is not None
+        or (sort and sort != "default")
+        or has_noncanonical_param
+        or has_all_slug_param
+        or is_invalid_page_param
+        or has_unresolved_filter
+    )
     is_empty_filter = bool((selected_category or selected_subcategory) and total_products_count == 0)
-    should_noindex = bool(has_sort_or_search or is_empty_filter)
+    is_thin_subcategory = bool(
+        selected_subcategory and not _is_subcategory_indexable(selected_subcategory, total_products_count)
+    )
+    should_noindex = bool(has_sort_or_search or is_empty_filter or is_thin_subcategory)
 
     base_shop_path = "/shop/"
     query_parts = []
@@ -827,7 +881,7 @@ def shop(request):
 
     clean_category_url = f"{base_url}{base_shop_path}" + (f"?{'&'.join(query_parts)}" if query_parts else "")
     page_num = page_obj.number if page_obj else 1
-    if page_num > 1 and not has_sort_or_search:
+    if page_num > 1 and not should_noindex:
         sep = "&" if query_parts else "?"
         canonical_shop_url = f"{clean_category_url}{sep}page={page_num}"
     else:
@@ -1529,15 +1583,26 @@ def product_detail(request, pk):
     style_options = product.get_all_style_options(limit=10)
 
     category_slug = ""
-    if product.category_ref and product.category_ref.slug:
-        category_slug = product.category_ref.slug
+    if product.category_ref:
+        if (
+            product.category_ref.is_active
+            and getattr(product.category_ref, "approval_status", "approved") == "approved"
+            and product.category_ref.slug
+        ):
+            category_slug = product.category_ref.slug
     elif product.category:
         category_slug = slugify(product.category)
 
     subcategory_slug = ""
-    if product.subcategory_ref and product.subcategory_ref.slug:
-        subcategory_slug = product.subcategory_ref.slug
-    elif product.subcategory:
+    if product.subcategory_ref:
+        if (
+            category_slug
+            and product.subcategory_ref.is_active
+            and getattr(product.subcategory_ref, "approval_status", "approved") == "approved"
+            and product.subcategory_ref.slug
+        ):
+            subcategory_slug = product.subcategory_ref.slug
+    elif product.subcategory and category_slug:
         subcategory_slug = slugify(product.subcategory)
 
     requested_colour = (request.GET.get("colour", "") or request.GET.get("color", "")).strip()
@@ -1836,11 +1901,16 @@ def sitemap_xml(request):
             for sub_slug_lower, group_subs in sub_groups.items():
                 group_ids = {s.id for s in group_subs}
                 group_names = {(s.name or "").strip().lower() for s in group_subs if s.name}
-                has_sub_products = any(
-                    (pt[2] in group_ids) or ((pt[3] or "").strip().lower() in group_names)
+                sub_product_count = sum(
+                    1
                     for pt in cat_products
+                    if (pt[2] in group_ids) or ((pt[3] or "").strip().lower() in group_names)
                 )
-                if not has_sub_products:
+                rep_sub = next(
+                    (s for s in group_subs if len(clean_seo_copy(getattr(s, "description", ""))) >= MIN_INDEXABLE_SUBCATEGORY_DESC_LEN),
+                    group_subs[0],
+                )
+                if not _is_subcategory_indexable(rep_sub, sub_product_count):
                     continue
                 sub_loc = f"{base_url}/shop/?category={cat_slug_lower}&subcategory={sub_slug_lower}"
                 if sub_loc not in seen_urls:

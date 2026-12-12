@@ -59,11 +59,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 description: "Menstrual hygiene and period care essentials."
             },
             {
-                slug: "personal-safety",
-                title: "Personal Safety",
-                description: "Everyday personal safety essentials."
-            },
-            {
                 slug: "personal-care",
                 title: "Personal Care",
                 description: "Skincare, hygiene and personal care."
@@ -441,13 +436,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (isPeriodCare) {
             return "period-care";
-        }
-
-        if (
-            category === "safety" ||
-            category === "personal-safety"
-        ) {
-            return "personal-safety";
         }
 
         if (

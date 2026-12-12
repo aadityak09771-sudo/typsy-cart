@@ -36,6 +36,7 @@ class SitemapAndCanonicalSEOTests(TestCase):
             category=self.active_cat,
             name="Bath Soaps SEO",
             slug="bath-soaps-seo",
+            description="Gentle herbal bath soaps and body cleansing bars for daily care.",
             is_active=True,
             display_order=1,
         )
@@ -715,6 +716,7 @@ class AuditFixRegressionTests(TestCase):
             category=self.cat_main,
             name="Utility Basket Audit",
             slug="utility-basket-audit",
+            description="Durable plastic utility baskets for kitchen and home storage.",
             is_active=True,
             display_order=4,
         )
@@ -895,9 +897,312 @@ class AuditFixRegressionTests(TestCase):
         self.assertNotIn(": Sleek multi-tier", p2_html)
         self.assertIn("Sleek multi-tier organizer shelf.", p2_html)
 
+    def test_phase2_subcategory_quality_filter_noindex_and_pagination_canonicals(self):
+        # 1. 1-product and 2-product thin subcategories WITHOUT substantive description -> noindex, follow + excluded from sitemap
+        thin_1 = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Thin Stub One",
+            slug="thin-stub-one",
+            description="",
+            is_active=True,
+            approval_status="approved",
+        )
+        thin_2 = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Thin Stub Two",
+            slug="thin-stub-two",
+            description="Short",
+            is_active=True,
+            approval_status="approved",
+        )
+        # 2-product subcategory WITH substantive unique description -> index, follow + included in sitemap
+        rich_2 = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Rich Quality Two",
+            slug="rich-quality-two",
+            description="Explore heavy-duty BPA-free kitchen storage boxes designed for Kanpur homes.",
+            is_active=True,
+            approval_status="approved",
+        )
+        # 3+ product subcategory even WITHOUT description -> index, follow + included in sitemap
+        three_plus = Subcategory.objects.create(
+            category=self.cat_main,
+            name="Three Plus Sub",
+            slug="three-plus-sub",
+            description="",
+            is_active=True,
+            approval_status="approved",
+        )
+
+        Product.objects.create(
+            name="Thin One Item", category=self.cat_main.name, category_ref=self.cat_main,
+            subcategory=thin_1.name, subcategory_ref=thin_1, price=Decimal("50.00"), stock=5,
+            is_active=True, approval_status="approved",
+        )
+        for i in range(2):
+            Product.objects.create(
+                name=f"Thin Two Item {i}", category=self.cat_main.name, category_ref=self.cat_main,
+                subcategory=thin_2.name, subcategory_ref=thin_2, price=Decimal("60.00"), stock=5,
+                is_active=True, approval_status="approved",
+            )
+            Product.objects.create(
+                name=f"Rich Two Item {i}", category=self.cat_main.name, category_ref=self.cat_main,
+                subcategory=rich_2.name, subcategory_ref=rich_2, price=Decimal("70.00"), stock=5,
+                is_active=True, approval_status="approved",
+            )
+        for i in range(3):
+            Product.objects.create(
+                name=f"Three Plus Item {i}", category=self.cat_main.name, category_ref=self.cat_main,
+                subcategory=three_plus.name, subcategory_ref=three_plus, price=Decimal("80.00"), stock=5,
+                is_active=True, approval_status="approved",
+            )
+
+        # Sitemap checks
+        sm_resp = self.client.get("/sitemap.xml", HTTP_HOST="tipsycart.in")
+        self.assertEqual(sm_resp.status_code, 200)
+        locs = self._parse_locs(sm_resp.content)
+        self.assertIn("https://tipsycart.in/shop/?category=plastic-audit", locs)
+        self.assertNotIn("https://tipsycart.in/shop/?category=plastic-audit&subcategory=thin-stub-one", locs)
+        self.assertNotIn("https://tipsycart.in/shop/?category=plastic-audit&subcategory=thin-stub-two", locs)
+        self.assertIn("https://tipsycart.in/shop/?category=plastic-audit&subcategory=rich-quality-two", locs)
+        self.assertIn("https://tipsycart.in/shop/?category=plastic-audit&subcategory=three-plus-sub", locs)
+        # Ensure pagination or filter URLs never enter sitemap
+        self.assertFalse(any("page=" in u or "max_price=" in u or "sort=" in u for u in locs))
+
+        # Robots directives on subcategory pages
+        thin1_html = self.client.get("/shop/?category=plastic-audit&subcategory=thin-stub-one", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        thin2_html = self.client.get("/shop/?category=plastic-audit&subcategory=thin-stub-two", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        rich2_html = self.client.get("/shop/?category=plastic-audit&subcategory=rich-quality-two", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        three_html = self.client.get("/shop/?category=plastic-audit&subcategory=three-plus-sub", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', thin1_html)
+        self.assertIn('<meta name="robots" content="noindex, follow">', thin2_html)
+        self.assertIn('<meta name="robots" content="index, follow">', rich2_html)
+        self.assertIn('<meta name="robots" content="index, follow">', three_html)
+
+        # 2. All filter/search/sort/non-canonical params -> noindex, follow + clean canonical
+        for qs in (
+            "?category=plastic-audit&max_price=99",
+            "?category=plastic-audit&min_price=20",
+            "?category=plastic-audit&sort=low",
+            "?category=plastic-audit&search=rack",
+            "?category=plastic-audit&brand=TipsyCart",
+            "?category=plastic-audit&availability=instock",
+        ):
+            f_resp = self.client.get(f"/shop/{qs}", HTTP_HOST="tipsycart.in")
+            self.assertEqual(f_resp.status_code, 200)
+            f_html = f_resp.content.decode("utf-8")
+            self.assertIn('<meta name="robots" content="noindex, follow">', f_html, f"Expected noindex for {qs}")
+            self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/?category=plastic-audit">', f_html)
+
+        # 3. Pagination canonicals & out-of-range page protection (create enough products for 2+ pages)
+        for i in range(25):
+            Product.objects.create(
+                name=f"Paged Plastic Item {i}", category=self.cat_main.name, category_ref=self.cat_main,
+                price=Decimal("45.00"), stock=5, is_active=True, approval_status="approved",
+            )
+        p1_html = self.client.get("/shop/?category=plastic-audit&page=1", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="index, follow">', p1_html)
+        self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/?category=plastic-audit">', p1_html)
+
+        p2_html = self.client.get("/shop/?category=plastic-audit&page=2", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="index, follow">', p2_html)
+        self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/?category=plastic-audit&amp;page=2">', p2_html)
+
+        p_oob_html = self.client.get("/shop/?category=plastic-audit&page=999", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', p_oob_html)
+        self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/?category=plastic-audit">', p_oob_html)
+
         pf_html = self.client.get(f"/product/{self.p_fresh.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
         self.assertNotIn("15 minutes", pf_html)
         self.assertNotIn("0–4°C", pf_html)
+
+    def test_apparel_fashion_and_inactive_category_pagination_canonicals(self):
+        cat_apparel = Category.objects.create(
+            name="Apparel & Fashion",
+            slug="apparel-fashion",
+            is_active=True,
+            approval_status="approved",
+        )
+        Product.objects.create(
+            name="Single Apparel Item",
+            category=cat_apparel.name,
+            category_ref=cat_apparel,
+            price=Decimal("299.00"),
+            stock=5,
+            is_active=True,
+            approval_status="approved",
+        )
+
+        # Single-page category scenarios
+        for qs, expected_robots in (
+            ("?category=apparel-fashion", "index, follow"),
+            ("?category=apparel-fashion&page=1", "index, follow"),
+            ("?category=apparel-fashion&page=2", "noindex, follow"),
+            ("?category=apparel-fashion&page=999", "noindex, follow"),
+            ("?category=apparel-fashion&page=abc", "noindex, follow"),
+            ("?category=apparel-fashion&page=0", "noindex, follow"),
+        ):
+            html = self.client.get(f"/shop/{qs}", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+            self.assertIn(f'<meta name="robots" content="{expected_robots}">', html, f"Failed robots for {qs}")
+            self.assertIn(
+                '<link rel="canonical" href="https://tipsycart.in/shop/?category=apparel-fashion">',
+                html,
+                f"Failed canonical for {qs}",
+            )
+
+        # Expand apparel-fashion to multi-page (26 products -> 2 pages)
+        for i in range(25):
+            Product.objects.create(
+                name=f"Paged Apparel Item {i}",
+                category=cat_apparel.name,
+                category_ref=cat_apparel,
+                price=Decimal("399.00"),
+                stock=5,
+                is_active=True,
+                approval_status="approved",
+            )
+
+        for qs, expected_robots, expected_canon in (
+            ("?category=apparel-fashion", "index, follow", "https://tipsycart.in/shop/?category=apparel-fashion"),
+            ("?category=apparel-fashion&page=1", "index, follow", "https://tipsycart.in/shop/?category=apparel-fashion"),
+            ("?category=apparel-fashion&page=2", "index, follow", "https://tipsycart.in/shop/?category=apparel-fashion&amp;page=2"),
+            ("?category=apparel-fashion&page=999", "noindex, follow", "https://tipsycart.in/shop/?category=apparel-fashion"),
+            ("?category=apparel-fashion&page=abc", "noindex, follow", "https://tipsycart.in/shop/?category=apparel-fashion"),
+            ("?category=apparel-fashion&page=2&sort=low", "noindex, follow", "https://tipsycart.in/shop/?category=apparel-fashion"),
+        ):
+            html = self.client.get(f"/shop/{qs}", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+            self.assertIn(f'<meta name="robots" content="{expected_robots}">', html, f"Failed robots for {qs}")
+            self.assertIn(f'<link rel="canonical" href="{expected_canon}">', html, f"Failed canonical for {qs}")
+
+        # Inactive / unresolved category with >24 legacy products must NEVER emit /shop/?page=2 or index, follow
+        cat_apparel.is_active = False
+        cat_apparel.save(update_fields=["is_active"])
+        inactive_p2 = self.client.get("/shop/?category=apparel-fashion&page=2", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', inactive_p2)
+        self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/">', inactive_p2)
+        self.assertNotIn("https://tipsycart.in/shop/?page=2", inactive_p2)
+
+    def test_safety_excluded_never_recreated_and_new_admin_categories_work_dynamically(self):
+        import json as _json
+        from sync_initial_data import run_sync
+
+        def _get_breadcrumb(html_text):
+            for raw in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html_text, re.S):
+                data = _json.loads(raw)
+                for node in (data.get("@graph") or [data]):
+                    if node.get("@type") == "BreadcrumbList":
+                        return node
+            return None
+
+        # Ensure Safety is absent and stays absent even if a legacy Safety-tagged product exists and run_sync() runs
+        Category.objects.filter(name__iexact="Safety").delete()
+        legacy_safety_prod = Product.objects.create(
+            name="Legacy Safety Item",
+            category="Safety",
+            category_ref=None,
+            price=Decimal("199.00"),
+            stock=5,
+            is_active=True,
+            approval_status="approved",
+        )
+        run_sync()
+        self.assertFalse(Category.objects.filter(name__iexact="Safety").exists())
+        self.assertFalse(Category.objects.filter(slug__iexact="safety").exists())
+
+        sm_locs = self._parse_locs(self.client.get("/sitemap.xml", HTTP_HOST="tipsycart.in").content)
+        self.assertFalse(any("safety" in u.lower() for u in sm_locs))
+
+        safety_shop_html = self.client.get("/shop/?category=safety", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', safety_shop_html)
+        self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/">', safety_shop_html)
+
+        cats_html = self.client.get("/categories/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertNotIn("/shop/?category=safety", cats_html)
+
+        prod_html = self.client.get(f"/product/{legacy_safety_prod.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        bc_node = _get_breadcrumb(prod_html)
+        self.assertIsNotNone(bc_node)
+        self.assertFalse(any("safety" in str(el.get("item", "")).lower() for el in bc_node["itemListElement"]))
+
+        # Inactive Safety FK must also never appear in BreadcrumbList JSON-LD
+        inactive_safety = Category.objects.create(name="Safety", slug="safety", is_active=False, approval_status="approved")
+        legacy_safety_prod.category_ref = inactive_safety
+        legacy_safety_prod.save(update_fields=["category_ref"])
+        prod_inactive_html = self.client.get(f"/product/{legacy_safety_prod.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        bc_inactive = _get_breadcrumb(prod_inactive_html)
+        self.assertFalse(any("safety" in str(el.get("item", "")).lower() for el in bc_inactive["itemListElement"]))
+
+        # TASK 2: Brand-new category & subcategories created dynamically (zero hardcoded support)
+        dyn_cat = Category.objects.create(
+            name="Organic Honey & Tea",
+            slug="organic-honey-tea",
+            description="Pure raw honey and loose-leaf herbal teas delivered in Kanpur.",
+            is_active=True,
+            approval_status="approved",
+        )
+        sub_eligible_3 = Subcategory.objects.create(
+            category=dyn_cat, name="Raw Forest Honey", slug="raw-forest-honey",
+            description="", is_active=True, approval_status="approved",
+        )
+        sub_eligible_desc = Subcategory.objects.create(
+            category=dyn_cat, name="Chamomile Herbal Tea", slug="chamomile-herbal-tea",
+            description="Soothing whole-flower chamomile tea blends packed fresh for daily wellness.",
+            is_active=True, approval_status="approved",
+        )
+        sub_thin = Subcategory.objects.create(
+            category=dyn_cat, name="Sample Tea Bag", slug="sample-tea-bag",
+            description="", is_active=True, approval_status="approved",
+        )
+        sub_empty = Subcategory.objects.create(
+            category=dyn_cat, name="Empty Tea Tin", slug="empty-tea-tin",
+            description="", is_active=True, approval_status="approved",
+        )
+
+        dyn_p1 = Product.objects.create(
+            name="Wildflower Honey 500g", category=dyn_cat.name, category_ref=dyn_cat,
+            subcategory=sub_eligible_3.name, subcategory_ref=sub_eligible_3,
+            price=Decimal("320.00"), stock=10, is_active=True, approval_status="approved",
+        )
+        for i in range(2):
+            Product.objects.create(
+                name=f"Forest Honey {i}", category=dyn_cat.name, category_ref=dyn_cat,
+                subcategory=sub_eligible_3.name, subcategory_ref=sub_eligible_3,
+                price=Decimal("280.00"), stock=8, is_active=True, approval_status="approved",
+            )
+            Product.objects.create(
+                name=f"Chamomile Pack {i}", category=dyn_cat.name, category_ref=dyn_cat,
+                subcategory=sub_eligible_desc.name, subcategory_ref=sub_eligible_desc,
+                price=Decimal("210.00"), stock=8, is_active=True, approval_status="approved",
+            )
+        Product.objects.create(
+            name="Single Tea Sachet", category=dyn_cat.name, category_ref=dyn_cat,
+            subcategory=sub_thin.name, subcategory_ref=sub_thin,
+            price=Decimal("25.00"), stock=8, is_active=True, approval_status="approved",
+        )
+
+        # Sitemap automatically includes dynamic category & eligible subcategories only
+        dyn_locs = self._parse_locs(self.client.get("/sitemap.xml", HTTP_HOST="tipsycart.in").content)
+        self.assertIn("https://tipsycart.in/shop/?category=organic-honey-tea", dyn_locs)
+        self.assertIn("https://tipsycart.in/shop/?category=organic-honey-tea&subcategory=raw-forest-honey", dyn_locs)
+        self.assertIn("https://tipsycart.in/shop/?category=organic-honey-tea&subcategory=chamomile-herbal-tea", dyn_locs)
+        self.assertNotIn("https://tipsycart.in/shop/?category=organic-honey-tea&subcategory=sample-tea-bag", dyn_locs)
+        self.assertNotIn("https://tipsycart.in/shop/?category=organic-honey-tea&subcategory=empty-tea-tin", dyn_locs)
+
+        # Dynamic category navigation, canonical, robots, and BreadcrumbList JSON-LD
+        dyn_cat_html = self.client.get("/shop/?category=organic-honey-tea", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="index, follow">', dyn_cat_html)
+        self.assertIn('<link rel="canonical" href="https://tipsycart.in/shop/?category=organic-honey-tea">', dyn_cat_html)
+        self.assertIn("Organic Honey &amp; Tea Online in Kanpur", dyn_cat_html)
+
+        thin_html = self.client.get("/shop/?category=organic-honey-tea&subcategory=sample-tea-bag", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', thin_html)
+        empty_html = self.client.get("/shop/?category=organic-honey-tea&subcategory=empty-tea-tin", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('<meta name="robots" content="noindex, follow">', empty_html)
+
+        dyn_prod_html = self.client.get(f"/product/{dyn_p1.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        dyn_bc = _get_breadcrumb(dyn_prod_html)
+        self.assertTrue(any(el.get("item") == "https://tipsycart.in/shop/?category=organic-honey-tea" for el in dyn_bc["itemListElement"]))
+        self.assertTrue(any(el.get("item") == "https://tipsycart.in/shop/?category=organic-honey-tea&subcategory=raw-forest-honey" for el in dyn_bc["itemListElement"]))
 
 
 class ShoppingUXNavigationTests(TestCase):

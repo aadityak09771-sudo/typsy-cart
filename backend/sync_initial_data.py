@@ -18,7 +18,6 @@ INITIAL_SEED_CATEGORIES = [
     ("Groceries", 2, "Fresh groceries, snacks, beverages and staples."),
     ("Personal Care", 3, "Bath, hygiene and grooming personal care items."),
     ("Period Care", 4, "Quality feminine hygiene and comfort products."),
-    ("Safety", 5, "Personal safety alarms and protection devices."),
 ]
 
 
@@ -96,13 +95,9 @@ def run_sync():
             cat_name = str(p.category or "").strip()
             if cat_name:
                 active_cat = Category.objects.filter(name__iexact=cat_name).order_by("id").first()
-                if active_cat is None:
-                    active_cat, _ = Category.objects.get_or_create(
-                        name=cat_name,
-                        defaults={"is_active": True},
-                    )
-                p.category_ref = active_cat
-                dirty_fields.append("category_ref")
+                if active_cat is not None:
+                    p.category_ref = active_cat
+                    dirty_fields.append("category_ref")
 
         if p.subcategory_ref_id is None and active_cat is not None:
             sub_name = str(p.subcategory or "").strip()

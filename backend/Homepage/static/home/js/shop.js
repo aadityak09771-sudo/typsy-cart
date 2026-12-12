@@ -280,10 +280,6 @@ document.addEventListener("DOMContentLoaded", () => {
             .toLowerCase()
             .replace(/[_\s]+/g, "-");
 
-        if (["safety", "personal-safety"].includes(value)) {
-            return "personal-safety";
-        }
-
         if (
             ["personal-care", "personalcare"].includes(value)
         ) {
@@ -542,7 +538,6 @@ document.addEventListener("DOMContentLoaded", () => {
         if (selectedCategory === "groceries") categoryDisplayTitle = "Groceries";
         else if (selectedCategory === "daily-essentials") categoryDisplayTitle = "Daily Essentials";
         else if (selectedCategory === "period-care") categoryDisplayTitle = "Period Care";
-        else if (selectedCategory === "personal-safety") categoryDisplayTitle = "Safety";
         else if (selectedCategory === "personal-care") categoryDisplayTitle = "Personal Care";
 
         let pillsHTML = `

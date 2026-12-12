@@ -377,7 +377,12 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
         {"@type": "ListItem", "position": 2, "name": "Shop", "item": f"{base_url}/shop/"},
     ]
     pos = 3
-    if product.category_ref and product.category_ref.slug:
+    if (
+        product.category_ref
+        and product.category_ref.is_active
+        and getattr(product.category_ref, "approval_status", "approved") == "approved"
+        and product.category_ref.slug
+    ):
         cat_slug_lower = product.category_ref.slug.lower()
         breadcrumb_items.append({
             "@type": "ListItem",
@@ -386,7 +391,12 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
             "item": f"{base_url}/shop/?category={cat_slug_lower}",
         })
         pos += 1
-        if product.subcategory_ref and product.subcategory_ref.slug:
+        if (
+            product.subcategory_ref
+            and product.subcategory_ref.is_active
+            and getattr(product.subcategory_ref, "approval_status", "approved") == "approved"
+            and product.subcategory_ref.slug
+        ):
             sub_slug_lower = product.subcategory_ref.slug.lower()
             breadcrumb_items.append({
                 "@type": "ListItem",
