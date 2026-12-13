@@ -1536,6 +1536,7 @@ def product_detail(request, pk):
             "sizes",
             "variants",
             "variants__colour",
+            "variants__colour__images",
             "variants__size",
             "variants__images",
         ),

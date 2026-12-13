@@ -129,6 +129,28 @@ def _abs_url(url, base_url):
     return raw if raw.startswith("http") else f"{base_url}{raw if raw.startswith('/') else '/' + raw}"
 
 
+def _collect_variant_images(variant, base_url, fallback_urls):
+    """Collect deduplicated absolute image URLs for a variant from variant gallery, colour gallery, or fallback."""
+    urls = []
+    seen = set()
+
+    def _add(raw_url):
+        abs_u = _abs_url(raw_url, base_url)
+        if abs_u and abs_u not in seen:
+            seen.add(abs_u)
+            urls.append(abs_u)
+
+    if hasattr(variant, "get_all_images"):
+        for img_item in variant.get_all_images():
+            _add(img_item.get("url") if isinstance(img_item, dict) else str(img_item))
+    if getattr(variant, "colour", None) and hasattr(variant.colour, "get_all_images"):
+        for c_url in variant.colour.get_all_images():
+            _add(c_url)
+    if not urls and hasattr(variant, "get_image_url"):
+        _add(variant.get_image_url())
+    return urls or list(fallback_urls)
+
+
 def _build_offer_dict(
     *,
     url,
@@ -140,11 +162,20 @@ def _build_offer_dict(
     name=None,
     image=None,
 ):
+    if price is None:
+        return None
+    try:
+        price_dec = Decimal(str(price))
+    except Exception:
+        return None
+    if price_dec <= Decimal("0.00"):
+        return None
+
     offer = {
         "@type": "Offer",
         "url": url,
         "priceCurrency": "INR",
-        "price": f"{Decimal(str(price)):.2f}",
+        "price": f"{price_dec:.2f}",
         "itemCondition": "https://schema.org/NewCondition",
         "availability": availability_url,
         "seller": {"@id": f"{base_url}/#organization"},
@@ -159,7 +190,6 @@ def _build_offer_dict(
     if original_price is not None:
         try:
             orig_dec = Decimal(str(original_price))
-            price_dec = Decimal(str(price))
             if orig_dec > price_dec:
                 offer["priceSpecification"] = {
                     "@type": "UnitPriceSpecification",
@@ -429,6 +459,7 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
         if has_size_variation or not varies_by:
             varies_by.append("https://schema.org/size")
 
+        product_group_id_uri = f"{canonical_product_url}#product-group"
         variant_products = []
         for v in variants:
             v_in_stock = bool(getattr(v, "is_in_stock", True) and v.stock > 0)
@@ -438,7 +469,7 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
                 if getattr(v, "colour", None) and v.colour.name
                 else canonical_product_url
             )
-            v_img = _abs_url(v.get_image_url(), base_url) if hasattr(v, "get_image_url") else ""
+            v_images = _collect_variant_images(v, base_url, gallery_urls)
             v_title = v.get_title() if hasattr(v, "get_title") else (v.variant_name or product.name.strip())
             v_sku = str(v.sku or f"{product.id}-{v.id}")
             v_name = product.name.strip() if v_title == product.name.strip() else f"{product.name.strip()} - {v_title}"
@@ -447,19 +478,22 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
                 "@type": "Product",
                 "name": v_name,
                 "url": v_url,
-                "image": [v_img] if v_img else gallery_urls,
+                "image": v_images,
                 "description": body_description,
                 "sku": v_sku,
                 "inProductGroupWithID": group_sku,
-                "offers": _build_offer_dict(
-                    url=v_url,
-                    price=v.price,
-                    original_price=v.original_price,
-                    availability_url=v_avail,
-                    base_url=base_url,
-                    sku=v_sku,
-                ),
+                "isVariantOf": {"@id": product_group_id_uri},
             }
+            v_offer = _build_offer_dict(
+                url=v_url,
+                price=v.price,
+                original_price=v.original_price,
+                availability_url=v_avail,
+                base_url=base_url,
+                sku=v_sku,
+            )
+            if v_offer is not None:
+                v_node["offers"] = v_offer
             if getattr(v, "colour", None) and v.colour.name:
                 v_node["color"] = v.colour.name
             size_val = (
@@ -476,8 +510,10 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
 
         product_schema = {
             "@type": "ProductGroup",
+            "@id": product_group_id_uri,
             "name": product.name.strip(),
             "url": canonical_product_url,
+            "mainEntityOfPage": canonical_product_url,
             "image": gallery_urls,
             "description": body_description,
             "productGroupID": group_sku,
@@ -499,22 +535,29 @@ def build_product_seo(product, is_variable, variants=None, colours=None, sizes=N
         )
         product_schema = {
             "@type": "Product",
+            "@id": f"{canonical_product_url}#product",
             "name": product.name.strip(),
             "url": canonical_product_url,
+            "mainEntityOfPage": canonical_product_url,
             "image": gallery_urls,
             "description": body_description,
             "sku": group_sku,
             "category": cat_name,
             "brand": {"@type": "Brand", "name": brand_clean or BRAND_NAME},
-            "offers": offer_schema,
         }
+        if offer_schema is not None:
+            product_schema["offers"] = offer_schema
         if valid_gtin:
             product_schema["gtin"] = valid_gtin
 
     structured_data = {
         "@context": "https://schema.org",
         "@graph": [
-            {"@type": "BreadcrumbList", "itemListElement": breadcrumb_items},
+            {
+                "@type": "BreadcrumbList",
+                "@id": f"{canonical_product_url}#breadcrumb",
+                "itemListElement": breadcrumb_items,
+            },
             product_schema,
         ],
     }

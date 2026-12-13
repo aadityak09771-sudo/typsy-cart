@@ -651,6 +651,68 @@ class StageBSEOAndGEOTests(TestCase):
         for forbidden in ("shippingDetails", "OfferShippingDetails", "ShippingService", "shippingRate", "deliveryTime"):
             self.assertNotIn(forbidden, raw_ld)
 
+        # Verify Product / ProductGroup @id, isVariantOf, mainEntityOfPage, and no duplicate @id entities
+        self.assertEqual(p_node["@id"], f"https://tipsycart.in/product/{simple_prod.id}/#product")
+        self.assertEqual(p_node["mainEntityOfPage"], f"https://tipsycart.in/product/{simple_prod.id}/")
+        self.assertEqual(vp_node["@id"], f"https://tipsycart.in/product/{self.variable_product.id}/#product-group")
+        self.assertEqual(vp_node["mainEntityOfPage"], f"https://tipsycart.in/product/{self.variable_product.id}/")
+        for variant_node in vp_node["hasVariant"]:
+            self.assertEqual(variant_node["isVariantOf"], {"@id": vp_node["@id"]})
+
+        seen_ids = []
+        for block in v_schemas:
+            for node in (block.get("@graph") or [block]):
+                if "@id" in node:
+                    seen_ids.append(node["@id"])
+        self.assertEqual(len(seen_ids), len(set(seen_ids)))
+
+        # Variable product variant multi-image gallery collection (no duplicates)
+        from products.models import ProductVariantImage
+        ProductVariantImage.objects.create(
+            variant=self.var_lg,
+            image_url="https://res.cloudinary.com/demo/image/upload/v1/mist-lg-1.jpg",
+            is_primary=True,
+            display_order=1,
+        )
+        ProductVariantImage.objects.create(
+            variant=self.var_lg,
+            image_url="https://res.cloudinary.com/demo/image/upload/v1/mist-lg-2.jpg",
+            is_primary=False,
+            display_order=2,
+        )
+        v_multi_schemas = self._extract_json_ld_blocks(
+            self.client.get(f"/product/{self.variable_product.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        )
+        vp_multi_node = self._find_schema_node(v_multi_schemas, "ProductGroup")
+        lg_variant_node = next(vp for vp in vp_multi_node["hasVariant"] if vp["sku"] == self.var_lg.sku)
+        self.assertEqual(
+            lg_variant_node["image"],
+            [
+                "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto/v1/mist-lg-1.jpg",
+                "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto/v1/mist-lg-2.jpg",
+            ],
+        )
+
+        # Zero-price product must not emit invalid "0.00" Offer
+        zero_prod = Product.objects.create(
+            name="Unpriced Placeholder Item",
+            brand="TipsyPick",
+            category=self.personal_cat.name,
+            category_ref=self.personal_cat,
+            price=Decimal("0.00"),
+            original_price=Decimal("0.00"),
+            stock=0,
+            is_active=True,
+            is_available=False,
+        )
+        z_schemas = self._extract_json_ld_blocks(
+            self.client.get(f"/product/{zero_prod.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        )
+        z_node = self._find_schema_node(z_schemas, "Product")
+        self.assertNotIn("offers", z_node)
+        self.assertNotIn("aggregateRating", z_node)
+        self.assertNotIn("review", z_node)
+
     def test_private_delivery_dashboard_template_has_noindex_nofollow(self):
         fake_request = RequestFactory().get("/delivery/dashboard/", HTTP_HOST="tipsycart.in")
         rendered = render_to_string(
