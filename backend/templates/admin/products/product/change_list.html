@@ -1006,9 +1006,18 @@
               },
               body: JSON.stringify(payload)
             });
-            var data = await res.json();
-            if (!res.ok || !data.success) {
-              setMsg(data.error || "Update failed.", true);
+            var rawText = await res.text();
+            var data = null;
+            try {
+              data = JSON.parse(rawText);
+            } catch (parseErr) {
+              data = null;
+            }
+            if (!res.ok || !data || !data.success) {
+              var errMsg = (data && data.error)
+                ? data.error
+                : ("Save failed (HTTP " + res.status + "). Please refresh and retry.");
+              setMsg(errMsg, true);
               return;
             }
             useSellingPrice = false;

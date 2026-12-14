@@ -2458,7 +2458,7 @@ class ProductAdmin(admin.ModelAdmin):
 
         try:
             with transaction.atomic():
-                product = Product.objects.select_for_update().filter(pk=product_id).first()
+                product = Product.objects.order_by().select_for_update().filter(pk=product_id).first()
                 if product is None:
                     return JsonResponse({"success": False, "error": "Product not found."}, status=404)
 
@@ -2474,7 +2474,7 @@ class ProductAdmin(admin.ModelAdmin):
                             {"success": False, "error": "Variant selection is required for variable products."},
                             status=400,
                         )
-                    variant = ProductVariant.objects.select_for_update().filter(
+                    variant = ProductVariant.objects.order_by().select_for_update().filter(
                         pk=variant_id,
                         product=product,
                         is_active=True,

@@ -337,3 +337,10 @@ class AdminInlineQuickEditTests(TestCase):
         self.assertEqual(self.var_1.price, Decimal("120.00"))
         self.assertEqual(self.var_product.price, Decimal("120.00"))
         self.assertEqual(self.var_product.original_price, Decimal("150.00"))
+
+        # PostgreSQL compatibility: locked variant lookup must clear Meta ordering so no LEFT OUTER JOIN is emitted
+        from products.models import ProductVariant
+        locked_sql = str(
+            ProductVariant.objects.order_by().select_for_update().filter(pk=self.var_1.pk, is_active=True).query
+        )
+        self.assertNotIn("OUTER JOIN", locked_sql.upper())
