@@ -1542,7 +1542,7 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", css_src)
         self.assertIn(".tc-section-category .tc-rail-controls", css_src)
         self.assertIn("object-fit: contain;", css_src)
-        self.assertIn("homepage_redesign.css?v=2.9", home_html)
+        self.assertIn("homepage_redesign.css?v=3.0", home_html)
         self.assertIn("homepage_redesign.js?v=2.6", home_html)
         self.assertIn("common.css?v=6.2", home_html)
         self.assertIn("All Categories", home_html)
@@ -2217,14 +2217,20 @@ class HeroMediaUploadTests(TestCase):
         )
 
     @staticmethod
-    def _make_test_image(filename="test.png", fmt="PNG", color=(220, 38, 127)):
+    def _make_test_image(filename="test.png", fmt="PNG", color=(220, 38, 127), size=(800, 600)):
         import io
         from PIL import Image
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         buf = io.BytesIO()
-        Image.new("RGB", (24, 24), color=color).save(buf, format=fmt)
-        ctype = "image/jpeg" if fmt.upper() in ("JPEG", "JPG") else "image/png"
+        Image.new("RGB", size, color=color).save(buf, format=fmt)
+        fmt_upper = fmt.upper()
+        if fmt_upper in ("JPEG", "JPG"):
+            ctype = "image/jpeg"
+        elif fmt_upper == "WEBP":
+            ctype = "image/webp"
+        else:
+            ctype = "image/png"
         return SimpleUploadedFile(filename, buf.getvalue(), content_type=ctype)
 
     def test_admin_jpg_and_png_upload_preview_and_carousel_render(self):
@@ -2538,3 +2544,70 @@ class HeroMediaUploadTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
         self.assertIn("errornote", html)
+
+    def test_hero_card_rejects_low_resolution_image_and_css_preserves_full_composition(self):
+        import tempfile
+        from django.conf import settings
+        from django.test import override_settings
+
+        self.client.force_login(self.staff)
+        # Tiny 100x80 image must be rejected cleanly with validation error, not HTTP 500
+        low_res = self._make_test_image("tiny_blurry.webp", fmt="WEBP", size=(100, 80))
+        resp = self.client.post(
+            "/admin/Homepage/heropromocard/add/",
+            data={
+                "badge_text": "Fresh",
+                "badge_tone": "green",
+                "theme": "mint",
+                "title": "Low Res Test Card",
+                "short_description": "Should fail min resolution",
+                "category": str(self.cat.pk),
+                "cta_text": "→",
+                "target_url": "",
+                "image": low_res,
+                "image_url": "",
+                "mobile_image_url": "",
+                "is_active": "on",
+                "show_on_desktop": "on",
+                "show_on_mobile": "on",
+                "display_order": "1",
+            },
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("resolution", resp.content.decode("utf-8"))
+
+        # Valid high-resolution WebP image must succeed cleanly
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media, MEDIA_URL="/media/"):
+                hi_webp = self._make_test_image("crisp_card.webp", fmt="WEBP", size=(1200, 900))
+                ok_resp = self.client.post(
+                    "/admin/Homepage/heropromocard/add/",
+                    data={
+                        "badge_text": "Crisp WebP",
+                        "badge_tone": "green",
+                        "theme": "mint",
+                        "title": "Crisp WebP Hero Card",
+                        "short_description": "Full 4:3 composition preserved",
+                        "category": str(self.cat.pk),
+                        "cta_text": "→",
+                        "target_url": "",
+                        "image": hi_webp,
+                        "image_url": "",
+                        "mobile_image_url": "",
+                        "is_active": "on",
+                        "show_on_desktop": "on",
+                        "show_on_mobile": "on",
+                        "display_order": "2",
+                    },
+                    HTTP_HOST="tipsycart.in",
+                )
+                self.assertEqual(ok_resp.status_code, 302)
+
+        css_src = (
+            settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "homepage_redesign.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn("aspect-ratio: 4 / 3;", css_src)
+        self.assertIn("object-fit: contain;", css_src)
+        self.assertIn("object-position: center center;", css_src)
+        self.assertNotIn(".tc-hero-cat-card:hover .tc-hero-cat-img", css_src)

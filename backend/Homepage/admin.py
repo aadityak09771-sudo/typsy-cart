@@ -16,10 +16,10 @@ from .signals import purge_homepage_cache
 from products.admin import validate_direct_image_url
 
 
-def _validate_uploaded_image(img, label="Image"):
+def _validate_uploaded_image(img, label="Image", min_width=0, min_height=0):
     if img and isinstance(img, UploadedFile):
-        if img.size > 12 * 1024 * 1024:
-            raise forms.ValidationError(f"{label} file must be smaller than 12 MB.")
+        if img.size > 15 * 1024 * 1024:
+            raise forms.ValidationError(f"{label} file must be smaller than 15 MB.")
         ext = os.path.splitext(img.name)[1].lower()
         if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
             raise forms.ValidationError(f"Supported {label.lower()} formats are JPG, PNG, WEBP, and GIF.")
@@ -27,12 +27,20 @@ def _validate_uploaded_image(img, label="Image"):
             if hasattr(img, "seek"):
                 img.seek(0)
             with Image.open(img) as pil_img:
+                fmt = (pil_img.format or "").upper()
+                width, height = pil_img.size
                 pil_img.verify()
         except (UnidentifiedImageError, OSError, ValueError):
             raise forms.ValidationError(f"{label} is corrupted or not a valid image file.")
         finally:
             if hasattr(img, "seek"):
                 img.seek(0)
+        if fmt not in {"JPEG", "PNG", "WEBP", "GIF"}:
+            raise forms.ValidationError(f"Supported {label.lower()} image formats are JPG, PNG, WEBP, and GIF.")
+        if (min_width and width < min_width) or (min_height and height < min_height):
+            raise forms.ValidationError(
+                f"{label} resolution ({width}x{height}px) is too low. Upload at least {min_width}x{min_height}px for sharp display."
+            )
     return img
 
 
@@ -59,10 +67,10 @@ class HeroBannerAdminForm(forms.ModelForm):
         fields = "__all__"
 
     def clean_image(self):
-        return _validate_uploaded_image(self.cleaned_data.get("image"), "Desktop banner image")
+        return _validate_uploaded_image(self.cleaned_data.get("image"), "Desktop banner image", min_width=300, min_height=200)
 
     def clean_mobile_image(self):
-        return _validate_uploaded_image(self.cleaned_data.get("mobile_image"), "Mobile hero image")
+        return _validate_uploaded_image(self.cleaned_data.get("mobile_image"), "Mobile hero image", min_width=240, min_height=180)
 
     def clean_image_url(self):
         return validate_direct_image_url(self.cleaned_data.get("image_url"))
@@ -187,10 +195,10 @@ class HeroPromoCardAdminForm(forms.ModelForm):
         fields = "__all__"
 
     def clean_image(self):
-        return _validate_uploaded_image(self.cleaned_data.get("image"), "Hero card image")
+        return _validate_uploaded_image(self.cleaned_data.get("image"), "Hero card image", min_width=300, min_height=200)
 
     def clean_mobile_image(self):
-        return _validate_uploaded_image(self.cleaned_data.get("mobile_image"), "Mobile promo card image")
+        return _validate_uploaded_image(self.cleaned_data.get("mobile_image"), "Mobile promo card image", min_width=240, min_height=180)
 
     def clean_image_url(self):
         return validate_direct_image_url(self.cleaned_data.get("image_url"))

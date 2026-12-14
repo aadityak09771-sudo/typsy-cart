@@ -8,7 +8,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.9">
+<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=3.0">
 {% endblock %}
 
 {% block structured_data %}
@@ -106,7 +106,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                             {% endif %}
                             <div class="tc-hero-cat-media">
                                 {% if card.image_url %}
-                                    <img src="{{ card.image_url }}" alt="{{ card.title }}" width="220" height="140" class="tc-hero-cat-img" {% if forloop.counter <= 4 %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %} onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                    <img src="{{ card.image_url }}" alt="{{ card.title }}" width="240" height="180" class="tc-hero-cat-img" {% if forloop.counter <= 4 %}fetchpriority="high" loading="eager"{% else %}loading="lazy" decoding="async"{% endif %} onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
                                     <span class="tc-hero-cat-fallback" aria-hidden="true" style="display:none;">
                                         <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
                                     </span>
@@ -183,7 +183,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                         <div class="tc-m-promo-right">
                             <div class="tc-m-promo-media">
                                 {% if mcard.mobile_image_url %}
-                                    <img src="{{ mcard.mobile_image_url }}" alt="{{ mcard.title }}" width="96" height="68" class="tc-m-promo-img" loading="eager" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                    <img src="{{ mcard.mobile_image_url }}" alt="{{ mcard.title }}" width="108" height="81" class="tc-m-promo-img" loading="eager" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
                                     <span class="tc-m-promo-fallback" aria-hidden="true" style="display:none;">
                                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
                                     </span>
