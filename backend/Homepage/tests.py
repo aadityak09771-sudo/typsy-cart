@@ -1542,8 +1542,8 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", css_src)
         self.assertIn(".tc-section-category .tc-rail-controls", css_src)
         self.assertIn("object-fit: contain;", css_src)
-        self.assertIn("homepage_redesign.css?v=2.8", home_html)
-        self.assertIn("homepage_redesign.js?v=2.5", home_html)
+        self.assertIn("homepage_redesign.css?v=2.9", home_html)
+        self.assertIn("homepage_redesign.js?v=2.6", home_html)
         self.assertIn("common.css?v=6.2", home_html)
         self.assertIn("All Categories", home_html)
         self.assertIn('class="tc-mobile-bottom-nav"', home_html)
@@ -2098,23 +2098,15 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
 
         html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
 
-        # No-Banner plan: large banner copy & old mobile banner element must not be rendered
-        self.assertNotIn('class="tc-hero-mobile-banner"', html)
-        self.assertNotIn("Everything You Need", html)
-        self.assertNotIn("Freshness Delivered Fast", html)
-
-        # Admin-managed Top Feature Strip (Desktop & Mobile)
-        self.assertIn('class="tc-feature-strip tc-feature-strip--desktop"', html)
-        self.assertIn('class="tc-feature-strip tc-feature-strip--mobile"', html)
-        self.assertIn("10 km Delivery", html)
-        self.assertIn("Best Offers", html)
-
-        # Desktop 4-card row without banner and without pagination dots
-        self.assertIn('class="tc-hero-desktop-shell tc-hero-desktop-shell--cards-only"', html)
+        # Desktop preserves original left hero copy + right 4-card carousel with arrows and NO pagination dots
+        self.assertIn('class="tc-hero-desktop-shell"', html)
+        self.assertIn("Everything You Need", html)
+        self.assertIn("Explore All Categories", html)
         self.assertIn('id="tc-hero-cat-rail"', html)
         self.assertIn('id="tc-hero-prev"', html)
         self.assertIn('id="tc-hero-next"', html)
         self.assertNotIn("tc-hero-dots", html)
+        self.assertNotIn('class="tc-feature-strip tc-feature-strip--desktop"', html)
 
         # Independent hero image rule: c1 has category with produce.jpg, hero card stage must NOT reuse produce.jpg
         desktop_stage_m = re.search(r'<div class="tc-hero-cards-stage">.*?</div>\s*</div>', html, re.S)
@@ -2123,7 +2115,12 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
         self.assertNotIn("Mobile Only Stacked Card", desktop_stage_m.group(0))
         self.assertNotIn("https://res.cloudinary.com/demo/image/upload/produce.jpg", desktop_stage_m.group(0))
 
-        # Mobile stacked horizontal promo cards below feature strip
+        # Mobile uses No-Banner layout: compact 4-col Feature Strip + stacked horizontal promo cards below
+        self.assertNotIn('class="tc-hero-mobile-banner"', html)
+        self.assertNotIn("Freshness Delivered Fast", html)
+        self.assertIn('class="tc-feature-strip tc-feature-strip--mobile"', html)
+        self.assertIn("10 km Delivery", html)
+        self.assertIn("Best Offers", html)
         self.assertIn('class="tc-mobile-promo-section"', html)
         self.assertIn("Mobile Only Stacked Card", html)
         self.assertIn("hero_custom.jpg", html)
@@ -2132,7 +2129,7 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
         css_src = (
             settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "homepage_redesign.css"
         ).read_text(encoding="utf-8")
-        self.assertIn("grid-auto-columns: calc((100% - 42px) / 4);", css_src)
+        self.assertIn("grid-auto-columns: calc((100% - 36px) / 4);", css_src)
         self.assertIn("flex-direction: column;", css_src)
         self.assertIn("flex-direction: row;", css_src)
 

@@ -8,7 +8,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.8">
+<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.9">
 {% endblock %}
 
 {% block structured_data %}
@@ -66,38 +66,81 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% block content %}
 <div class="tc-home-redesign">
 
-    <!-- 2. NO-BANNER HERO SECTION (TOP FEATURE STRIP + DESKTOP 4-CARD ROW + MOBILE STACKED PROMO CARDS) -->
-    {% if desktop_feature_items or mobile_feature_items or desktop_hero_cards or mobile_hero_cards %}
+    <!-- 2. RESPONSIVE HERO SECTION (DESKTOP: BANNER + 4-CARD CAROUSEL | MOBILE: NO-BANNER FEATURE STRIP + STACKED PROMO CARDS) -->
+    {% if hero_desktop or desktop_hero_cards or mobile_feature_items or mobile_hero_cards %}
     <section class="tc-hero-section" id="hero-categories" aria-label="TipsyCart Highlights">
         <div class="tc-home-container">
 
-            <!-- A. TOP FEATURE STRIP (DESKTOP & MOBILE) -->
-            {% if desktop_feature_items %}
-            <div class="tc-feature-strip tc-feature-strip--desktop" aria-label="TipsyCart Store Highlights">
-                {% for item in desktop_feature_items %}
-                    {% if item.target_url %}
-                    <a href="{{ item.target_url }}" class="tc-feature-cell">
-                    {% else %}
-                    <div class="tc-feature-cell">
+            <!-- A. DESKTOP HERO LAYOUT (>= 768px — ORIGINAL BANNER + 4-CARD CAROUSEL) -->
+            {% if hero_desktop or desktop_hero_cards %}
+            <div class="tc-hero-desktop-shell{% if not hero_desktop %} tc-hero-desktop-shell--cards-only{% endif %}">
+                {% if hero_desktop %}
+                <div class="tc-hero-left">
+                    {% if hero_desktop.badge_text %}
+                        <span class="tc-hero-tag-pill">{{ hero_desktop.badge_text }}</span>
                     {% endif %}
-                        <span class="tc-feature-icon-wrap" aria-hidden="true">
-                            {% include "home/partials/feature_icon.html" with item=item %}
-                        </span>
-                        <span class="tc-feature-copy">
-                            <span class="tc-feature-title">{{ item.title }}</span>
-                            {% if item.subtitle %}
-                                <span class="tc-feature-sub">{{ item.subtitle }}</span>
-                            {% endif %}
-                        </span>
-                    {% if item.target_url %}
+                    <h2 class="tc-hero-main-title">
+                        {{ hero_desktop.title_before }}{% if hero_desktop.title_highlight %}<span class="tc-hero-title-accent">{{ hero_desktop.title_highlight }}</span>{{ hero_desktop.title_after }}{% endif %}
+                    </h2>
+                    {% if hero_desktop.subtitle %}
+                        <p class="tc-hero-desc">{{ hero_desktop.subtitle }}</p>
+                    {% endif %}
+                    <a href="{{ hero_desktop.button_link|default:'/categories/' }}" class="tc-hero-cta-btn">
+                        <span>{{ hero_desktop.button_text|default:"Explore All Categories" }}</span>
+                        <span class="tc-arrow" aria-hidden="true">→</span>
                     </a>
-                    {% else %}
+                </div>
+                {% endif %}
+
+                {% if desktop_hero_cards %}
+                <div class="tc-hero-cards-stage">
+                    <button type="button" class="tc-hero-nav-btn tc-hero-prev" id="tc-hero-prev" aria-label="Previous hero cards" aria-controls="tc-hero-cat-rail">
+                        <span aria-hidden="true">‹</span>
+                    </button>
+
+                    <div class="tc-hero-cat-rail" id="tc-hero-cat-rail" tabindex="0" role="region" aria-label="Featured promotional cards carousel">
+                        {% for card in desktop_hero_cards %}
+                        <a href="{{ card.target_url }}" class="tc-hero-cat-card tc-hero-theme-{{ card.theme }}" title="{{ card.title }}">
+                            {% if card.badge_text %}
+                                <span class="tc-hero-promo-badge tc-tone-{{ card.badge_tone }}">{{ card.badge_text }}</span>
+                            {% endif %}
+                            <div class="tc-hero-cat-media">
+                                {% if card.image_url %}
+                                    <img src="{{ card.image_url }}" alt="{{ card.title }}" width="220" height="140" class="tc-hero-cat-img" {% if forloop.counter <= 4 %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %} onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                    <span class="tc-hero-cat-fallback" aria-hidden="true" style="display:none;">
+                                        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                    </span>
+                                {% else %}
+                                    <span class="tc-hero-cat-fallback" aria-hidden="true">
+                                        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                    </span>
+                                {% endif %}
+                            </div>
+                            <div class="tc-hero-cat-body">
+                                <div class="tc-hero-cat-title-row">
+                                    <span class="tc-hero-cat-badge" aria-hidden="true">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                                    </span>
+                                    <h3 class="tc-hero-cat-name">{{ card.title }}</h3>
+                                </div>
+                                {% if card.short_description %}
+                                    <p class="tc-hero-cat-desc">{{ card.short_description }}</p>
+                                {% endif %}
+                                <span class="tc-hero-card-cta" aria-hidden="true">{{ card.cta_text }}</span>
+                            </div>
+                        </a>
+                        {% endfor %}
                     </div>
-                    {% endif %}
-                {% endfor %}
+
+                    <button type="button" class="tc-hero-nav-btn tc-hero-next" id="tc-hero-next" aria-label="Next hero cards" aria-controls="tc-hero-cat-rail">
+                        <span aria-hidden="true">›</span>
+                    </button>
+                </div>
+                {% endif %}
             </div>
             {% endif %}
 
+            <!-- B. MOBILE TOP FEATURE STRIP (< 768px) -->
             {% if mobile_feature_items %}
             <div class="tc-feature-strip tc-feature-strip--mobile" aria-label="TipsyCart Quick Highlights">
                 {% for item in mobile_feature_items %}
@@ -119,52 +162,6 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                     </div>
                     {% endif %}
                 {% endfor %}
-            </div>
-            {% endif %}
-
-            <!-- B. DESKTOP PROMO / CATEGORY CARDS ROW (>= 768px, 4 CARDS PER VIEW, NO BANNER) -->
-            {% if desktop_hero_cards %}
-            <div class="tc-hero-desktop-shell tc-hero-desktop-shell--cards-only">
-                <div class="tc-hero-cards-stage">
-                    <button type="button" class="tc-hero-nav-btn tc-hero-prev" id="tc-hero-prev" aria-label="Previous hero cards" aria-controls="tc-hero-cat-rail">
-                        <span aria-hidden="true">‹</span>
-                    </button>
-
-                    <div class="tc-hero-cat-rail" id="tc-hero-cat-rail" tabindex="0" role="region" aria-label="Featured promotional cards carousel">
-                        {% for card in desktop_hero_cards %}
-                        <a href="{{ card.target_url }}" class="tc-hero-cat-card tc-hero-theme-{{ card.theme }}" title="{{ card.title }}">
-                            <div class="tc-hero-card-copy">
-                                {% if card.badge_text %}
-                                    <span class="tc-hero-promo-badge tc-tone-{{ card.badge_tone }}">{{ card.badge_text }}</span>
-                                {% endif %}
-                                <h3 class="tc-hero-cat-name">{{ card.title }}</h3>
-                                {% if card.short_description %}
-                                    <p class="tc-hero-cat-desc">{{ card.short_description }}</p>
-                                {% endif %}
-                            </div>
-                            <div class="tc-hero-card-bottom">
-                                <span class="tc-hero-card-cta" aria-hidden="true">{{ card.cta_text }}</span>
-                                <div class="tc-hero-cat-media">
-                                    {% if card.image_url %}
-                                        <img src="{{ card.image_url }}" alt="{{ card.title }}" width="220" height="150" class="tc-hero-cat-img" {% if forloop.counter <= 4 %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %} onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
-                                        <span class="tc-hero-cat-fallback" aria-hidden="true" style="display:none;">
-                                            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
-                                        </span>
-                                    {% else %}
-                                        <span class="tc-hero-cat-fallback" aria-hidden="true">
-                                            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
-                                        </span>
-                                    {% endif %}
-                                </div>
-                            </div>
-                        </a>
-                        {% endfor %}
-                    </div>
-
-                    <button type="button" class="tc-hero-nav-btn tc-hero-next" id="tc-hero-next" aria-label="Next hero cards" aria-controls="tc-hero-cat-rail">
-                        <span aria-hidden="true">›</span>
-                    </button>
-                </div>
             </div>
             {% endif %}
 
@@ -512,5 +509,5 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% block extra_js %}
 {{ featured_products|json_script:"homepage-products-data" }}
 {{ categories_data|json_script:"homepage-categories-data" }}
-<script src="{% static 'home/js/homepage_redesign.js' %}?v=2.5"></script>
+<script src="{% static 'home/js/homepage_redesign.js' %}?v=2.6"></script>
 {% endblock %}

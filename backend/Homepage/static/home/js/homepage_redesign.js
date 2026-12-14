@@ -225,7 +225,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const cards = Array.from(rail.querySelectorAll(".tc-hero-cat-card"));
         if (!cards.length) return;
 
-        const scroller = createRailScroller(rail, ".tc-hero-cat-card", 280);
+        const scroller = createRailScroller(rail, ".tc-hero-cat-card", 196);
         let autoTimer = null;
         let cooldownTimer = null;
         let isHovered = false;
