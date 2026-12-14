@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from products.models import Product, Category, Subcategory, ProductVariant, ProductImage
-from Homepage.models import HeroBanner, StoreSetting, DayWiseOffer, PromoBannerCard
+from Homepage.models import HeroBanner, HeroPromoCard, StoreSetting, DayWiseOffer, PromoBannerCard
 from orders.models import Coupon
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ def purge_homepage_cache():
 @receiver([post_save, post_delete], sender=ProductVariant)
 @receiver([post_save, post_delete], sender=ProductImage)
 @receiver([post_save, post_delete], sender=HeroBanner)
+@receiver([post_save, post_delete], sender=HeroPromoCard)
 @receiver([post_save, post_delete], sender=StoreSetting)
 @receiver([post_save, post_delete], sender=DayWiseOffer)
 @receiver([post_save, post_delete], sender=PromoBannerCard)

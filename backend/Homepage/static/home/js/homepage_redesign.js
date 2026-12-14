@@ -215,6 +215,120 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    // 0. Desktop Hero Promo Carousel (Left/Right Arrow Navigation, No Pagination Dots)
+    (function setupDesktopHeroPromoCarousel() {
+        const rail = document.getElementById("tc-hero-cat-rail");
+        const prevBtn = document.getElementById("tc-hero-prev");
+        const nextBtn = document.getElementById("tc-hero-next");
+        if (!rail) return;
+
+        const cards = Array.from(rail.querySelectorAll(".tc-hero-cat-card"));
+        if (!cards.length) return;
+
+        const scroller = createRailScroller(rail, ".tc-hero-cat-card", 196);
+        let autoTimer = null;
+        let cooldownTimer = null;
+        let isHovered = false;
+        let isFocused = false;
+        let isInteracting = false;
+
+        function pauseTemporarily(delayMs = 5000) {
+            isInteracting = true;
+            if (cooldownTimer) clearTimeout(cooldownTimer);
+            cooldownTimer = setTimeout(() => {
+                isInteracting = false;
+            }, delayMs);
+        }
+
+        function syncArrowVisibility() {
+            const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
+            const hide = maxScroll <= 4;
+            if (prevBtn) prevBtn.style.display = hide ? "none" : "";
+            if (nextBtn) nextBtn.style.display = hide ? "none" : "";
+        }
+
+        function onPrev(e) {
+            e.preventDefault();
+            pauseTemporarily();
+            scroller.step(-1);
+        }
+
+        function onNext(e) {
+            e.preventDefault();
+            pauseTemporarily();
+            scroller.step(1);
+        }
+
+        function onKeydown(e) {
+            if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                pauseTemporarily();
+                scroller.step(-1);
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                pauseTemporarily();
+                scroller.step(1);
+            }
+        }
+
+        function onMouseEnter() { isHovered = true; }
+        function onMouseLeave() { isHovered = false; }
+        function onFocusIn() { isFocused = true; }
+        function onFocusOut(e) {
+            if (!rail.contains(e.relatedTarget) && e.relatedTarget !== prevBtn && e.relatedTarget !== nextBtn) {
+                isFocused = false;
+            }
+        }
+        function onInteract() {
+            scroller.cancelProgrammatic();
+            pauseTemporarily(5000);
+        }
+
+        prevBtn?.addEventListener("click", onPrev);
+        nextBtn?.addEventListener("click", onNext);
+        rail.addEventListener("keydown", onKeydown);
+        rail.addEventListener("mouseenter", onMouseEnter);
+        rail.addEventListener("mouseleave", onMouseLeave);
+        rail.addEventListener("focusin", onFocusIn);
+        rail.addEventListener("focusout", onFocusOut);
+        rail.addEventListener("touchstart", onInteract, { passive: true });
+        rail.addEventListener("pointerdown", onInteract, { passive: true });
+        rail.addEventListener("wheel", onInteract, { passive: true });
+        window.addEventListener("resize", syncArrowVisibility);
+
+        syncArrowVisibility();
+
+        if (!prefersReducedMotion) {
+            autoTimer = setInterval(() => {
+                if (!document.contains(rail)) {
+                    clearInterval(autoTimer);
+                    autoTimer = null;
+                    return;
+                }
+                if (document.hidden || isHovered || isFocused || isInteracting) return;
+                if (rail.scrollWidth <= rail.clientWidth + 8) return;
+                scroller.step(1);
+            }, 4800);
+        }
+
+        teardowns.push(() => {
+            if (autoTimer) clearInterval(autoTimer);
+            if (cooldownTimer) clearTimeout(cooldownTimer);
+            scroller.teardown();
+            prevBtn?.removeEventListener("click", onPrev);
+            nextBtn?.removeEventListener("click", onNext);
+            rail.removeEventListener("keydown", onKeydown);
+            rail.removeEventListener("mouseenter", onMouseEnter);
+            rail.removeEventListener("mouseleave", onMouseLeave);
+            rail.removeEventListener("focusin", onFocusIn);
+            rail.removeEventListener("focusout", onFocusOut);
+            rail.removeEventListener("touchstart", onInteract);
+            rail.removeEventListener("pointerdown", onInteract);
+            rail.removeEventListener("wheel", onInteract);
+            window.removeEventListener("resize", syncArrowVisibility);
+        });
+    })();
+
     // 1. Category & Today's Deals Carousels
     setupCarousel({
         railSelector: "#tc-category-rail",

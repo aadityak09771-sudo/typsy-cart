@@ -216,6 +216,7 @@
     <a href="{% url 'admin:accounts_customer_changelist' %}" class="tc-nav-item">👥 Customers</a>
     <a href="{% url 'admin_cart_overview' %}" class="tc-nav-item">🛒 Cart Overview</a>
     <a href="{% url 'admin:Homepage_herobanner_changelist' %}" class="tc-nav-item">🖼️ Banners</a>
+    <a href="{% url 'admin:Homepage_heropromocard_changelist' %}" class="tc-nav-item">✨ Hero Cards</a>
     <a href="{% url 'admin:Homepage_faqitem_changelist' %}" class="tc-nav-item">❓ FAQs</a>
     <a href="{% url 'admin:Homepage_storesetting_changelist' %}" class="tc-nav-item">⚙️ Store Settings</a>
     <a href="{% url 'admin_analytics' %}" class="tc-nav-item">📈 Reports &amp; Analytics</a>
@@ -235,6 +236,9 @@
     </a>
     <a href="{% url 'admin:products_subcategory_add' %}" class="tc-action-btn">
       🏷️ Add Subcategory
+    </a>
+    <a href="{% url 'admin:Homepage_heropromocard_changelist' %}" class="tc-action-btn">
+      ✨ Manage Hero Cards
     </a>
     <a href="{% url 'admin:orders_coupon_add' %}" class="tc-action-btn">
       🎟️ Create Coupon

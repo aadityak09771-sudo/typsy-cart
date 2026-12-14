@@ -1542,8 +1542,8 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", css_src)
         self.assertIn(".tc-section-category .tc-rail-controls", css_src)
         self.assertIn("object-fit: contain;", css_src)
-        self.assertIn("homepage_redesign.css?v=2.6", home_html)
-        self.assertIn("homepage_redesign.js?v=2.3", home_html)
+        self.assertIn("homepage_redesign.css?v=2.7", home_html)
+        self.assertIn("homepage_redesign.js?v=2.4", home_html)
         self.assertIn("common.css?v=6.2", home_html)
         self.assertIn("All Categories", home_html)
         self.assertIn('class="tc-mobile-bottom-nav"', home_html)
@@ -1985,3 +1985,171 @@ class PromoBannerCardTests(TestCase):
         purge_homepage_cache()
         hidden_resp = self.client.get("/")
         self.assertNotContains(hidden_resp, "Festive Mithai Box")
+
+
+class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.cat = Category.objects.create(
+            name="Fresh Produce Redesign",
+            slug="fresh-produce-redesign",
+            description="Farm fresh fruits and vegetables",
+            image_url="https://res.cloudinary.com/demo/image/upload/produce.jpg",
+            is_active=True,
+            approval_status="approved",
+            show_on_homepage=True,
+            display_order=1,
+            homepage_display_order=1,
+        )
+        self.sub = Subcategory.objects.create(
+            category=self.cat,
+            name="Seasonal Fruits",
+            slug="seasonal-fruits-redesign",
+            image_url="https://res.cloudinary.com/demo/image/upload/fruits.jpg",
+            is_active=True,
+            approval_status="approved",
+            display_order=1,
+        )
+        Product.objects.create(
+            name="Red Apples Pack",
+            category=self.cat.name,
+            category_ref=self.cat,
+            subcategory=self.sub.name,
+            subcategory_ref=self.sub,
+            price=Decimal("120.00"),
+            stock=15,
+            is_active=True,
+            approval_status="approved",
+        )
+
+    def test_responsive_hero_section_and_admin_hero_promo_cards(self):
+        from django.conf import settings
+        from django.contrib.auth import get_user_model
+        from django.core.cache import cache
+        from Homepage.models import HeroBanner, HeroPromoCard
+        from Homepage.signals import purge_homepage_cache
+
+        HeroBanner.objects.all().delete()
+        HeroPromoCard.objects.all().delete()
+        HeroBanner.objects.create(
+            badge_text="KANPUR'S ONLINE STORE",
+            title="Everything You Need in One Place",
+            title_highlight="in One Place",
+            subtitle="Groceries, fresh produce and essentials delivered in Kanpur.",
+            button_text="Explore All Categories",
+            button_link="/categories/",
+            mobile_title="Freshness Delivered Fast",
+            mobile_image_url="/static/home/images/home-hero-mobile.png",
+            is_active=True,
+            show_on_desktop=True,
+            show_on_mobile=True,
+        )
+        c1 = HeroPromoCard.objects.create(
+            badge_text="Fresh & Healthy",
+            badge_tone="green",
+            theme="mint",
+            title="Hero Produce Card",
+            short_description="Farm-fresh produce everyday",
+            category=self.cat,
+            # Intentionally leave image_url blank to prove Category.image_url is NEVER reused!
+            image_url="",
+            display_order=1,
+            is_active=True,
+            show_on_desktop=True,
+            show_on_mobile=True,
+        )
+        c2 = HeroPromoCard.objects.create(
+            badge_text="Mobile Special",
+            badge_tone="pink",
+            theme="pink",
+            title="Mobile Only Flash Strip",
+            short_description="Swipe deals on mobile",
+            image_url="https://res.cloudinary.com/demo/image/upload/hero_custom.jpg",
+            display_order=2,
+            is_active=True,
+            show_on_desktop=False,
+            show_on_mobile=True,
+        )
+        purge_homepage_cache()
+        cache.clear()
+
+        html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        # Desktop left hero copy + right 4-card carousel with arrows and NO pagination dots
+        self.assertIn('class="tc-hero-desktop-shell"', html)
+        self.assertIn("Everything You Need", html)
+        self.assertIn("Explore All Categories", html)
+        self.assertIn('id="tc-hero-cat-rail"', html)
+        self.assertIn('id="tc-hero-prev"', html)
+        self.assertIn('id="tc-hero-next"', html)
+        self.assertNotIn("tc-hero-dots", html)
+
+        # Independent hero image rule: c1 has category with produce.jpg, hero card stage must NOT reuse produce.jpg
+        desktop_stage_m = re.search(r'<div class="tc-hero-cards-stage">.*?</div>\s*</div>', html, re.S)
+        self.assertIsNotNone(desktop_stage_m)
+        self.assertIn("Hero Produce Card", desktop_stage_m.group(0))
+        self.assertNotIn("Mobile Only Flash Strip", desktop_stage_m.group(0))
+        self.assertNotIn("https://res.cloudinary.com/demo/image/upload/produce.jpg", desktop_stage_m.group(0))
+
+        # Mobile pink hero banner + independent swipe strip below (~3.5 cards)
+        self.assertIn('class="tc-hero-mobile-banner"', html)
+        self.assertIn("Freshness Delivered Fast", html)
+        self.assertIn("/static/home/images/home-hero-mobile.png", html)
+        self.assertIn('class="tc-mobile-promo-section"', html)
+        self.assertIn("Mobile Only Flash Strip", html)
+        self.assertIn("hero_custom.jpg", html)
+
+        css_src = (
+            settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "homepage_redesign.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn("grid-auto-columns: calc((100% - 36px) / 4);", css_src)
+        self.assertIn("flex: 0 0 calc((100% - 22px) / 3.45);", css_src)
+
+        # Admin drag-and-drop reorder endpoint requires staff permission & persists order
+        User = get_user_model()
+        staff = User.objects.create_user(
+            username="hero_admin_tester",
+            email="hero_admin@tipsycart.in",
+            password="StrongPass!123",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(staff)
+        reorder_resp = self.client.post(
+            "/admin/Homepage/heropromocard/reorder/",
+            data=json.dumps({"ordered_ids": [c2.id, c1.id]}),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(reorder_resp.status_code, 200)
+        self.assertTrue(reorder_resp.json()["ok"])
+        c1.refresh_from_db()
+        c2.refresh_from_db()
+        self.assertEqual(c2.display_order, 1)
+        self.assertEqual(c1.display_order, 2)
+
+    def test_shop_category_page_removes_hero_banner_and_renders_image_subcat_slider(self):
+        from django.conf import settings
+
+        cat_html = self.client.get(
+            "/shop/?category=fresh-produce-redesign",
+            HTTP_HOST="tipsycart.in",
+        ).content.decode("utf-8")
+        self.assertNotIn('id="shop-hero"', cat_html)
+        self.assertNotIn('class="shop-benefits"', cat_html)
+        self.assertIn('aria-label="Breadcrumb"', cat_html)
+        self.assertIn('class="tc-subcat-slider-wrap"', cat_html)
+        self.assertIn('id="tc-subcat-slider"', cat_html)
+        self.assertIn('id="tc-subcat-prev"', cat_html)
+        self.assertIn('id="tc-subcat-next"', cat_html)
+        self.assertIn("All Fresh Produce Redesign", cat_html)
+        self.assertIn("Seasonal Fruits", cat_html)
+        self.assertIn("Red Apples Pack", cat_html)
+
+        shop_css_src = (
+            settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "shop.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn("grid-template-columns: repeat(5, minmax(0, 1fr));", shop_css_src)
+        self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", shop_css_src)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", shop_css_src)

@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from products.models import Product, Category, Subcategory, ProductColour, ColorMaster
-from Homepage.models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer, PromoBannerCard
+from Homepage.models import StoreSetting, HeroBanner, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
 from orders.models import Coupon, CouponRedemption
 from orders.services import user_has_qualifying_order
 from .signals import HOMEPAGE_CACHE_KEY, get_homepage_cache_key, purge_homepage_cache
@@ -266,10 +266,63 @@ def home(request):
 
         store_setting = StoreSetting.get_settings()
 
-        # Hero Banners: support multiple active banners ordered by admin
+        # Hero Banners: support independent desktop & mobile active banners ordered by admin
         hero_banners_qs = HeroBanner.objects.filter(is_active=True).order_by("display_order", "-created_at")
         hero_banners = list(hero_banners_qs)
-        hero_banner = hero_banners[0] if hero_banners else None
+        desktop_hero_banner = next((b for b in hero_banners if getattr(b, "show_on_desktop", True)), None)
+        mobile_hero_banner = next((b for b in hero_banners if getattr(b, "show_on_mobile", True)), None)
+        hero_banner = desktop_hero_banner or mobile_hero_banner or (hero_banners[0] if hero_banners else None)
+
+        def _split_hero_title(full_title, highlight):
+            text = (full_title or "").strip()
+            hl = (highlight or "").strip()
+            if hl and hl in text:
+                before, after = text.split(hl, 1)
+                return before, hl, after
+            return text, "", ""
+
+        def _serialize_hero_banner(banner, is_mobile=False):
+            if not banner:
+                return None
+            raw_title = (banner.mobile_title or banner.title) if is_mobile else banner.title
+            t_before, t_hl, t_after = _split_hero_title(raw_title, getattr(banner, "title_highlight", ""))
+            return {
+                "id": banner.id,
+                "badge_text": (banner.mobile_badge_text or banner.badge_text) if is_mobile else banner.badge_text,
+                "title": raw_title,
+                "title_before": t_before,
+                "title_highlight": t_hl,
+                "title_after": t_after,
+                "subtitle": (banner.mobile_subtitle or banner.subtitle) if is_mobile else banner.subtitle,
+                "button_text": (banner.mobile_button_text or banner.button_text) if is_mobile else banner.button_text,
+                "button_link": (banner.mobile_button_link or banner.button_link) if is_mobile else banner.button_link,
+                "image_url": banner.get_mobile_image_url() if is_mobile else banner.get_image_url(),
+            }
+
+        hero_desktop = _serialize_hero_banner(desktop_hero_banner, is_mobile=False)
+        hero_mobile = _serialize_hero_banner(mobile_hero_banner, is_mobile=True)
+
+        # Independent Admin-managed Hero & Promotional Cards (Desktop right carousel + Mobile swipe strip)
+        hero_cards_qs = HeroPromoCard.objects.filter(is_active=True).select_related("category").order_by("display_order", "id")
+        desktop_hero_cards = []
+        mobile_hero_cards = []
+        for hcard in hero_cards_qs:
+            serialized_card = {
+                "id": hcard.id,
+                "title": hcard.title,
+                "short_description": hcard.short_description,
+                "badge_text": hcard.badge_text,
+                "badge_tone": hcard.badge_tone or "pink",
+                "theme": hcard.theme or "pink",
+                "cta_text": hcard.cta_text or "→",
+                "target_url": hcard.get_target_url(),
+                "image_url": hcard.get_hero_image_url(),
+                "mobile_image_url": hcard.get_mobile_image_url(),
+            }
+            if hcard.show_on_desktop:
+                desktop_hero_cards.append(serialized_card)
+            if hcard.show_on_mobile:
+                mobile_hero_cards.append(serialized_card)
 
         # Fetch ALL active approved categories dynamically for Desktop & Mobile Homepage
         # Ordered by homepage_display_order, display_order, name
@@ -536,6 +589,10 @@ def home(request):
         featured_products = []
         hero_banner = None
         hero_banners = []
+        hero_desktop = None
+        hero_mobile = None
+        desktop_hero_cards = []
+        mobile_hero_cards = []
         categories_list = []
         categories_data = []
         homepage_categories = []
@@ -551,6 +608,10 @@ def home(request):
         "featured_products": featured_products,
         "hero_banner": hero_banner,
         "hero_banners": hero_banners,
+        "hero_desktop": hero_desktop,
+        "hero_mobile": hero_mobile,
+        "desktop_hero_cards": desktop_hero_cards,
+        "mobile_hero_cards": mobile_hero_cards,
         "homepage_categories": homepage_categories,
         "categories_list": categories_list,
         "categories_data": categories_data,

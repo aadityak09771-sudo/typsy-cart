@@ -21,12 +21,13 @@
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/shop.css' %}?v=3.6">
+<link rel="stylesheet" href="{% static 'home/css/shop.css' %}?v=3.7">
 {% endblock %}
 
 {% block content %}
-<div class="shop-page">
+<div class="shop-page{% if selected_category or selected_subcategory %} is-category-view{% endif %}">
 
+    {% if not selected_category and not selected_subcategory %}
     <section class="shop-hero" id="shop-hero">
         <!-- Responsive Picture Element for Device-Specific Image Loading -->
         <picture class="shop-hero-picture">
@@ -87,45 +88,98 @@
             </div>
         </div>
     </section>
+    {% endif %}
 
     <section class="shop-section" id="shop-products">
 
-        <nav aria-label="Breadcrumb" style="font-size: 13px; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <a href="/" style="color: #64748b; text-decoration: none; font-weight: 600;">Home</a>
-            <span style="color: #cbd5e1;">/</span>
-            <a href="/shop/" style="color: #64748b; text-decoration: none; font-weight: 600;">Shop</a>
+        <div class="tc-shop-breadcrumb-row">
+            <nav class="tc-shop-breadcrumb" aria-label="Breadcrumb">
+                <a href="/" class="tc-bc-link">Home</a>
+                <span class="tc-bc-sep" aria-hidden="true">/</span>
+                <a href="/shop/" class="tc-bc-link">Shop</a>
+                {% if selected_category %}
+                <span class="tc-bc-sep" aria-hidden="true">/</span>
+                {% if selected_subcategory %}
+                    <a href="/shop/?category={{ selected_category.slug|lower }}" class="tc-bc-link">{{ selected_category.name }}</a>
+                {% else %}
+                    <span class="tc-bc-current">{{ selected_category.name }}</span>
+                {% endif %}
+                {% endif %}
+                {% if selected_subcategory %}
+                <span class="tc-bc-sep" aria-hidden="true">/</span>
+                <span class="tc-bc-current">{{ selected_subcategory.name }}</span>
+                {% endif %}
+            </nav>
             {% if selected_category %}
-            <span style="color: #cbd5e1;">/</span>
-            <a href="/shop/?category={{ selected_category.slug|lower }}" style="color: #64748b; text-decoration: none; font-weight: 600;">{{ selected_category.name }}</a>
+            <div class="tc-bc-quick-links">
+                <a href="/shop/" class="tc-back-cat-link">All Products</a>
+                <a href="/categories/" class="tc-browse-cats-link">All Categories</a>
+            </div>
             {% endif %}
-            {% if selected_subcategory %}
-            <span style="color: #cbd5e1;">/</span>
-            <span style="color: #0f172a; font-weight: 700;">{{ selected_subcategory.name }}</span>
-            {% endif %}
-        </nav>
+        </div>
 
+        {% if selected_category or selected_subcategory %}
+        <div class="tc-cat-heading-bar">
+            <h1 class="hero-title">{{ page_h1 }}</h1>
+        </div>
+        {% else %}
         <div class="section-heading">
             <div>
                 <span class="section-eyebrow">TIPSYCART CATALOG</span>
-                <h2>{% if selected_subcategory %}{{ selected_subcategory.name }}{% elif selected_category %}{{ selected_category.name }}{% else %}Explore Active Products{% endif %}</h2>
+                <h2>Explore Active Products</h2>
                 <p>{{ category_intro }}</p>
             </div>
         </div>
+        {% endif %}
 
         {% if selected_category %}
-        <!-- Category / Subcategory Context Bar: Hide unrelated main categories, link back cleanly -->
-        <div class="tc-cat-context-bar" aria-label="Category navigation">
-            <a href="/shop/" class="tc-back-cat-link">← All Categories</a>
-            <a href="/categories/" class="tc-browse-cats-link">Browse All Categories</a>
-        </div>
-
         {% if subcategories_for_selected %}
-        <nav class="tc-ssr-subcat-nav" aria-label="Browse {{ selected_category.name }} Subcategories">
-            <a href="/shop/?category={{ selected_category.slug|lower }}" class="tc-ssr-subcat-pill {% if not selected_subcategory %}active{% endif %}">All {{ selected_category.name }}</a>
-            {% for sub in subcategories_for_selected %}
-                <a href="/shop/?category={{ selected_category.slug|lower }}&subcategory={{ sub.slug|lower }}" class="tc-ssr-subcat-pill {% if selected_subcategory and selected_subcategory.slug|lower == sub.slug|lower %}active{% endif %}">{{ sub.name }}</a>
-            {% endfor %}
-        </nav>
+        <div class="tc-subcat-slider-wrap">
+            <button type="button" class="tc-subcat-arrow tc-subcat-prev" id="tc-subcat-prev" aria-label="Scroll subcategories left" aria-controls="tc-subcat-slider">
+                <span aria-hidden="true">‹</span>
+            </button>
+            <nav class="tc-ssr-subcat-nav" id="tc-subcat-slider" aria-label="Browse {{ selected_category.name }} Subcategories">
+                <a href="/shop/?category={{ selected_category.slug|lower }}" class="tc-ssr-subcat-pill tc-subcat-card {% if not selected_subcategory %}active{% endif %}" title="All {{ selected_category.name }}">
+                    <div class="tc-subcat-thumb">
+                        {% with cat_img=selected_category.get_image_url %}
+                            {% if cat_img and "tipsycart-logo.png" not in cat_img %}
+                                <img src="{{ cat_img }}" alt="{{ selected_category.name }}" width="72" height="58" class="tc-subcat-img" loading="eager" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                <span class="tc-subcat-fallback" aria-hidden="true" style="display:none;">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                                </span>
+                            {% else %}
+                                <span class="tc-subcat-fallback" aria-hidden="true">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                                </span>
+                            {% endif %}
+                        {% endwith %}
+                    </div>
+                    <span class="tc-subcat-name">All {{ selected_category.name }}</span>
+                </a>
+                {% for sub in subcategories_for_selected %}
+                <a href="/shop/?category={{ selected_category.slug|lower }}&subcategory={{ sub.slug|lower }}" class="tc-ssr-subcat-pill tc-subcat-card {% if selected_subcategory and selected_subcategory.slug|lower == sub.slug|lower %}active{% endif %}" title="{{ sub.name }}">
+                    <div class="tc-subcat-thumb">
+                        {% with sub_img=sub.get_image_url %}
+                            {% if sub_img and "tipsycart-logo.png" not in sub_img %}
+                                <img src="{{ sub_img }}" alt="{{ sub.name }}" width="72" height="58" class="tc-subcat-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                <span class="tc-subcat-fallback" aria-hidden="true" style="display:none;">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                </span>
+                            {% else %}
+                                <span class="tc-subcat-fallback" aria-hidden="true">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                </span>
+                            {% endif %}
+                        {% endwith %}
+                    </div>
+                    <span class="tc-subcat-name">{{ sub.name }}</span>
+                </a>
+                {% endfor %}
+            </nav>
+            <button type="button" class="tc-subcat-arrow tc-subcat-next" id="tc-subcat-next" aria-label="Scroll subcategories right" aria-controls="tc-subcat-slider">
+                <span aria-hidden="true">›</span>
+            </button>
+        </div>
         {% endif %}
         {% else %}
         <!-- Crawlable Main Category Anchor Links (Unfiltered Shop Page Only) -->
@@ -139,46 +193,45 @@
         </nav>
         {% endif %}
 
-        <form id="shop-toolbar-form" class="shop-toolbar" method="get" action="/shop/">
-            {% if selected_category and selected_category.slug %}
-                <input type="hidden" name="category" value="{{ selected_category.slug|lower }}">
-            {% endif %}
-            {% if selected_subcategory and selected_subcategory.slug %}
-                <input type="hidden" name="subcategory" value="{{ selected_subcategory.slug|lower }}">
-            {% endif %}
-
-            <div class="search-wrap">
-                <span class="search-icon" aria-hidden="true">⌕</span>
-                <input
-                    id="search-input"
-                    name="search"
-                    type="search"
-                    value="{{ search_query }}"
-                    placeholder="Search {% if selected_category %}in {{ selected_category.name }}{% else %}products, brands and essentials{% endif %}..."
-                    aria-label="Search products"
-                >
-                <button type="submit" class="tc-search-submit-btn">Search</button>
-                {% if search_query %}
-                    <a href="/shop/{% if selected_category and selected_category.slug %}?category={{ selected_category.slug|lower }}{% if selected_subcategory and selected_subcategory.slug %}&subcategory={{ selected_subcategory.slug|lower }}{% endif %}{% endif %}" class="tc-clear-search-link" aria-label="Clear search">Clear</a>
-                {% endif %}
-            </div>
-
-            <div class="filter-wrap">
-                <label class="visually-hidden" for="sort-filter">Sort products</label>
-                <select id="sort-filter" name="sort" aria-label="Sort products">
-                    <option value="default" {% if selected_sort == 'default' or not selected_sort %}selected{% endif %}>Recommended</option>
-                    <option value="low" {% if selected_sort == 'low' or selected_sort == 'price-low' %}selected{% endif %}>Price: Low to High</option>
-                    <option value="high" {% if selected_sort == 'high' or selected_sort == 'price-high' %}selected{% endif %}>Price: High to Low</option>
-                    <option value="name" {% if selected_sort == 'name' %}selected{% endif %}>Name: A to Z</option>
-                </select>
-            </div>
-        </form>
-
-        <div class="product-results-header">
+        <div class="tc-shop-controls-bar">
             <p id="results-count" class="results-count" aria-live="polite">
                 {{ total_products_count }} product(s) found
             </p>
-            <span class="secure-shopping-note">Kanpur Online Store</span>
+
+            <form id="shop-toolbar-form" class="shop-toolbar" method="get" action="/shop/">
+                {% if selected_category and selected_category.slug %}
+                    <input type="hidden" name="category" value="{{ selected_category.slug|lower }}">
+                {% endif %}
+                {% if selected_subcategory and selected_subcategory.slug %}
+                    <input type="hidden" name="subcategory" value="{{ selected_subcategory.slug|lower }}">
+                {% endif %}
+
+                <div class="search-wrap">
+                    <span class="search-icon" aria-hidden="true">⌕</span>
+                    <input
+                        id="search-input"
+                        name="search"
+                        type="search"
+                        value="{{ search_query }}"
+                        placeholder="Search {% if selected_category %}in {{ selected_category.name }}{% else %}products, brands and essentials{% endif %}..."
+                        aria-label="Search products"
+                    >
+                    <button type="submit" class="tc-search-submit-btn">Search</button>
+                    {% if search_query %}
+                        <a href="/shop/{% if selected_category and selected_category.slug %}?category={{ selected_category.slug|lower }}{% if selected_subcategory and selected_subcategory.slug %}&subcategory={{ selected_subcategory.slug|lower }}{% endif %}{% endif %}" class="tc-clear-search-link" aria-label="Clear search">Clear</a>
+                    {% endif %}
+                </div>
+
+                <div class="filter-wrap">
+                    <label class="tc-sort-label" for="sort-filter">Sort by:</label>
+                    <select id="sort-filter" name="sort" aria-label="Sort products">
+                        <option value="default" {% if selected_sort == 'default' or not selected_sort %}selected{% endif %}>Recommended</option>
+                        <option value="low" {% if selected_sort == 'low' or selected_sort == 'price-low' %}selected{% endif %}>Price: Low to High</option>
+                        <option value="high" {% if selected_sort == 'high' or selected_sort == 'price-high' %}selected{% endif %}>Price: High to Low</option>
+                        <option value="name" {% if selected_sort == 'name' %}selected{% endif %}>Name: A to Z</option>
+                    </select>
+                </div>
+            </form>
         </div>
 
         <section
@@ -359,5 +412,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'home/js/shop.js' %}?v=3.0"></script>
+<script src="{% static 'home/js/shop.js' %}?v=3.1"></script>
 {% endblock %}

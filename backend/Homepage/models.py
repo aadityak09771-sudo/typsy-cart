@@ -66,13 +66,71 @@ class StoreSetting(models.Model):
 
 
 class HeroBanner(models.Model):
-    title = models.CharField(max_length=200, default="Everything you need, all in one cart.")
-    subtitle = models.CharField(max_length=300, blank=True, default="From fresh groceries to personal care and safety essentials, shop what matters with TipsyCart.")
-    badge_text = models.CharField(max_length=100, blank=True, default="KANPUR'S HYPERLOCAL LIFESTYLE STORE")
-    image = models.ImageField(upload_to="banners/", max_length=500, blank=True, null=True, help_text="Upload custom banner image")
+    title = models.CharField(max_length=200, default="Everything You Need in One Place")
+    title_highlight = models.CharField(
+        max_length=100,
+        blank=True,
+        default="in One Place",
+        help_text="Optional phrase inside Title highlighted in brand pink",
+    )
+    subtitle = models.CharField(
+        max_length=300,
+        blank=True,
+        default="Groceries, fresh produce, daily essentials, beauty, personal care and more — delivered in Kanpur.",
+    )
+    badge_text = models.CharField(max_length=100, blank=True, default="KANPUR'S ONLINE E-COMMERCE STORE")
+    image = models.ImageField(upload_to="banners/", max_length=500, blank=True, null=True, help_text="Upload custom desktop banner image")
     image_url = models.CharField(max_length=500, blank=True, default="/static/home/images/shop-banner-desktop.png")
-    button_text = models.CharField(max_length=50, default="Explore Products")
-    button_link = models.CharField(max_length=200, default="/shop/")
+    button_text = models.CharField(max_length=50, default="Explore All Categories")
+    button_link = models.CharField(max_length=200, default="/categories/")
+
+    # Independent Mobile Hero Configuration
+    mobile_badge_text = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Optional mobile badge override (leaves desktop badge if blank)",
+    )
+    mobile_title = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        help_text="Optional mobile heading override (uses desktop title if blank)",
+    )
+    mobile_subtitle = models.CharField(
+        max_length=300,
+        blank=True,
+        default="",
+        help_text="Optional mobile description override (uses desktop subtitle if blank)",
+    )
+    mobile_button_text = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        help_text="Optional mobile CTA button override (uses desktop button text if blank)",
+    )
+    mobile_button_link = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        help_text="Optional mobile CTA URL override (uses desktop button link if blank)",
+    )
+    mobile_image = models.ImageField(
+        upload_to="banners/mobile/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Upload separate mobile hero image (stored independently from desktop and categories)",
+    )
+    mobile_image_url = models.CharField(
+        max_length=500,
+        blank=True,
+        default="/static/home/images/home-hero-mobile.png",
+        help_text="Or paste external direct image URL for mobile hero",
+    )
+
+    show_on_desktop = models.BooleanField(default=True, help_text="Display this hero banner on Desktop")
+    show_on_mobile = models.BooleanField(default=True, help_text="Display this hero banner on Mobile")
     display_order = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -88,6 +146,8 @@ class HeroBanner(models.Model):
     def save(self, *args, **kwargs):
         if self.image and self.image_url and self.image_url.startswith("/media/"):
             self.image_url = ""
+        if self.mobile_image and self.mobile_image_url and self.mobile_image_url.startswith("/media/"):
+            self.mobile_image_url = ""
         super().save(*args, **kwargs)
 
     def get_image_url(self):
@@ -97,6 +157,158 @@ class HeroBanner(models.Model):
             except Exception:
                 pass
         return self.image_url or "/static/home/images/shop-banner-desktop.png"
+
+    def get_mobile_image_url(self):
+        if self.mobile_image:
+            try:
+                return self.mobile_image.url
+            except Exception:
+                pass
+        return (self.mobile_image_url or "").strip() or "/static/home/images/home-hero-mobile.png"
+
+
+class HeroPromoCard(models.Model):
+    """
+    Admin-managed promotional cards for the Desktop Hero right-hand carousel
+    and the compact Mobile horizontal swipeable strip below the Mobile Hero banner.
+    Hero images are stored independently from Category thumbnails.
+    """
+    THEME_CHOICES = [
+        ("mint", "Fresh Mint Green"),
+        ("pink", "Blush Pink"),
+        ("blue", "Cool Sky Blue"),
+        ("amber", "Warm Cream & Amber"),
+    ]
+    BADGE_TONE_CHOICES = [
+        ("green", "Green Pill"),
+        ("pink", "Deep Pink Pill"),
+        ("blue", "Royal Blue Pill"),
+        ("orange", "Bright Orange Pill"),
+        ("amber", "Amber Pill"),
+    ]
+
+    title = models.CharField(
+        max_length=80,
+        help_text="Custom promotional card title (e.g. Fruits & Vegetables, Up to 40% OFF, New Arrivals)",
+    )
+    short_description = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text="Short 2-6 word description shown below the card title",
+    )
+    badge_text = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        help_text="Promotional badge label at top of card (e.g. Fresh & Healthy, Up to 40% OFF)",
+    )
+    badge_tone = models.CharField(
+        max_length=20,
+        choices=BADGE_TONE_CHOICES,
+        default="pink",
+        help_text="Color of the promotional badge pill",
+    )
+    theme = models.CharField(
+        max_length=20,
+        choices=THEME_CHOICES,
+        default="pink",
+        help_text="Pastel background theme of the card",
+    )
+    category = models.ForeignKey(
+        "products.Category",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hero_promo_cards",
+        help_text="Optional linked category (used only for navigation URL if Custom URL is empty; never reuses category thumbnail)",
+    )
+    cta_text = models.CharField(
+        max_length=40,
+        blank=True,
+        default="→",
+        help_text="CTA text or arrow shown on the card",
+    )
+    target_url = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Destination URL (leave blank to link to selected Category or /shop/)",
+    )
+    image = models.ImageField(
+        upload_to="hero_cards/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Independent hero card image upload (stored separately from Category images)",
+    )
+    image_url = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Or external direct hero image URL (Cloudinary/static)",
+    )
+    mobile_image = models.ImageField(
+        upload_to="hero_cards/mobile/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Optional separate compact image for Mobile promo strip (uses desktop hero image if blank)",
+    )
+    mobile_image_url = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Or optional external direct image URL for Mobile promo strip",
+    )
+    show_on_desktop = models.BooleanField(default=True, db_index=True, help_text="Show in Desktop Hero Carousel")
+    show_on_mobile = models.BooleanField(default=True, db_index=True, help_text="Show in Mobile Promo Strip")
+    display_order = models.PositiveIntegerField(default=0, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["display_order", "id"]
+        verbose_name = "Hero & Promo Card"
+        verbose_name_plural = "Hero & Promo Cards"
+
+    def __str__(self):
+        return f"{self.title} ({self.badge_text or 'Hero Card'})"
+
+    def save(self, *args, **kwargs):
+        if self.image and self.image_url and self.image_url.startswith("/media/"):
+            self.image_url = ""
+        if self.mobile_image and self.mobile_image_url and self.mobile_image_url.startswith("/media/"):
+            self.mobile_image_url = ""
+        super().save(*args, **kwargs)
+
+    def get_hero_image_url(self) -> str:
+        """Return ONLY independently uploaded/configured hero card image; never fall back to Category image."""
+        if self.image:
+            try:
+                return self.image.url
+            except Exception:
+                pass
+        return (self.image_url or "").strip()
+
+    def get_mobile_image_url(self) -> str:
+        """Return mobile-specific hero promo image if set, else the hero card image (never Category image)."""
+        if self.mobile_image:
+            try:
+                return self.mobile_image.url
+            except Exception:
+                pass
+        if (self.mobile_image_url or "").strip():
+            return self.mobile_image_url.strip()
+        return self.get_hero_image_url()
+
+    def get_target_url(self) -> str:
+        if self.target_url and self.target_url.strip():
+            return self.target_url.strip()
+        if self.category and getattr(self.category, "slug", ""):
+            return f"/shop/?category={self.category.slug.lower()}"
+        return "/shop/"
 
 
 class FAQItem(models.Model):

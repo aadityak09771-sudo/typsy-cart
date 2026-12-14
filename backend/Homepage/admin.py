@@ -1,11 +1,26 @@
+import json
 import os
 from django import forms
 from django.contrib import admin
 from django.core.files.uploadedfile import UploadedFile
+from django.db import transaction
+from django.http import JsonResponse
+from django.urls import path
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from .models import StoreSetting, HeroBanner, FAQItem, DayWiseOffer, PromoBannerCard
+from .models import StoreSetting, HeroBanner, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
+from .signals import purge_homepage_cache
 from products.admin import validate_direct_image_url
+
+
+def _validate_uploaded_image(img, label="Image"):
+    if img and isinstance(img, UploadedFile):
+        if img.size > 12 * 1024 * 1024:
+            raise forms.ValidationError(f"{label} file must be smaller than 12 MB.")
+        ext = os.path.splitext(img.name)[1].lower()
+        if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
+            raise forms.ValidationError(f"Supported {label.lower()} formats are JPG, PNG, WEBP, and GIF.")
+    return img
 
 
 class HeroBannerAdminForm(forms.ModelForm):
@@ -14,17 +29,16 @@ class HeroBannerAdminForm(forms.ModelForm):
         fields = "__all__"
 
     def clean_image(self):
-        img = self.cleaned_data.get("image")
-        if img and isinstance(img, UploadedFile):
-            if img.size > 12 * 1024 * 1024:
-                raise forms.ValidationError("Banner image file must be smaller than 12 MB.")
-            ext = os.path.splitext(img.name)[1].lower()
-            if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
-                raise forms.ValidationError("Supported banner image formats are JPG, PNG, WEBP, and GIF.")
-        return img
+        return _validate_uploaded_image(self.cleaned_data.get("image"), "Desktop banner image")
+
+    def clean_mobile_image(self):
+        return _validate_uploaded_image(self.cleaned_data.get("mobile_image"), "Mobile hero image")
 
     def clean_image_url(self):
         return validate_direct_image_url(self.cleaned_data.get("image_url"))
+
+    def clean_mobile_image_url(self):
+        return validate_direct_image_url(self.cleaned_data.get("mobile_image_url"))
 
     def clean(self):
         cleaned_data = super().clean()
@@ -32,31 +46,54 @@ class HeroBannerAdminForm(forms.ModelForm):
         image_url = cleaned_data.get("image_url")
         if image and image_url and image_url.startswith("/media/"):
             cleaned_data["image_url"] = ""
+        m_image = cleaned_data.get("mobile_image") or (self.instance and self.instance.mobile_image)
+        m_url = cleaned_data.get("mobile_image_url")
+        if m_image and m_url and m_url.startswith("/media/"):
+            cleaned_data["mobile_image_url"] = ""
         return cleaned_data
 
 
 @admin.register(HeroBanner)
 class HeroBannerAdmin(admin.ModelAdmin):
     form = HeroBannerAdminForm
-    list_display = ("banner_preview", "title", "badge_text", "button_text", "button_link", "display_order", "is_active")
+    list_display = (
+        "banner_preview",
+        "title",
+        "button_text",
+        "button_link",
+        "show_on_desktop",
+        "show_on_mobile",
+        "display_order",
+        "is_active",
+    )
     list_display_links = ("banner_preview", "title")
-    list_editable = ("display_order", "is_active")
-    list_filter = ("is_active",)
-    search_fields = ("title", "subtitle", "badge_text")
-    readonly_fields = ("image_preview_large", "created_at")
+    list_editable = ("show_on_desktop", "show_on_mobile", "display_order", "is_active")
+    list_filter = ("is_active", "show_on_desktop", "show_on_mobile")
+    search_fields = ("title", "subtitle", "badge_text", "mobile_title")
+    readonly_fields = ("image_preview_large", "mobile_image_preview_large", "created_at")
 
     fieldsets = (
-        ("Banner Content", {"fields": ("badge_text", "title", "subtitle")}),
-        ("Action Button", {"fields": ("button_text", "button_link")}),
-        ("Option 1: Upload Banner Image from Computer", {
-            "fields": ("image", "image_preview_large"),
-            "description": "Upload a custom banner photo directly from your computer (JPG, PNG, WEBP). Maximum 12 MB.",
+        ("Desktop Hero Content (Left Panel)", {
+            "fields": ("badge_text", "title", "title_highlight", "subtitle", "button_text", "button_link"),
         }),
-        ("Option 2: Enter External Direct Image URL", {
-            "fields": ("image_url",),
-            "description": "Or enter an external direct image link. Leave blank if uploading an image file above.",
+        ("Desktop Banner Image (Optional)", {
+            "fields": ("image", "image_preview_large", "image_url"),
+            "description": "Upload a desktop banner image or enter a direct URL (JPG, PNG, WEBP, max 12 MB).",
         }),
-        ("Display & Visibility", {"fields": ("display_order", "is_active")}),
+        ("Mobile Hero Banner Content (Independent < 768px Layout)", {
+            "fields": (
+                "mobile_badge_text",
+                "mobile_title",
+                "mobile_subtitle",
+                "mobile_button_text",
+                "mobile_button_link",
+                "mobile_image",
+                "mobile_image_preview_large",
+                "mobile_image_url",
+            ),
+            "description": "Leave mobile text blank to inherit desktop copy; mobile image is stored independently from desktop and categories.",
+        }),
+        ("Display & Visibility", {"fields": ("show_on_desktop", "show_on_mobile", "display_order", "is_active")}),
     )
 
     class Media:
@@ -65,13 +102,13 @@ class HeroBannerAdmin(admin.ModelAdmin):
 
     @admin.display(description="Preview")
     def banner_preview(self, obj):
-        url = obj.get_image_url()
+        url = obj.get_mobile_image_url() if hasattr(obj, "get_mobile_image_url") else obj.get_image_url()
         return format_html(
-            '<img src="{}" style="width: 80px; height: 35px; object-fit: cover; border-radius: 4px; border: 1px solid #e2e8f0;" />',
+            '<img src="{}" style="width: 64px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0;" />',
             url,
         )
 
-    @admin.display(description="Current Banner Image")
+    @admin.display(description="Current Desktop Banner Image")
     def image_preview_large(self, obj):
         if not obj or not obj.pk:
             return "Save banner first to view saved image."
@@ -97,6 +134,173 @@ class HeroBannerAdmin(admin.ModelAdmin):
             url,
             url,
             source_badge,
+        )
+
+    @admin.display(description="Current Mobile Hero Image")
+    def mobile_image_preview_large(self, obj):
+        if not obj or not obj.pk:
+            return "Save banner first to view saved mobile image."
+        url = obj.get_mobile_image_url()
+        return format_html(
+            '<img src="{}" style="max-width: 200px; max-height: 140px; object-fit: contain; border-radius: 8px; border: 1px solid #f5d0e2; background: #fff5fa; padding: 4px;" />',
+            url,
+        )
+
+
+class HeroPromoCardAdminForm(forms.ModelForm):
+    class Meta:
+        model = HeroPromoCard
+        fields = "__all__"
+
+    def clean_image(self):
+        return _validate_uploaded_image(self.cleaned_data.get("image"), "Hero card image")
+
+    def clean_mobile_image(self):
+        return _validate_uploaded_image(self.cleaned_data.get("mobile_image"), "Mobile promo card image")
+
+    def clean_image_url(self):
+        return validate_direct_image_url(self.cleaned_data.get("image_url"))
+
+    def clean_mobile_image_url(self):
+        return validate_direct_image_url(self.cleaned_data.get("mobile_image_url"))
+
+    def clean(self):
+        cleaned_data = super().clean()
+        image = cleaned_data.get("image") or (self.instance and self.instance.image)
+        image_url = cleaned_data.get("image_url")
+        if image and image_url and image_url.startswith("/media/"):
+            cleaned_data["image_url"] = ""
+        m_image = cleaned_data.get("mobile_image") or (self.instance and self.instance.mobile_image)
+        m_url = cleaned_data.get("mobile_image_url")
+        if m_image and m_url and m_url.startswith("/media/"):
+            cleaned_data["mobile_image_url"] = ""
+        return cleaned_data
+
+
+@admin.register(HeroPromoCard)
+class HeroPromoCardAdmin(admin.ModelAdmin):
+    form = HeroPromoCardAdminForm
+    list_display = (
+        "drag_handle",
+        "hero_card_preview",
+        "title",
+        "badge_text",
+        "category",
+        "show_on_desktop",
+        "show_on_mobile",
+        "display_order",
+        "is_active",
+    )
+    list_display_links = ("hero_card_preview", "title")
+    list_editable = ("show_on_desktop", "show_on_mobile", "display_order", "is_active")
+    list_filter = ("is_active", "show_on_desktop", "show_on_mobile", "theme", "badge_tone", "category")
+    search_fields = ("title", "short_description", "badge_text", "target_url", "category__name")
+    ordering = ("display_order", "id")
+    readonly_fields = ("hero_image_preview_large", "mobile_card_image_preview_large", "created_at", "updated_at")
+
+    fieldsets = (
+        ("Card Identity & Promo Copy", {
+            "fields": ("badge_text", "badge_tone", "theme", "title", "short_description"),
+        }),
+        ("Destination & CTA", {
+            "fields": ("category", "cta_text", "target_url"),
+            "description": "Category selection is optional and sets destination URL when Custom URL is empty. Category thumbnails are NEVER reused for hero cards.",
+        }),
+        ("Independent Desktop Hero Image", {
+            "fields": ("image", "hero_image_preview_large", "image_url"),
+            "description": "Upload a dedicated hero image (JPG, PNG, WEBP, max 12 MB) or enter an external direct URL.",
+        }),
+        ("Optional Separate Mobile Promo Strip Image", {
+            "fields": ("mobile_image", "mobile_card_image_preview_large", "mobile_image_url"),
+            "description": "Optional separate image/icon for the mobile swipe strip below the mobile banner. Leaves desktop hero image untouched.",
+        }),
+        ("Visibility & Sort Order", {
+            "fields": ("is_active", "show_on_desktop", "show_on_mobile", "display_order"),
+        }),
+    )
+
+    class Media:
+        js = ("products/admin_dynamic.js", "homepage/admin_hero_cards.js")
+        css = {"all": ("products/admin_dynamic.css", "homepage/admin_hero_cards.css")}
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "reorder/",
+                self.admin_site.admin_view(self.reorder_view),
+                name="homepage_heropromocard_reorder",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def reorder_view(self, request):
+        if request.method != "POST":
+            return JsonResponse({"ok": False, "error": "POST required"}, status=405)
+        if not self.has_change_permission(request):
+            return JsonResponse({"ok": False, "error": "Permission denied"}, status=403)
+        try:
+            payload = json.loads(request.body.decode("utf-8") or "{}")
+            ordered_ids = [int(i) for i in payload.get("ordered_ids", [])]
+        except Exception:
+            return JsonResponse({"ok": False, "error": "Invalid payload"}, status=400)
+        if not ordered_ids:
+            return JsonResponse({"ok": False, "error": "No card IDs supplied"}, status=400)
+
+        with transaction.atomic():
+            existing = {c.id: c for c in HeroPromoCard.objects.filter(id__in=ordered_ids)}
+            to_update = []
+            for idx, cid in enumerate(ordered_ids, start=1):
+                card = existing.get(cid)
+                if card and card.display_order != idx:
+                    card.display_order = idx
+                    to_update.append(card)
+            if to_update:
+                HeroPromoCard.objects.bulk_update(to_update, ["display_order"])
+        purge_homepage_cache()
+        return JsonResponse({"ok": True, "updated": len(ordered_ids)})
+
+    @admin.display(description="Order")
+    def drag_handle(self, obj):
+        return format_html(
+            '<span class="tc-drag-handle" data-card-id="{}" title="Drag to reorder">⋮⋮</span>',
+            obj.id,
+        )
+
+    @admin.display(description="Hero Image")
+    def hero_card_preview(self, obj):
+        url = obj.get_hero_image_url()
+        if not url:
+            return mark_safe('<span style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:34px;border-radius:6px;background:#fdf2f8;color:#be185d;font-size:11px;font-weight:700;border:1px dashed #f9a8d4;">No Img</span>')
+        return format_html(
+            '<img src="{}" style="width: 44px; height: 34px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0;" />',
+            url,
+        )
+
+    @admin.display(description="Current Independent Hero Image")
+    def hero_image_preview_large(self, obj):
+        if not obj or not obj.pk:
+            return "Save card first to view uploaded hero image."
+        url = obj.get_hero_image_url()
+        if not url:
+            return mark_safe('<span style="color:#64748b;">No independent hero image uploaded yet (uses clean icon badge; category thumbnail is never reused).</span>')
+        return format_html(
+            '<div class="tc-current-image-container" data-current-url="{}" style="margin-top:6px;">'
+            '<img src="{}" style="max-width:220px;max-height:140px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;" />'
+            '</div>',
+            url,
+            url,
+        )
+
+    @admin.display(description="Current Mobile Promo Image")
+    def mobile_card_image_preview_large(self, obj):
+        if not obj or not obj.pk:
+            return "Save card first to view mobile promo image."
+        url = obj.get_mobile_image_url()
+        if not url:
+            return mark_safe('<span style="color:#64748b;">No mobile image uploaded.</span>')
+        return format_html(
+            '<img src="{}" style="max-width:160px;max-height:110px;object-fit:cover;border-radius:8px;border:1px solid #f5d0e2;" />',
+            url,
         )
 
 

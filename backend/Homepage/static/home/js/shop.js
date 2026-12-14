@@ -1461,4 +1461,51 @@ document.addEventListener("DOMContentLoaded", () => {
     } else {
         loadProducts({ showLoading: true });
     }
+
+    // Horizontal Subcategory Image Slider Controls
+    (function setupSubcategoryImageSlider() {
+        const slider = document.getElementById("tc-subcat-slider");
+        const prevBtn = document.getElementById("tc-subcat-prev");
+        const nextBtn = document.getElementById("tc-subcat-next");
+        if (!slider) return;
+
+        function updateArrowVisibility() {
+            const maxScroll = Math.max(0, slider.scrollWidth - slider.clientWidth);
+            if (prevBtn) {
+                prevBtn.classList.toggle("is-hidden", maxScroll <= 4 || slider.scrollLeft <= 4);
+            }
+            if (nextBtn) {
+                nextBtn.classList.toggle("is-hidden", maxScroll <= 4 || slider.scrollLeft >= maxScroll - 4);
+            }
+        }
+
+        function scrollSlider(direction) {
+            const step = Math.max(180, Math.round(slider.clientWidth * 0.65));
+            slider.scrollBy({
+                left: direction * step,
+                behavior: "smooth"
+            });
+        }
+
+        prevBtn?.addEventListener("click", (e) => {
+            e.preventDefault();
+            scrollSlider(-1);
+        });
+        nextBtn?.addEventListener("click", (e) => {
+            e.preventDefault();
+            scrollSlider(1);
+        });
+        slider.addEventListener("scroll", updateArrowVisibility, { passive: true });
+        window.addEventListener("resize", updateArrowVisibility);
+
+        // Keep active subcategory visible inside the horizontal slider without scrolling the page vertically
+        const activeCard = slider.querySelector(".tc-subcat-card.active");
+        if (activeCard) {
+            const targetLeft = activeCard.offsetLeft - (slider.clientWidth - activeCard.offsetWidth) / 2;
+            if (Number.isFinite(targetLeft) && targetLeft > 0) {
+                slider.scrollLeft = targetLeft;
+            }
+        }
+        updateArrowVisibility();
+    })();
 });
