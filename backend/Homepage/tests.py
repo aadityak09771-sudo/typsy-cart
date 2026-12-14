@@ -1542,8 +1542,8 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", css_src)
         self.assertIn(".tc-section-category .tc-rail-controls", css_src)
         self.assertIn("object-fit: contain;", css_src)
-        self.assertIn("homepage_redesign.css?v=2.7", home_html)
-        self.assertIn("homepage_redesign.js?v=2.4", home_html)
+        self.assertIn("homepage_redesign.css?v=2.8", home_html)
+        self.assertIn("homepage_redesign.js?v=2.5", home_html)
         self.assertIn("common.css?v=6.2", home_html)
         self.assertIn("All Categories", home_html)
         self.assertIn('class="tc-mobile-bottom-nav"', home_html)
@@ -2028,20 +2028,41 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
         from django.conf import settings
         from django.contrib.auth import get_user_model
         from django.core.cache import cache
-        from Homepage.models import HeroBanner, HeroPromoCard
+        from Homepage.models import HeroBanner, HeroFeatureItem, HeroPromoCard
         from Homepage.signals import purge_homepage_cache
 
         HeroBanner.objects.all().delete()
+        HeroFeatureItem.objects.all().delete()
         HeroPromoCard.objects.all().delete()
+
+        # Even if an old HeroBanner exists in DB, the new No-Banner layout omits the large banner completely
         HeroBanner.objects.create(
             badge_text="KANPUR'S ONLINE STORE",
             title="Everything You Need in One Place",
-            title_highlight="in One Place",
             subtitle="Groceries, fresh produce and essentials delivered in Kanpur.",
             button_text="Explore All Categories",
             button_link="/categories/",
             mobile_title="Freshness Delivered Fast",
             mobile_image_url="/static/home/images/home-hero-mobile.png",
+            is_active=True,
+            show_on_desktop=True,
+            show_on_mobile=True,
+        )
+        f1 = HeroFeatureItem.objects.create(
+            title="10 km Delivery",
+            subtitle="in Kanpur",
+            icon_key="truck",
+            display_order=1,
+            is_active=True,
+            show_on_desktop=True,
+            show_on_mobile=True,
+        )
+        f2 = HeroFeatureItem.objects.create(
+            title="Best Offers",
+            subtitle="Everyday",
+            icon_key="tag",
+            target_url="/shop/?sort=discount",
+            display_order=2,
             is_active=True,
             show_on_desktop=True,
             show_on_mobile=True,
@@ -2064,8 +2085,8 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
             badge_text="Mobile Special",
             badge_tone="pink",
             theme="pink",
-            title="Mobile Only Flash Strip",
-            short_description="Swipe deals on mobile",
+            title="Mobile Only Stacked Card",
+            short_description="Stacked horizontal card on mobile",
             image_url="https://res.cloudinary.com/demo/image/upload/hero_custom.jpg",
             display_order=2,
             is_active=True,
@@ -2076,10 +2097,20 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
         cache.clear()
 
         html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
-        # Desktop left hero copy + right 4-card carousel with arrows and NO pagination dots
-        self.assertIn('class="tc-hero-desktop-shell"', html)
-        self.assertIn("Everything You Need", html)
-        self.assertIn("Explore All Categories", html)
+
+        # No-Banner plan: large banner copy & old mobile banner element must not be rendered
+        self.assertNotIn('class="tc-hero-mobile-banner"', html)
+        self.assertNotIn("Everything You Need", html)
+        self.assertNotIn("Freshness Delivered Fast", html)
+
+        # Admin-managed Top Feature Strip (Desktop & Mobile)
+        self.assertIn('class="tc-feature-strip tc-feature-strip--desktop"', html)
+        self.assertIn('class="tc-feature-strip tc-feature-strip--mobile"', html)
+        self.assertIn("10 km Delivery", html)
+        self.assertIn("Best Offers", html)
+
+        # Desktop 4-card row without banner and without pagination dots
+        self.assertIn('class="tc-hero-desktop-shell tc-hero-desktop-shell--cards-only"', html)
         self.assertIn('id="tc-hero-cat-rail"', html)
         self.assertIn('id="tc-hero-prev"', html)
         self.assertIn('id="tc-hero-next"', html)
@@ -2089,24 +2120,23 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
         desktop_stage_m = re.search(r'<div class="tc-hero-cards-stage">.*?</div>\s*</div>', html, re.S)
         self.assertIsNotNone(desktop_stage_m)
         self.assertIn("Hero Produce Card", desktop_stage_m.group(0))
-        self.assertNotIn("Mobile Only Flash Strip", desktop_stage_m.group(0))
+        self.assertNotIn("Mobile Only Stacked Card", desktop_stage_m.group(0))
         self.assertNotIn("https://res.cloudinary.com/demo/image/upload/produce.jpg", desktop_stage_m.group(0))
 
-        # Mobile pink hero banner + independent swipe strip below (~3.5 cards)
-        self.assertIn('class="tc-hero-mobile-banner"', html)
-        self.assertIn("Freshness Delivered Fast", html)
-        self.assertIn("/static/home/images/home-hero-mobile.png", html)
+        # Mobile stacked horizontal promo cards below feature strip
         self.assertIn('class="tc-mobile-promo-section"', html)
-        self.assertIn("Mobile Only Flash Strip", html)
+        self.assertIn("Mobile Only Stacked Card", html)
         self.assertIn("hero_custom.jpg", html)
+        self.assertIn('class="tc-m-promo-arrow"', html)
 
         css_src = (
             settings.BASE_DIR / "Homepage" / "static" / "home" / "css" / "homepage_redesign.css"
         ).read_text(encoding="utf-8")
-        self.assertIn("grid-auto-columns: calc((100% - 36px) / 4);", css_src)
-        self.assertIn("flex: 0 0 calc((100% - 22px) / 3.45);", css_src)
+        self.assertIn("grid-auto-columns: calc((100% - 42px) / 4);", css_src)
+        self.assertIn("flex-direction: column;", css_src)
+        self.assertIn("flex-direction: row;", css_src)
 
-        # Admin drag-and-drop reorder endpoint requires staff permission & persists order
+        # Admin drag-and-drop reorder endpoints require staff permission & persist order
         User = get_user_model()
         staff = User.objects.create_user(
             username="hero_admin_tester",
@@ -2128,6 +2158,19 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
         c2.refresh_from_db()
         self.assertEqual(c2.display_order, 1)
         self.assertEqual(c1.display_order, 2)
+
+        feat_reorder_resp = self.client.post(
+            "/admin/Homepage/herofeatureitem/reorder/",
+            data=json.dumps({"ordered_ids": [f2.id, f1.id]}),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(feat_reorder_resp.status_code, 200)
+        self.assertTrue(feat_reorder_resp.json()["ok"])
+        f1.refresh_from_db()
+        f2.refresh_from_db()
+        self.assertEqual(f2.display_order, 1)
+        self.assertEqual(f1.display_order, 2)
 
     def test_shop_category_page_removes_hero_banner_and_renders_image_subcat_slider(self):
         from django.conf import settings

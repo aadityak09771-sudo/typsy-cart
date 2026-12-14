@@ -8,7 +8,7 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.7">
+<link rel="stylesheet" href="{% static 'home/css/homepage_redesign.css' %}?v=2.8">
 {% endblock %}
 
 {% block structured_data %}
@@ -66,33 +66,65 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% block content %}
 <div class="tc-home-redesign">
 
-    <!-- 2. RESPONSIVE HERO SECTION (DESKTOP: SPLIT BANNER + 4-CARD CAROUSEL | MOBILE: PINK HERO BANNER + SWIPEABLE PROMO STRIP) -->
-    {% if hero_desktop or desktop_hero_cards or hero_mobile or mobile_hero_cards %}
+    <!-- 2. NO-BANNER HERO SECTION (TOP FEATURE STRIP + DESKTOP 4-CARD ROW + MOBILE STACKED PROMO CARDS) -->
+    {% if desktop_feature_items or mobile_feature_items or desktop_hero_cards or mobile_hero_cards %}
     <section class="tc-hero-section" id="hero-categories" aria-label="TipsyCart Highlights">
         <div class="tc-home-container">
 
-            <!-- A. DESKTOP HERO LAYOUT (>= 768px) -->
-            {% if hero_desktop or desktop_hero_cards %}
-            <div class="tc-hero-desktop-shell{% if not hero_desktop %} tc-hero-desktop-shell--cards-only{% endif %}">
-                {% if hero_desktop %}
-                <div class="tc-hero-left">
-                    {% if hero_desktop.badge_text %}
-                        <span class="tc-hero-tag-pill">{{ hero_desktop.badge_text }}</span>
+            <!-- A. TOP FEATURE STRIP (DESKTOP & MOBILE) -->
+            {% if desktop_feature_items %}
+            <div class="tc-feature-strip tc-feature-strip--desktop" aria-label="TipsyCart Store Highlights">
+                {% for item in desktop_feature_items %}
+                    {% if item.target_url %}
+                    <a href="{{ item.target_url }}" class="tc-feature-cell">
+                    {% else %}
+                    <div class="tc-feature-cell">
                     {% endif %}
-                    <h2 class="tc-hero-main-title">
-                        {{ hero_desktop.title_before }}{% if hero_desktop.title_highlight %}<span class="tc-hero-title-accent">{{ hero_desktop.title_highlight }}</span>{{ hero_desktop.title_after }}{% endif %}
-                    </h2>
-                    {% if hero_desktop.subtitle %}
-                        <p class="tc-hero-desc">{{ hero_desktop.subtitle }}</p>
-                    {% endif %}
-                    <a href="{{ hero_desktop.button_link|default:'/categories/' }}" class="tc-hero-cta-btn">
-                        <span>{{ hero_desktop.button_text|default:"Explore All Categories" }}</span>
-                        <span class="tc-arrow" aria-hidden="true">→</span>
+                        <span class="tc-feature-icon-wrap" aria-hidden="true">
+                            {% include "home/partials/feature_icon.html" with item=item %}
+                        </span>
+                        <span class="tc-feature-copy">
+                            <span class="tc-feature-title">{{ item.title }}</span>
+                            {% if item.subtitle %}
+                                <span class="tc-feature-sub">{{ item.subtitle }}</span>
+                            {% endif %}
+                        </span>
+                    {% if item.target_url %}
                     </a>
-                </div>
-                {% endif %}
+                    {% else %}
+                    </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            {% endif %}
 
-                {% if desktop_hero_cards %}
+            {% if mobile_feature_items %}
+            <div class="tc-feature-strip tc-feature-strip--mobile" aria-label="TipsyCart Quick Highlights">
+                {% for item in mobile_feature_items %}
+                    {% if item.target_url %}
+                    <a href="{{ item.target_url }}" class="tc-feature-m-cell">
+                    {% else %}
+                    <div class="tc-feature-m-cell">
+                    {% endif %}
+                        <span class="tc-feature-icon-wrap" aria-hidden="true">
+                            {% include "home/partials/feature_icon.html" with item=item %}
+                        </span>
+                        <span class="tc-feature-m-title">{{ item.title }}</span>
+                        {% if item.subtitle %}
+                            <span class="tc-feature-m-sub">{{ item.subtitle }}</span>
+                        {% endif %}
+                    {% if item.target_url %}
+                    </a>
+                    {% else %}
+                    </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            <!-- B. DESKTOP PROMO / CATEGORY CARDS ROW (>= 768px, 4 CARDS PER VIEW, NO BANNER) -->
+            {% if desktop_hero_cards %}
+            <div class="tc-hero-desktop-shell tc-hero-desktop-shell--cards-only">
                 <div class="tc-hero-cards-stage">
                     <button type="button" class="tc-hero-nav-btn tc-hero-prev" id="tc-hero-prev" aria-label="Previous hero cards" aria-controls="tc-hero-cat-rail">
                         <span aria-hidden="true">‹</span>
@@ -101,32 +133,29 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                     <div class="tc-hero-cat-rail" id="tc-hero-cat-rail" tabindex="0" role="region" aria-label="Featured promotional cards carousel">
                         {% for card in desktop_hero_cards %}
                         <a href="{{ card.target_url }}" class="tc-hero-cat-card tc-hero-theme-{{ card.theme }}" title="{{ card.title }}">
-                            {% if card.badge_text %}
-                                <span class="tc-hero-promo-badge tc-tone-{{ card.badge_tone }}">{{ card.badge_text }}</span>
-                            {% endif %}
-                            <div class="tc-hero-cat-media">
-                                {% if card.image_url %}
-                                    <img src="{{ card.image_url }}" alt="{{ card.title }}" width="220" height="140" class="tc-hero-cat-img" {% if forloop.counter <= 4 %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %} onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
-                                    <span class="tc-hero-cat-fallback" aria-hidden="true" style="display:none;">
-                                        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
-                                    </span>
-                                {% else %}
-                                    <span class="tc-hero-cat-fallback" aria-hidden="true">
-                                        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
-                                    </span>
+                            <div class="tc-hero-card-copy">
+                                {% if card.badge_text %}
+                                    <span class="tc-hero-promo-badge tc-tone-{{ card.badge_tone }}">{{ card.badge_text }}</span>
                                 {% endif %}
-                            </div>
-                            <div class="tc-hero-cat-body">
-                                <div class="tc-hero-cat-title-row">
-                                    <span class="tc-hero-cat-badge" aria-hidden="true">
-                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                                    </span>
-                                    <h3 class="tc-hero-cat-name">{{ card.title }}</h3>
-                                </div>
+                                <h3 class="tc-hero-cat-name">{{ card.title }}</h3>
                                 {% if card.short_description %}
                                     <p class="tc-hero-cat-desc">{{ card.short_description }}</p>
                                 {% endif %}
+                            </div>
+                            <div class="tc-hero-card-bottom">
                                 <span class="tc-hero-card-cta" aria-hidden="true">{{ card.cta_text }}</span>
+                                <div class="tc-hero-cat-media">
+                                    {% if card.image_url %}
+                                        <img src="{{ card.image_url }}" alt="{{ card.title }}" width="220" height="150" class="tc-hero-cat-img" {% if forloop.counter <= 4 %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %} onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                        <span class="tc-hero-cat-fallback" aria-hidden="true" style="display:none;">
+                                            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                        </span>
+                                    {% else %}
+                                        <span class="tc-hero-cat-fallback" aria-hidden="true">
+                                            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+                                        </span>
+                                    {% endif %}
+                                </div>
                             </div>
                         </a>
                         {% endfor %}
@@ -136,69 +165,47 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
                         <span aria-hidden="true">›</span>
                     </button>
                 </div>
-                {% endif %}
             </div>
             {% endif %}
 
-            <!-- B. MOBILE HERO BANNER (< 768px) — SEPARATE PINK THEME WITH NON-OVERLAPPING ART -->
-            {% if hero_mobile %}
-            <div class="tc-hero-mobile-banner">
-                <div class="tc-hero-mobile-copy">
-                    {% if hero_mobile.badge_text %}
-                        <span class="tc-hero-mobile-pill">{{ hero_mobile.badge_text }}</span>
-                    {% endif %}
-                    <h2 class="tc-hero-mobile-title">
-                        {{ hero_mobile.title_before }}{% if hero_mobile.title_highlight %}<span class="tc-hero-title-accent">{{ hero_mobile.title_highlight }}</span>{{ hero_mobile.title_after }}{% endif %}
-                    </h2>
-                    {% if hero_mobile.subtitle %}
-                        <p class="tc-hero-mobile-desc">{{ hero_mobile.subtitle }}</p>
-                    {% endif %}
-                    <a href="{{ hero_mobile.button_link|default:'/categories/' }}" class="tc-hero-mobile-btn">
-                        <span>{{ hero_mobile.button_text|default:"Explore All Categories" }}</span>
-                        <span aria-hidden="true">→</span>
+            <!-- C. MOBILE STACKED PROMOTIONAL CARDS (< 768px, NO LARGE BANNER) -->
+            {% if mobile_hero_cards %}
+            <div class="tc-mobile-promo-section" id="mobile-promo-strip" aria-label="Promotional Highlights">
+                <div class="tc-mobile-promo-rail" role="region" aria-label="Promotional cards">
+                    {% for mcard in mobile_hero_cards %}
+                    <a href="{{ mcard.target_url }}" class="tc-m-promo-card tc-hero-theme-{{ mcard.theme }}" title="{{ mcard.title }}">
+                        <div class="tc-m-promo-copy">
+                            {% if mcard.badge_text %}
+                                <span class="tc-m-promo-badge tc-tone-{{ mcard.badge_tone }}">{{ mcard.badge_text }}</span>
+                            {% endif %}
+                            <span class="tc-m-promo-title">{{ mcard.title }}</span>
+                            {% if mcard.short_description %}
+                                <span class="tc-m-promo-sub">{{ mcard.short_description }}</span>
+                            {% endif %}
+                        </div>
+                        <div class="tc-m-promo-right">
+                            <div class="tc-m-promo-media">
+                                {% if mcard.mobile_image_url %}
+                                    <img src="{{ mcard.mobile_image_url }}" alt="{{ mcard.title }}" width="96" height="68" class="tc-m-promo-img" loading="eager" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
+                                    <span class="tc-m-promo-fallback" aria-hidden="true" style="display:none;">
+                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                                    </span>
+                                {% else %}
+                                    <span class="tc-m-promo-fallback" aria-hidden="true">
+                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                                    </span>
+                                {% endif %}
+                            </div>
+                            <span class="tc-m-promo-arrow" aria-hidden="true">{{ mcard.cta_text|default:"→" }}</span>
+                        </div>
                     </a>
-                </div>
-                <div class="tc-hero-mobile-visual">
-                    <img src="{{ hero_mobile.image_url }}" alt="{{ hero_mobile.title }}" width="640" height="420" class="tc-hero-mobile-img" fetchpriority="high" loading="eager">
+                    {% endfor %}
                 </div>
             </div>
             {% endif %}
 
         </div>
     </section>
-
-    <!-- C. MOBILE SWIPEABLE PROMOTIONAL CARDS (< 768px, ~3.5 CARDS ACROSS VIEWPORT) -->
-    {% if mobile_hero_cards %}
-    <section class="tc-mobile-promo-section" id="mobile-promo-strip" aria-label="Promotional Highlights">
-        <div class="tc-home-container">
-            <div class="tc-mobile-promo-rail" role="region" aria-label="Promotional cards">
-                {% for mcard in mobile_hero_cards %}
-                <a href="{{ mcard.target_url }}" class="tc-m-promo-card tc-hero-theme-{{ mcard.theme }}" title="{{ mcard.title }}">
-                    {% if mcard.badge_text %}
-                        <span class="tc-m-promo-badge tc-tone-{{ mcard.badge_tone }}">{{ mcard.badge_text }}</span>
-                    {% endif %}
-                    <div class="tc-m-promo-media">
-                        {% if mcard.mobile_image_url %}
-                            <img src="{{ mcard.mobile_image_url }}" alt="{{ mcard.title }}" width="80" height="56" class="tc-m-promo-img" loading="eager" onerror="this.style.display='none'; if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}">
-                            <span class="tc-m-promo-fallback" aria-hidden="true" style="display:none;">
-                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                            </span>
-                        {% else %}
-                            <span class="tc-m-promo-fallback" aria-hidden="true">
-                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-                            </span>
-                        {% endif %}
-                    </div>
-                    <span class="tc-m-promo-title">{{ mcard.title }}</span>
-                    {% if mcard.short_description %}
-                        <span class="tc-m-promo-sub">{{ mcard.short_description }}</span>
-                    {% endif %}
-                </a>
-                {% endfor %}
-            </div>
-        </div>
-    </section>
-    {% endif %}
     {% endif %}
 
     <!-- 3. ALL CATEGORIES SECTION (HORIZONTAL CAROUSEL ON DESKTOP, 4-COL GRID ON MOBILE) -->
@@ -505,5 +512,5 @@ TipsyCart is a Kanpur-based online e-commerce platform where customers can explo
 {% block extra_js %}
 {{ featured_products|json_script:"homepage-products-data" }}
 {{ categories_data|json_script:"homepage-categories-data" }}
-<script src="{% static 'home/js/homepage_redesign.js' %}?v=2.4"></script>
+<script src="{% static 'home/js/homepage_redesign.js' %}?v=2.5"></script>
 {% endblock %}

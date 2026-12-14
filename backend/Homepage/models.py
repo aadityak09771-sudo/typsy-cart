@@ -599,3 +599,58 @@ class PromoBannerCard(models.Model):
         if self.link_type == "new_arrivals":
             return "/static/home/images/cat-daily-essentials.jpg"
         return "/static/home/images/shop-banner-mobile.png"
+
+
+class HeroFeatureItem(models.Model):
+    """
+    Admin-configurable top highlight strip items shown above the homepage category cards
+    on Desktop (5-col bar) and Mobile (compact 4-col bar).
+    """
+    ICON_CHOICES = [
+        ("truck", "Delivery Truck"),
+        ("bolt", "Lightning / Fast"),
+        ("badge", "Wide Range / Rosette"),
+        ("tag", "Price Tag / Offers"),
+        ("shield", "Shield / Easy Returns"),
+        ("star", "Star / Highlight"),
+    ]
+
+    title = models.CharField(max_length=40, help_text="Short bold heading (e.g. 10 km Delivery, Best Offers)")
+    subtitle = models.CharField(max_length=50, blank=True, default="", help_text="Short second line (e.g. in Kanpur, Everyday)")
+    icon_key = models.CharField(max_length=20, choices=ICON_CHOICES, default="truck")
+    image = models.ImageField(
+        upload_to="hero_features/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Optional custom icon image upload",
+    )
+    image_url = models.CharField(max_length=500, blank=True, default="", help_text="Or external icon image URL")
+    target_url = models.CharField(max_length=255, blank=True, default="", help_text="Optional link when clicked (e.g. /shop/?sort=discount)")
+    show_on_desktop = models.BooleanField(default=True, db_index=True)
+    show_on_mobile = models.BooleanField(default=True, db_index=True)
+    display_order = models.PositiveIntegerField(default=0, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["display_order", "id"]
+        verbose_name = "Hero Feature Strip Item"
+        verbose_name_plural = "Hero Feature Strip Items"
+
+    def __str__(self):
+        return f"{self.title} ({self.subtitle})" if self.subtitle else self.title
+
+    def save(self, *args, **kwargs):
+        if self.image and self.image_url and self.image_url.startswith("/media/"):
+            self.image_url = ""
+        super().save(*args, **kwargs)
+
+    def get_image_url(self) -> str:
+        if self.image:
+            try:
+                return self.image.url
+            except Exception:
+                pass
+        return (self.image_url or "").strip()

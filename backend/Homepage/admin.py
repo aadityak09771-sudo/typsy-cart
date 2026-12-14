@@ -8,7 +8,7 @@ from django.http import JsonResponse
 from django.urls import path
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from .models import StoreSetting, HeroBanner, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
+from .models import StoreSetting, HeroBanner, HeroFeatureItem, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
 from .signals import purge_homepage_cache
 from products.admin import validate_direct_image_url
 
@@ -210,9 +210,9 @@ class HeroPromoCardAdmin(admin.ModelAdmin):
             "fields": ("image", "hero_image_preview_large", "image_url"),
             "description": "Upload a dedicated hero image (JPG, PNG, WEBP, max 12 MB) or enter an external direct URL.",
         }),
-        ("Optional Separate Mobile Promo Strip Image", {
+        ("Optional Separate Mobile Card Image", {
             "fields": ("mobile_image", "mobile_card_image_preview_large", "mobile_image_url"),
-            "description": "Optional separate image/icon for the mobile swipe strip below the mobile banner. Leaves desktop hero image untouched.",
+            "description": "Optional separate image for mobile stacked category cards. Automatically falls back to the Hero Image when blank.",
         }),
         ("Visibility & Sort Order", {
             "fields": ("is_active", "show_on_desktop", "show_on_mobile", "display_order"),
@@ -402,3 +402,131 @@ class PromoBannerCardAdmin(admin.ModelAdmin):
         if not url:
             return "—"
         return format_html('<img src="{}" style="height:36px;width:36px;object-fit:contain;border-radius:6px;border:1px solid #e2e8f0;" />', url)
+
+
+class HeroFeatureItemAdminForm(forms.ModelForm):
+    class Meta:
+        model = HeroFeatureItem
+        fields = "__all__"
+
+    def clean_image(self):
+        return _validate_uploaded_image(self.cleaned_data.get("image"), "Feature icon image")
+
+    def clean_image_url(self):
+        return validate_direct_image_url(self.cleaned_data.get("image_url"))
+
+    def clean(self):
+        cleaned_data = super().clean()
+        image = cleaned_data.get("image") or (self.instance and self.instance.image)
+        image_url = cleaned_data.get("image_url")
+        if image and image_url and image_url.startswith("/media/"):
+            cleaned_data["image_url"] = ""
+        return cleaned_data
+
+
+@admin.register(HeroFeatureItem)
+class HeroFeatureItemAdmin(admin.ModelAdmin):
+    form = HeroFeatureItemAdminForm
+    list_display = (
+        "drag_handle",
+        "feature_icon_preview",
+        "title",
+        "subtitle",
+        "icon_key",
+        "show_on_desktop",
+        "show_on_mobile",
+        "display_order",
+        "is_active",
+    )
+    list_display_links = ("feature_icon_preview", "title")
+    list_editable = ("show_on_desktop", "show_on_mobile", "display_order", "is_active")
+    list_filter = ("is_active", "show_on_desktop", "show_on_mobile", "icon_key")
+    search_fields = ("title", "subtitle", "target_url")
+    ordering = ("display_order", "id")
+    readonly_fields = ("feature_icon_preview_large", "created_at", "updated_at")
+
+    fieldsets = (
+        ("Feature Strip Text & Icon", {
+            "fields": ("title", "subtitle", "icon_key", "target_url"),
+            "description": "Controls the top highlight strip above the homepage category cards on both Desktop and Mobile.",
+        }),
+        ("Optional Custom Icon Image", {
+            "fields": ("image", "feature_icon_preview_large", "image_url"),
+            "description": "Leave blank to use the clean SVG icon selected above, or upload a custom icon (JPG, PNG, WEBP, GIF).",
+        }),
+        ("Visibility & Sort Order", {
+            "fields": ("is_active", "show_on_desktop", "show_on_mobile", "display_order"),
+        }),
+    )
+
+    class Media:
+        js = ("products/admin_dynamic.js", "homepage/admin_hero_cards.js")
+        css = {"all": ("products/admin_dynamic.css", "homepage/admin_hero_cards.css")}
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "reorder/",
+                self.admin_site.admin_view(self.reorder_view),
+                name="homepage_herofeatureitem_reorder",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def reorder_view(self, request):
+        if request.method != "POST":
+            return JsonResponse({"ok": False, "error": "POST required"}, status=405)
+        if not self.has_change_permission(request):
+            return JsonResponse({"ok": False, "error": "Permission denied"}, status=403)
+        try:
+            payload = json.loads(request.body.decode("utf-8") or "{}")
+            ordered_ids = [int(i) for i in payload.get("ordered_ids", [])]
+        except Exception:
+            return JsonResponse({"ok": False, "error": "Invalid payload"}, status=400)
+        if not ordered_ids:
+            return JsonResponse({"ok": False, "error": "No item IDs supplied"}, status=400)
+
+        with transaction.atomic():
+            existing = {c.id: c for c in HeroFeatureItem.objects.filter(id__in=ordered_ids)}
+            to_update = []
+            for idx, cid in enumerate(ordered_ids, start=1):
+                item = existing.get(cid)
+                if item and item.display_order != idx:
+                    item.display_order = idx
+                    to_update.append(item)
+            if to_update:
+                HeroFeatureItem.objects.bulk_update(to_update, ["display_order"])
+        purge_homepage_cache()
+        return JsonResponse({"ok": True, "updated": len(ordered_ids)})
+
+    @admin.display(description="Order")
+    def drag_handle(self, obj):
+        return format_html(
+            '<span class="tc-drag-handle" data-card-id="{}" title="Drag to reorder">⋮⋮</span>',
+            obj.id,
+        )
+
+    @admin.display(description="Icon")
+    def feature_icon_preview(self, obj):
+        url = obj.get_image_url()
+        if not url:
+            return format_html(
+                '<span style="display:inline-flex;align-items:center;justify-content:center;padding:3px 8px;border-radius:6px;background:#fdf2f8;color:#be185d;font-size:11px;font-weight:700;border:1px solid #fbcfe8;">{}</span>',
+                obj.get_icon_key_display(),
+            )
+        return format_html(
+            '<img src="{}" style="width:32px;height:32px;object-fit:contain;border-radius:6px;border:1px solid #e2e8f0;" />',
+            url,
+        )
+
+    @admin.display(description="Current Icon Image Preview")
+    def feature_icon_preview_large(self, obj):
+        if not obj or not obj.pk:
+            return "Save item first to view custom icon preview."
+        url = obj.get_image_url()
+        if not url:
+            return mark_safe('<span style="color:#64748b;">Using built-in clean SVG icon.</span>')
+        return format_html(
+            '<img src="{}" style="max-width:96px;max-height:96px;object-fit:contain;border-radius:8px;border:1px solid #e2e8f0;" />',
+            url,
+        )

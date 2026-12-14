@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from products.models import Product, Category, Subcategory, ProductColour, ColorMaster
-from Homepage.models import StoreSetting, HeroBanner, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
+from Homepage.models import StoreSetting, HeroBanner, HeroFeatureItem, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
 from orders.models import Coupon, CouponRedemption
 from orders.services import user_has_qualifying_order
 from .signals import HOMEPAGE_CACHE_KEY, get_homepage_cache_key, purge_homepage_cache
@@ -302,7 +302,25 @@ def home(request):
         hero_desktop = _serialize_hero_banner(desktop_hero_banner, is_mobile=False)
         hero_mobile = _serialize_hero_banner(mobile_hero_banner, is_mobile=True)
 
-        # Independent Admin-managed Hero & Promotional Cards (Desktop right carousel + Mobile swipe strip)
+        # Top Feature Strip items (Admin-managed highlight bar on Desktop & Mobile)
+        feature_items_qs = HeroFeatureItem.objects.filter(is_active=True).order_by("display_order", "id")
+        desktop_feature_items = []
+        mobile_feature_items = []
+        for fitem in feature_items_qs:
+            serialized_feat = {
+                "id": fitem.id,
+                "title": fitem.title,
+                "subtitle": fitem.subtitle,
+                "icon_key": fitem.icon_key or "truck",
+                "image_url": fitem.get_image_url(),
+                "target_url": (fitem.target_url or "").strip(),
+            }
+            if fitem.show_on_desktop:
+                desktop_feature_items.append(serialized_feat)
+            if fitem.show_on_mobile:
+                mobile_feature_items.append(serialized_feat)
+
+        # Independent Admin-managed Hero & Promotional Cards (Desktop 4-card row + Mobile stacked cards)
         hero_cards_qs = HeroPromoCard.objects.filter(is_active=True).select_related("category").order_by("display_order", "id")
         desktop_hero_cards = []
         mobile_hero_cards = []
@@ -591,6 +609,8 @@ def home(request):
         hero_banners = []
         hero_desktop = None
         hero_mobile = None
+        desktop_feature_items = []
+        mobile_feature_items = []
         desktop_hero_cards = []
         mobile_hero_cards = []
         categories_list = []
@@ -610,6 +630,8 @@ def home(request):
         "hero_banners": hero_banners,
         "hero_desktop": hero_desktop,
         "hero_mobile": hero_mobile,
+        "desktop_feature_items": desktop_feature_items,
+        "mobile_feature_items": mobile_feature_items,
         "desktop_hero_cards": desktop_hero_cards,
         "mobile_hero_cards": mobile_hero_cards,
         "homepage_categories": homepage_categories,

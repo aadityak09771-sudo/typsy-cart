@@ -2518,12 +2518,20 @@ class ProductAdmin(admin.ModelAdmin):
                     variant.full_clean()
                     variant.save()
 
-                    parent_stock = sum(
-                        v.stock for v in ProductVariant.objects.filter(product=product, is_active=True)
-                    )
+                    active_vars = list(ProductVariant.objects.filter(product=product, is_active=True).order_by("id"))
+                    parent_stock = sum(max(0, v.stock) for v in active_vars)
+                    rep_var = next((v for v in active_vars if v.is_in_stock and v.stock > 0), active_vars[0] if active_vars else None)
                     product.stock = parent_stock
                     product.is_available = parent_stock > 0
-                    product.save(update_fields=["stock", "is_available"])
+                    update_fields = ["stock", "is_available"]
+                    if rep_var is not None:
+                        product.original_price = rep_var.original_price or rep_var.price
+                        product.price = rep_var.price
+                        product.discount_enabled = rep_var.discount_enabled
+                        product.discount_type = rep_var.discount_type or "percentage"
+                        product.discount_value = rep_var.discount_value
+                        update_fields.extend(["original_price", "price", "discount_enabled", "discount_type", "discount_value"])
+                    product.save(update_fields=update_fields)
 
                     saved_orig = variant.original_price
                     saved_price = variant.price

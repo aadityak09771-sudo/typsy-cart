@@ -253,3 +253,87 @@ class AdminInlineQuickEditTests(TestCase):
         ):
             bad_res = self.client.post(url, data=json.dumps(bad_payload), content_type="application/json")
             self.assertEqual(bad_res.status_code, 400)
+
+    def test_changelist_renders_active_quick_edit_script_and_styles(self):
+        self.client.force_login(self.superuser)
+        res = self.client.get(reverse("admin:products_product_changelist"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+        self.assertIn("tc-qe-box", html)
+        self.assertIn("tc-qe-save", html)
+        self.assertIn("/quick-update/", html)
+        self.assertIn("parent_stock", html)
+
+    def test_quick_update_six_seven_zero_reflects_on_storefront_and_preserves_fixed_discount(self):
+        self.client.force_login(self.superuser)
+        url = reverse("admin:products_product_quick_update", args=[self.simple_product.pk])
+
+        for qty in ("6", "7"):
+            res = self.client.post(
+                url,
+                data=json.dumps({
+                    "original_price": "300.00",
+                    "discount_value": "20",
+                    "discount_type": "fixed",
+                    "stock": qty,
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertEqual(data["stock"], int(qty))
+            self.assertEqual(data["discount_type"], "fixed")
+            self.assertEqual(Decimal(data["price"]), Decimal("280.00"))
+            self.assertEqual(data["stock_status"], "LOW STOCK")
+            self.simple_product.refresh_from_db()
+            self.assertEqual(self.simple_product.stock, int(qty))
+            self.assertTrue(self.simple_product.is_available)
+
+            detail_res = self.client.get(reverse("product_detail", args=[self.simple_product.pk]), HTTP_HOST="tipsycart.in")
+            self.assertEqual(detail_res.status_code, 200)
+            detail_html = detail_res.content.decode("utf-8")
+            self.assertIn("280", detail_html)
+            self.assertNotIn("OUT OF STOCK", detail_html)
+
+        # Updating stock to 0 shows Out of Stock on product detail and disables availability
+        res0 = self.client.post(
+            url,
+            data=json.dumps({
+                "original_price": "300.00",
+                "discount_value": "20",
+                "discount_type": "fixed",
+                "stock": "0",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res0.status_code, 200)
+        self.assertEqual(res0.json()["stock"], 0)
+        self.assertEqual(res0.json()["stock_status"], "OUT OF STOCK")
+        self.simple_product.refresh_from_db()
+        self.assertEqual(self.simple_product.stock, 0)
+        self.assertFalse(self.simple_product.is_available)
+
+        detail0_html = self.client.get(reverse("product_detail", args=[self.simple_product.pk]), HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn("OUT OF STOCK", detail0_html)
+
+        # Variable product also preserves fixed discount and syncs parent prices
+        var_url = reverse("admin:products_product_quick_update", args=[self.var_product.pk])
+        vres = self.client.post(
+            var_url,
+            data=json.dumps({
+                "variant_id": self.var_1.pk,
+                "original_price": "150.00",
+                "discount_value": "30",
+                "discount_type": "fixed",
+                "stock": "6",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(vres.status_code, 200)
+        self.var_1.refresh_from_db()
+        self.var_product.refresh_from_db()
+        self.assertEqual(self.var_1.stock, 6)
+        self.assertEqual(self.var_1.discount_type, "fixed")
+        self.assertEqual(self.var_1.price, Decimal("120.00"))
+        self.assertEqual(self.var_product.price, Decimal("120.00"))
+        self.assertEqual(self.var_product.original_price, Decimal("150.00"))

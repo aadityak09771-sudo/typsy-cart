@@ -1565,17 +1565,23 @@ class ProductVariant(models.Model):
         if self.original_price is None or self.original_price <= 0:
             self.original_price = self.price
 
-        # 2. Smart discount sync (Manual Variant Selling Price is KING):
-        # When store admin sets MRP and Selling Price on a variant, NEVER overwrite their selling price.
-        # Auto-compute and sync the discount metadata directly from MRP and Selling Price.
+        # 2. Smart discount sync (Manual Variant Selling Price is KING; preserve fixed discount if exact match):
         if self.original_price and self.price is not None:
-            if self.original_price > self.price:
+            orig = Decimal(str(self.original_price))
+            cur = Decimal(str(self.price))
+            if orig > cur:
                 self.discount_enabled = True
-                self.discount_type = "percentage"
-                orig = Decimal(str(self.original_price))
-                cur = Decimal(str(self.price))
-                diff = orig - cur
-                self.discount_value = round((diff / orig) * Decimal("100.00"), 2)
+                if (
+                    self.discount_type == "fixed"
+                    and self.discount_value
+                    and self.discount_value > 0
+                    and max(Decimal("1.00"), round(orig - Decimal(str(self.discount_value)), 2)) == cur
+                ):
+                    pass
+                else:
+                    self.discount_type = "percentage"
+                    diff = orig - cur
+                    self.discount_value = round((diff / orig) * Decimal("100.00"), 2)
             else:
                 self.discount_enabled = False
                 self.discount_value = Decimal("0.00")
