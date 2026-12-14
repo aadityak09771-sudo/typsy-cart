@@ -2193,3 +2193,348 @@ class HomepageHeroCarouselAndCategoryLayoutTests(TestCase):
         self.assertIn("grid-template-columns: repeat(5, minmax(0, 1fr));", shop_css_src)
         self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr));", shop_css_src)
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", shop_css_src)
+
+
+class HeroMediaUploadTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from products.models import Category
+
+        User = get_user_model()
+        self.staff = User.objects.create_user(
+            username="hero_upload_admin",
+            email="hero_upload@tipsycart.in",
+            password="StrongPass!123",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.cat = Category.objects.create(
+            name="Fresh Produce Upload Test",
+            slug="fresh-produce-upload-test",
+            is_active=True,
+            approval_status="approved",
+            show_on_homepage=True,
+        )
+
+    @staticmethod
+    def _make_test_image(filename="test.png", fmt="PNG", color=(220, 38, 127)):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buf = io.BytesIO()
+        Image.new("RGB", (24, 24), color=color).save(buf, format=fmt)
+        ctype = "image/jpeg" if fmt.upper() in ("JPEG", "JPG") else "image/png"
+        return SimpleUploadedFile(filename, buf.getvalue(), content_type=ctype)
+
+    def test_admin_jpg_and_png_upload_preview_and_carousel_render(self):
+        import tempfile
+        from django.core.cache import cache
+        from django.test import override_settings
+        from Homepage.models import HeroFeatureItem, HeroPromoCard
+        from Homepage.signals import purge_homepage_cache
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media, MEDIA_URL="/media/"):
+                self.client.force_login(self.staff)
+
+                # 1. Upload JPG on HeroPromoCard via Admin add form
+                jpg_file = self._make_test_image("hero_card_sample.jpg", fmt="JPEG")
+                add_card_resp = self.client.post(
+                    "/admin/Homepage/heropromocard/add/",
+                    data={
+                        "badge_text": "Fresh & Healthy",
+                        "badge_tone": "green",
+                        "theme": "mint",
+                        "title": "Uploaded JPG Hero Card",
+                        "short_description": "Fresh uploaded produce",
+                        "category": str(self.cat.pk),
+                        "cta_text": "→",
+                        "target_url": "",
+                        "image": jpg_file,
+                        "image_url": "",
+                        "mobile_image_url": "",
+                        "is_active": "on",
+                        "show_on_desktop": "on",
+                        "show_on_mobile": "on",
+                        "display_order": "1",
+                    },
+                    HTTP_HOST="tipsycart.in",
+                )
+                self.assertEqual(add_card_resp.status_code, 302)
+                card = HeroPromoCard.objects.get(title="Uploaded JPG Hero Card")
+                self.assertTrue(card.image.name.startswith("hero_cards/"))
+                self.assertIn("/media/hero_cards/", card.get_hero_image_url())
+
+                # Verify Admin preview displays uploaded image
+                card_change_html = self.client.get(
+                    f"/admin/Homepage/heropromocard/{card.pk}/change/",
+                    HTTP_HOST="tipsycart.in",
+                ).content.decode("utf-8")
+                self.assertIn(card.get_hero_image_url(), card_change_html)
+
+                # 2. Upload PNG on HeroFeatureItem via Admin add form
+                png_file = self._make_test_image("feature_icon_sample.png", fmt="PNG")
+                add_feat_resp = self.client.post(
+                    "/admin/Homepage/herofeatureitem/add/",
+                    data={
+                        "title": "PNG Upload Feature",
+                        "subtitle": "Tested cleanly",
+                        "icon_key": "truck",
+                        "target_url": "",
+                        "image": png_file,
+                        "image_url": "",
+                        "is_active": "on",
+                        "show_on_desktop": "on",
+                        "show_on_mobile": "on",
+                        "display_order": "1",
+                    },
+                    HTTP_HOST="tipsycart.in",
+                )
+                self.assertEqual(add_feat_resp.status_code, 302)
+                feat = HeroFeatureItem.objects.get(title="PNG Upload Feature")
+                self.assertTrue(feat.image.name.startswith("hero_features/"))
+                self.assertIn("/media/hero_features/", feat.get_image_url())
+
+                feat_change_html = self.client.get(
+                    f"/admin/Homepage/herofeatureitem/{feat.pk}/change/",
+                    HTTP_HOST="tipsycart.in",
+                ).content.decode("utf-8")
+                self.assertIn(feat.get_image_url(), feat_change_html)
+
+                # 3. Verify uploaded images render on homepage Hero Carousel & Mobile Strip
+                purge_homepage_cache()
+                cache.clear()
+                home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+                self.assertIn(card.get_hero_image_url(), home_html)
+                self.assertIn(feat.get_image_url(), home_html)
+
+                # 4. Edit existing card without re-uploading preserves uploaded image & settings
+                edit_resp = self.client.post(
+                    f"/admin/Homepage/heropromocard/{card.pk}/change/",
+                    data={
+                        "badge_text": "Updated Offer Badge",
+                        "badge_tone": "pink",
+                        "theme": "pink",
+                        "title": "Uploaded JPG Hero Card",
+                        "short_description": "Edited copy keeps image",
+                        "category": str(self.cat.pk),
+                        "cta_text": "→",
+                        "target_url": "",
+                        "image_url": "",
+                        "mobile_image_url": "",
+                        "is_active": "on",
+                        "show_on_desktop": "on",
+                        "show_on_mobile": "on",
+                        "display_order": "1",
+                    },
+                    HTTP_HOST="tipsycart.in",
+                )
+                self.assertEqual(edit_resp.status_code, 302)
+                card.refresh_from_db()
+                self.assertEqual(card.badge_text, "Updated Offer Badge")
+                self.assertTrue(card.image.name.startswith("hero_cards/"))
+
+    def test_resilient_storage_recovers_from_cloudinary_not_allowed_quota_error(self):
+        import tempfile
+        from unittest import mock
+        import cloudinary.exceptions
+        from cloudinary_storage.storage import MediaCloudinaryStorage
+        from django.core.cache import cache
+        from django.test import override_settings
+        from config.storage import ResilientMediaStorage
+        from Homepage.models import HeroPromoCard
+        from Homepage.signals import purge_homepage_cache
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(
+                MEDIA_ROOT=tmp_media,
+                MEDIA_URL="/media/",
+                CLOUDINARY_STORAGE_ENABLED=True,
+                CLOUDINARY_CLOUD_NAME="demo",
+                CLOUDINARY_API_KEY="key",
+                CLOUDINARY_API_SECRET="secret",
+            ):
+                card = HeroPromoCard.objects.create(
+                    badge_text="Up to 40% OFF",
+                    title="Beauty & Offers Card",
+                    short_description="Before upload",
+                    display_order=1,
+                    is_active=True,
+                    show_on_desktop=True,
+                    show_on_mobile=True,
+                )
+
+                img_field = HeroPromoCard._meta.get_field("image")
+                mobile_field = HeroPromoCard._meta.get_field("mobile_image")
+                old_img_storage = img_field.storage
+                old_mob_storage = mobile_field.storage
+                resilient = ResilientMediaStorage()
+                img_field.storage = resilient
+                mobile_field.storage = resilient
+
+                try:
+                    self.client.force_login(self.staff)
+                    png_file = self._make_test_image("quota_fallback.png", fmt="PNG")
+                    with mock.patch.object(
+                        MediaCloudinaryStorage,
+                        "_save",
+                        side_effect=cloudinary.exceptions.NotAllowed(
+                            "Uploading is restricted for this account because it has exceeded its Free plan's monthly credit allowance"
+                        ),
+                    ), mock.patch(
+                        "cloudinary.CloudinaryResource.url",
+                        new_callable=mock.PropertyMock,
+                        return_value="https://res.cloudinary.com/demo/image/upload/media/hero_cards/existing.png",
+                    ):
+                        resp = self.client.post(
+                            f"/admin/Homepage/heropromocard/{card.pk}/change/",
+                            data={
+                                "badge_text": "Up to 40% OFF",
+                                "badge_tone": "pink",
+                                "theme": "pink",
+                                "title": "Beauty & Offers Card",
+                                "short_description": "Saved even when Cloudinary quota hit",
+                                "category": str(self.cat.pk),
+                                "cta_text": "→",
+                                "target_url": "",
+                                "image": png_file,
+                                "image_url": "",
+                                "mobile_image_url": "",
+                                "is_active": "on",
+                                "show_on_desktop": "on",
+                                "show_on_mobile": "on",
+                                "display_order": "1",
+                            },
+                            HTTP_HOST="tipsycart.in",
+                        )
+                        self.assertEqual(resp.status_code, 302)
+                        card.refresh_from_db()
+                        self.assertTrue(resilient.is_local_file(card.image.name))
+                        self.assertTrue(card.get_hero_image_url().startswith("/media/hero_cards/"))
+
+                        # Existing Cloudinary paths not stored locally keep resolving via Cloudinary
+                        self.assertFalse(resilient.is_local_file("hero_cards/existing"))
+                        self.assertIn("res.cloudinary.com", resilient.url("hero_cards/existing"))
+
+                        purge_homepage_cache()
+                        cache.clear()
+                        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+                        self.assertIn(card.get_hero_image_url(), home_html)
+                finally:
+                    img_field.storage = old_img_storage
+                    mobile_field.storage = old_mob_storage
+
+    def test_resilient_storage_saves_to_cloudinary_when_available(self):
+        import tempfile
+        from unittest import mock
+        from cloudinary_storage.storage import MediaCloudinaryStorage
+        from django.core.cache import cache
+        from django.test import override_settings
+        from config.storage import ResilientMediaStorage
+        from Homepage.models import HeroPromoCard
+        from Homepage.signals import purge_homepage_cache
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(
+                MEDIA_ROOT=tmp_media,
+                MEDIA_URL="/media/",
+                CLOUDINARY_STORAGE_ENABLED=True,
+                CLOUDINARY_CLOUD_NAME="demo",
+                CLOUDINARY_API_KEY="key",
+                CLOUDINARY_API_SECRET="secret",
+            ):
+                card = HeroPromoCard.objects.create(
+                    badge_text="Cloudinary Active",
+                    title="Cloud Hero Card",
+                    short_description="Uploaded to Cloudinary",
+                    display_order=1,
+                    is_active=True,
+                    show_on_desktop=True,
+                    show_on_mobile=True,
+                )
+                img_field = HeroPromoCard._meta.get_field("image")
+                mobile_field = HeroPromoCard._meta.get_field("mobile_image")
+                old_img_storage = img_field.storage
+                old_mob_storage = mobile_field.storage
+                resilient = ResilientMediaStorage()
+                img_field.storage = resilient
+                mobile_field.storage = resilient
+
+                try:
+                    self.client.force_login(self.staff)
+                    jpg_file = self._make_test_image("cloud_upload.jpg", fmt="JPEG")
+                    with mock.patch.object(
+                        MediaCloudinaryStorage,
+                        "_save",
+                        return_value="media/hero_cards/cloud_upload",
+                    ), mock.patch(
+                        "cloudinary.CloudinaryResource.url",
+                        new_callable=mock.PropertyMock,
+                        return_value="https://res.cloudinary.com/demo/image/upload/media/hero_cards/cloud_upload.jpg",
+                    ):
+                        resp = self.client.post(
+                            f"/admin/Homepage/heropromocard/{card.pk}/change/",
+                            data={
+                                "badge_text": "Cloudinary Active",
+                                "badge_tone": "pink",
+                                "theme": "pink",
+                                "title": "Cloud Hero Card",
+                                "short_description": "Uploaded to Cloudinary",
+                                "category": str(self.cat.pk),
+                                "cta_text": "→",
+                                "target_url": "",
+                                "image": jpg_file,
+                                "image_url": "",
+                                "mobile_image_url": "",
+                                "is_active": "on",
+                                "show_on_desktop": "on",
+                                "show_on_mobile": "on",
+                                "display_order": "1",
+                            },
+                            HTTP_HOST="tipsycart.in",
+                        )
+                        self.assertEqual(resp.status_code, 302)
+                        card.refresh_from_db()
+                        self.assertEqual(card.image.name, "media/hero_cards/cloud_upload")
+                        self.assertFalse(resilient.is_local_file(card.image.name))
+                        self.assertEqual(
+                            card.get_hero_image_url(),
+                            "https://res.cloudinary.com/demo/image/upload/media/hero_cards/cloud_upload.jpg",
+                        )
+
+                        purge_homepage_cache()
+                        cache.clear()
+                        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+                        self.assertIn(
+                            "https://res.cloudinary.com/demo/image/upload/media/hero_cards/cloud_upload.jpg",
+                            home_html,
+                        )
+                finally:
+                    img_field.storage = old_img_storage
+                    mobile_field.storage = old_mob_storage
+
+    def test_corrupt_uploaded_image_shows_validation_error_not_500(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_login(self.staff)
+        bad_file = SimpleUploadedFile("broken.png", b"not-a-valid-png-payload", content_type="image/png")
+        resp = self.client.post(
+            "/admin/Homepage/herofeatureitem/add/",
+            data={
+                "title": "Broken Image Feature",
+                "subtitle": "Should fail validation",
+                "icon_key": "truck",
+                "target_url": "",
+                "image": bad_file,
+                "image_url": "",
+                "is_active": "on",
+                "show_on_desktop": "on",
+                "show_on_mobile": "on",
+                "display_order": "1",
+            },
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn("errornote", html)

@@ -292,7 +292,7 @@ if CLOUDINARY_STORAGE_ENABLED:
 STORAGES = {
     "default": {
         "BACKEND": (
-            "cloudinary_storage.storage.MediaCloudinaryStorage"
+            "config.storage.ResilientMediaStorage"
             if CLOUDINARY_STORAGE_ENABLED
             else "django.core.files.storage.FileSystemStorage"
         ),
@@ -306,6 +306,10 @@ WHITENOISE_MAX_AGE = 31536000  # 1 year caching headers for immutable static fil
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+try:
+    MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
 
 
 # EMAIL CONFIGURATION

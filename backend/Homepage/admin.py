@@ -1,13 +1,16 @@
 import json
 import os
 from django import forms
-from django.contrib import admin
+from django.conf import settings
+from django.contrib import admin, messages
+from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.http import JsonResponse
 from django.urls import path
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+from PIL import Image, UnidentifiedImageError
 from .models import StoreSetting, HeroBanner, HeroFeatureItem, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
 from .signals import purge_homepage_cache
 from products.admin import validate_direct_image_url
@@ -20,7 +23,34 @@ def _validate_uploaded_image(img, label="Image"):
         ext = os.path.splitext(img.name)[1].lower()
         if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
             raise forms.ValidationError(f"Supported {label.lower()} formats are JPG, PNG, WEBP, and GIF.")
+        try:
+            if hasattr(img, "seek"):
+                img.seek(0)
+            with Image.open(img) as pil_img:
+                pil_img.verify()
+        except (UnidentifiedImageError, OSError, ValueError):
+            raise forms.ValidationError(f"{label} is corrupted or not a valid image file.")
+        finally:
+            if hasattr(img, "seek"):
+                img.seek(0)
     return img
+
+
+def _notify_if_local_fallback(request, obj, field_names=("image", "mobile_image")):
+    if not request or not getattr(settings, "CLOUDINARY_STORAGE_ENABLED", False):
+        return
+    is_local_fn = getattr(default_storage, "is_local_file", None)
+    if not callable(is_local_fn):
+        return
+    for fname in field_names:
+        field_val = getattr(obj, fname, None)
+        file_name = getattr(field_val, "name", "") if field_val else ""
+        if file_name and is_local_fn(file_name):
+            messages.warning(
+                request,
+                "Cloudinary upload limit reached; image was saved locally (/media/). Update/upgrade Cloudinary credentials for persistent cloud hosting across deploys.",
+            )
+            break
 
 
 class HeroBannerAdminForm(forms.ModelForm):
@@ -99,6 +129,10 @@ class HeroBannerAdmin(admin.ModelAdmin):
     class Media:
         js = ("products/admin_dynamic.js",)
         css = {"all": ("products/admin_dynamic.css",)}
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        _notify_if_local_fallback(request, obj, ("image", "mobile_image"))
 
     @admin.display(description="Preview")
     def banner_preview(self, obj):
@@ -258,6 +292,10 @@ class HeroPromoCardAdmin(admin.ModelAdmin):
                 HeroPromoCard.objects.bulk_update(to_update, ["display_order"])
         purge_homepage_cache()
         return JsonResponse({"ok": True, "updated": len(ordered_ids)})
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        _notify_if_local_fallback(request, obj, ("image", "mobile_image"))
 
     @admin.display(description="Order")
     def drag_handle(self, obj):
@@ -498,6 +536,10 @@ class HeroFeatureItemAdmin(admin.ModelAdmin):
                 HeroFeatureItem.objects.bulk_update(to_update, ["display_order"])
         purge_homepage_cache()
         return JsonResponse({"ok": True, "updated": len(ordered_ids)})
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        _notify_if_local_fallback(request, obj, ("image",))
 
     @admin.display(description="Order")
     def drag_handle(self, obj):
