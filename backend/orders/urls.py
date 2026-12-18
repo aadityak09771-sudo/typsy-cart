@@ -1,6 +1,6 @@
 
 from django.urls import path
-from . import views
+from . import razorpay_views, views
 
 app_name = "orders"
 
@@ -70,5 +70,27 @@ urlpatterns = [
         "cancel/<int:order_id>/",
         views.cancel_order,
         name="cancel_order",
+    ),
+    path(
+        "api/cancel/<int:order_id>/",
+        views.cancel_order_api,
+        name="cancel_order_api",
+    ),
+
+    # Razorpay UPI / Online Payment Checkout & Verification
+    path(
+        "api/payments/razorpay/create-order/",
+        razorpay_views.create_razorpay_order_api,
+        name="razorpay_create_order_api",
+    ),
+    path(
+        "api/payments/razorpay/verify/",
+        razorpay_views.verify_razorpay_payment_api,
+        name="razorpay_verify_api",
+    ),
+    path(
+        "payments/razorpay/checkout/",
+        razorpay_views.razorpay_checkout_page,
+        name="razorpay_checkout_page",
     ),
 ]

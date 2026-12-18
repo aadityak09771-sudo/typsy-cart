@@ -27,6 +27,8 @@ from .services.otp_service import (
     create_password_reset_token,
     verify_and_apply_password_reset,
     normalize_email,
+    validate_customer_otp_username,
+    resolve_or_create_customer_from_otp,
 )
 
 
@@ -120,25 +122,12 @@ def send_otp_view(request):
     purpose = data.get("purpose", "customer_login").strip()
 
     if username and purpose == "customer_login":
-        import re
-        if not re.match(r"^[a-zA-Z0-9_.\s-]{2,40}$", username):
-            return JsonResponse({
-                "success": False,
-                "error": "Name/Username must be 2-40 characters containing only letters, numbers, spaces, underscores, dots, or hyphens."
-            }, status=400)
+        ok_name, name_err, clean_name = validate_customer_otp_username(username, email)
+        if not ok_name:
+            return JsonResponse({"success": False, "error": name_err}, status=400)
 
-        # Validate username uniqueness across existing accounts with different emails
-        clean_user = re.sub(r"[^\w.-]", "_", username.strip())
-        User = get_user_model()
-        existing_with_username = User.objects.filter(username__iexact=clean_user).first()
-        if existing_with_username and email and existing_with_username.email.lower() != email.lower():
-            return JsonResponse({
-                "success": False,
-                "error": "This username is already taken. Please choose another username."
-            }, status=400)
-
-        request.session["pending_otp_username"] = username.strip()
-        request.session["pending_otp_name"] = username.strip()
+        request.session["pending_otp_username"] = clean_name
+        request.session["pending_otp_name"] = clean_name
 
     success, message, extra = request_otp(email, purpose, request=request)
     status_code = 200 if success else 400
@@ -171,40 +160,12 @@ def verify_otp_view(request):
     User = get_user_model()
 
     if purpose == "customer_login":
-        user = User.objects.filter(email__iexact=email).first()
-        is_new_user = False
-        import re
-        if not user:
-            # Seamless passwordless account creation on OTP verification with Username
-            clean_base = re.sub(r"[^\w.-]", "_", (submitted_username or email.split("@")[0]).strip()) or "customer"
-            final_username = clean_base
-            counter = 1
-            while User.objects.filter(username__iexact=final_username).exists():
-                final_username = f"{clean_base}_{counter}"
-                counter += 1
-
-            user = User.objects.create_user(
-                username=final_username,
-                email=email,
-                first_name=(submitted_username or final_username).strip(),
-            )
-            user.set_unusable_password()
-            user.save()
-            is_new_user = True
-        else:
-            if not user.is_active:
-                return JsonResponse({"success": False, "error": "Customer account not found or deactivated."}, status=400)
-
-            if user.is_staff or user.is_superuser:
-                return JsonResponse({"success": False, "error": "Administrator accounts must use the Admin Portal at /admin/."}, status=403)
-
-            # Update display name / username if valid new name submitted
-            if submitted_username:
-                clean_base = re.sub(r"[^\w.-]", "_", submitted_username.strip())
-                if clean_base and not User.objects.filter(username__iexact=clean_base).exclude(pk=user.pk).exists():
-                    user.username = clean_base
-                user.first_name = submitted_username.strip()
-                user.save(update_fields=["username", "first_name"])
+        user, is_new_user, err_msg, err_status = resolve_or_create_customer_from_otp(
+            email,
+            submitted_username=submitted_username,
+        )
+        if err_msg:
+            return JsonResponse({"success": False, "error": err_msg}, status=err_status)
 
         login(request, user, backend="accounts.backends.AutoAdminBackend")
         display_name = user.first_name or user.username

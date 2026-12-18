@@ -7,7 +7,8 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_POST
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -160,21 +161,19 @@ class CustomerAddressSetDefaultAPIView(APIView):
         return Response({"success": True, "address": serialize_address(addr)})
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def select_delivery_location(request):
     """
     Persist active storefront delivery location (area/city/pincode/coordinates or own saved address)
-    in session without exposing customer PII across sessions.
+    in session without exposing customer PII across sessions. Supports Token and Session auth.
     """
-    import json
-
-    try:
-        data = json.loads(request.body.decode("utf-8")) if request.body else {}
-    except Exception:
-        return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
+    data = request.data
     if not isinstance(data, dict):
         return JsonResponse({"success": False, "error": "Invalid request format."}, status=400)
+
+    raw_request = getattr(request, "_request", request)
 
     address_id = data.get("address_id")
     if address_id:
@@ -203,7 +202,7 @@ def select_delivery_location(request):
             "distance_km": dist_km,
             "display": f"{addr.city} {addr.pincode}".strip(),
         }
-        request.session["tipsycart_delivery_location"] = loc_payload
+        raw_request.session["tipsycart_delivery_location"] = loc_payload
         return JsonResponse({"success": True, "serviceable": True, "distance_km": dist_km, "location": loc_payload})
 
     city = str(data.get("city") or "Kanpur").strip()[:100]
@@ -240,7 +239,7 @@ def select_delivery_location(request):
         "distance_km": dist_km,
         "display": f"{city} {pincode}".strip() if pincode else city,
     }
-    request.session["tipsycart_delivery_location"] = loc_payload
+    raw_request.session["tipsycart_delivery_location"] = loc_payload
     return JsonResponse({"success": True, "serviceable": True, "distance_km": dist_km, "location": loc_payload})
 
 

@@ -10,6 +10,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
 
 from .models import DeliveryPartner, DeliveryAssignment, OrderStatusHistory
 from .forms import DeliveryPartnerRegistrationForm
@@ -683,13 +686,15 @@ def stop_partner_location_api(request):
     return JsonResponse({"success": True, "is_sharing_location": False})
 
 
+@api_view(["GET"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def order_tracking_api(request, order_id):
     """
     Read-only live delivery tracking JSON endpoint.
     Strictly restricted to the order owner, assigned delivery partner, or authorized admin.
+    Supports both DRF TokenAuthentication and Django SessionAuthentication.
     """
-    if request.method != "GET":
-        return JsonResponse({"success": False, "error": "Method not allowed."}, status=405)
     if not request.user.is_authenticated:
         return JsonResponse({"success": False, "error": "Please sign in to view live order tracking."}, status=401)
 

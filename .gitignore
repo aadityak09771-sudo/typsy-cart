@@ -1,7 +1,18 @@
 # Environment & Secrets
 .env
 *.env
+.env.*
+!.env.example
 backend/.env
+tipsy-cart-app/.env*
+*firebase-adminsdk*.json
+*service-account*.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
 
 # Python Virtual Environments
 venv/

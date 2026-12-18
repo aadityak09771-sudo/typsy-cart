@@ -1,0 +1,453 @@
+import { API_BASE_URL, apiClient } from './api';
+
+export type Subcategory = {
+  id: number;
+  name: string;
+  slug: string;
+  description: string;
+  image_url: string;
+  display_order: number;
+};
+
+export type Category = {
+  id: number;
+  name: string;
+  slug: string;
+  description: string;
+  image_url: string;
+  display_order: number;
+  subcategories: Subcategory[];
+};
+
+export type ProductColour = {
+  id: number;
+  name: string;
+  color_code: string;
+  image_url: string;
+};
+
+export type ProductSize = {
+  id: number;
+  name: string;
+};
+
+export type ProductVariant = {
+  id: number;
+  colour_id: number | null;
+  size_id: number | null;
+  colour_name: string;
+  size_name: string;
+  variant_name: string;
+  unit: string;
+  unit_value: string;
+  title: string;
+  sku: string;
+  price: number;
+  original_price: number;
+  discount_percentage: number;
+  savings_amount: number;
+  stock: number;
+  is_available: boolean;
+  image_url: string;
+  images: string[];
+};
+
+export type CatalogProduct = {
+  id: number;
+  product_number: string;
+  product_type: string;
+  is_variable: boolean;
+  name: string;
+  description: string;
+  category: string;
+  subcategory: string;
+  category_id: number | null;
+  category_slug: string;
+  subcategory_id: number | null;
+  subcategory_slug: string;
+  brand: string;
+  image_url: string;
+  gallery_images: string[];
+  unit_type: string;
+  unit: string;
+  unit_value: string;
+  pack_size: string;
+  pieces_count: number | null;
+  unit_selector_label: string;
+  price: number;
+  original_price: number;
+  min_price: number;
+  max_price: number;
+  price_range_display: string;
+  discount_enabled: boolean;
+  discount_type: string;
+  discount_value: number;
+  discount_percentage: number;
+  savings_amount: number;
+  is_featured: boolean;
+  is_available: boolean;
+  stock: number;
+  colours: ProductColour[];
+  sizes: ProductSize[];
+  variants: ProductVariant[];
+};
+
+export type SearchResponse = {
+  results: CatalogProduct[];
+  query: string;
+  did_you_mean: string;
+  match_tier: string;
+  helpful_suggestions: string[];
+  total: number;
+};
+
+export type SearchSuggestionProduct = {
+  id: number;
+  name: string;
+  brand: string;
+  pack_size: string;
+  category: string;
+  price: string;
+  image_url: string;
+  url: string;
+};
+
+export type SearchSuggestionColour = {
+  id: number;
+  name: string;
+  color_code: string;
+  product_name: string;
+  product_id: number;
+  image_url: string;
+  url: string;
+};
+
+export type SearchSuggestionCategory = {
+  name: string;
+  type: string;
+  url: string;
+};
+
+export type SearchSuggestionsResponse = {
+  products: SearchSuggestionProduct[];
+  colours: SearchSuggestionColour[];
+  categories: SearchSuggestionCategory[];
+  did_you_mean: string;
+  matched_synonym?: string;
+  match_tier?: string;
+  helpful_suggestions?: string[];
+};
+
+export function resolveMediaUrl(rawUrl?: string | null): string {
+  const value = String(rawUrl ?? '').trim();
+  if (!value) {
+    return '';
+  }
+  if (/^https:\/\//i.test(value)) {
+    return value;
+  }
+  if (/^http:\/\/((www\.)?tipsycart\.in|res\.cloudinary\.com)(\/|$)/i.test(value)) {
+    return value.replace(/^http:\/\//i, 'https://');
+  }
+  if (/^http:\/\//i.test(value)) {
+    return value;
+  }
+  const path = value.startsWith('/') ? value : `/${value}`;
+  return `${API_BASE_URL}${path}`;
+}
+
+export function formatINR(amount: number): string {
+  return `₹${Number(amount || 0).toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function toSafeNumber(value: unknown, fallback = 0): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+export function normalizeCategory(raw: any): Category | null {
+  const id = Number(raw?.id);
+  if (!Number.isInteger(id) || id <= 0 || typeof raw?.name !== 'string') {
+    return null;
+  }
+
+  const rawSubs = Array.isArray(raw?.subcategories) ? raw.subcategories : [];
+  const subcategories: Subcategory[] = rawSubs
+    .filter((sub: any) => Number.isInteger(Number(sub?.id)) && typeof sub?.name === 'string')
+    .map((sub: any) => ({
+      id: Number(sub.id),
+      name: String(sub.name),
+      slug: String(sub.slug ?? ''),
+      description: String(sub.description ?? ''),
+      image_url: resolveMediaUrl(sub.image_url),
+      display_order: toSafeNumber(sub.display_order, 0),
+    }));
+
+  return {
+    id,
+    name: raw.name,
+    slug: String(raw.slug ?? ''),
+    description: String(raw.description ?? ''),
+    image_url: resolveMediaUrl(raw.image_url),
+    display_order: toSafeNumber(raw.display_order, 0),
+    subcategories,
+  };
+}
+
+export function normalizeVariant(raw: any): ProductVariant | null {
+  const id = Number(raw?.id);
+  const price = toSafeNumber(raw?.price, NaN);
+  if (!Number.isInteger(id) || id <= 0 || !Number.isFinite(price) || price < 0) {
+    return null;
+  }
+
+  const rawImages = Array.isArray(raw?.images) ? raw.images : [];
+  const images = rawImages
+    .map((url: unknown) => resolveMediaUrl(typeof url === 'string' ? url : ''))
+    .filter(Boolean);
+
+  return {
+    id,
+    colour_id: raw?.colour_id != null ? Number(raw.colour_id) : null,
+    size_id: raw?.size_id != null ? Number(raw.size_id) : null,
+    colour_name: String(raw?.colour_name ?? ''),
+    size_name: String(raw?.size_name ?? ''),
+    variant_name: String(raw?.variant_name ?? ''),
+    unit: String(raw?.unit ?? ''),
+    unit_value: String(raw?.unit_value ?? ''),
+    title: String(raw?.title ?? raw?.variant_name ?? 'Standard'),
+    sku: String(raw?.sku ?? ''),
+    price,
+    original_price: Math.max(price, toSafeNumber(raw?.original_price, price)),
+    discount_percentage: Math.max(0, Math.round(toSafeNumber(raw?.discount_percentage, 0))),
+    savings_amount: Math.max(0, toSafeNumber(raw?.savings_amount, 0)),
+    stock: Math.max(0, Math.floor(toSafeNumber(raw?.stock, 0))),
+    is_available: Boolean(raw?.is_available),
+    image_url: resolveMediaUrl(raw?.image_url),
+    images,
+  };
+}
+
+export function normalizeCatalogProduct(raw: any): CatalogProduct | null {
+  const id = Number(raw?.id);
+  const price = toSafeNumber(raw?.price, NaN);
+  if (
+    !Number.isInteger(id) ||
+    id <= 0 ||
+    typeof raw?.name !== 'string' ||
+    !Number.isFinite(price) ||
+    price < 0
+  ) {
+    return null;
+  }
+
+  const rawGallery = Array.isArray(raw?.gallery_images) ? raw.gallery_images : [];
+  const gallery_images = rawGallery
+    .map((url: unknown) => resolveMediaUrl(typeof url === 'string' ? url : ''))
+    .filter(Boolean);
+
+  const rawColours = Array.isArray(raw?.colours) ? raw.colours : [];
+  const colours: ProductColour[] = rawColours
+    .filter((c: any) => Number.isInteger(Number(c?.id)) && typeof c?.name === 'string')
+    .map((c: any) => ({
+      id: Number(c.id),
+      name: String(c.name),
+      color_code: String(c.color_code || '#000000'),
+      image_url: resolveMediaUrl(c.image_url),
+    }));
+
+  const rawSizes = Array.isArray(raw?.sizes) ? raw.sizes : [];
+  const sizes: ProductSize[] = rawSizes
+    .filter((s: any) => Number.isInteger(Number(s?.id)) && typeof s?.name === 'string')
+    .map((s: any) => ({
+      id: Number(s.id),
+      name: String(s.name),
+    }));
+
+  const rawVariants = Array.isArray(raw?.variants) ? raw.variants : [];
+  const variants = rawVariants
+    .map(normalizeVariant)
+    .filter((v: ProductVariant | null): v is ProductVariant => v !== null);
+
+  const stock = Math.max(0, Math.floor(toSafeNumber(raw?.stock, 0)));
+  const original_price = Math.max(price, toSafeNumber(raw?.original_price, price));
+
+  return {
+    id,
+    product_number: String(raw?.product_number ?? ''),
+    product_type: String(raw?.product_type ?? 'simple'),
+    is_variable: Boolean(raw?.is_variable),
+    name: raw.name,
+    description: String(raw?.description ?? ''),
+    category: String(raw?.category ?? ''),
+    subcategory: String(raw?.subcategory ?? ''),
+    category_id: raw?.category_id != null ? Number(raw.category_id) : null,
+    category_slug: String(raw?.category_slug ?? ''),
+    subcategory_id: raw?.subcategory_id != null ? Number(raw.subcategory_id) : null,
+    subcategory_slug: String(raw?.subcategory_slug ?? ''),
+    brand: String(raw?.brand ?? ''),
+    image_url: resolveMediaUrl(raw?.image_url),
+    gallery_images,
+    unit_type: String(raw?.unit_type ?? 'none'),
+    unit: String(raw?.unit ?? ''),
+    unit_value: String(raw?.unit_value ?? ''),
+    pack_size: String(raw?.pack_size ?? ''),
+    pieces_count:
+      raw?.pieces_count != null && Number.isFinite(Number(raw.pieces_count))
+        ? Number(raw.pieces_count)
+        : null,
+    unit_selector_label: String(raw?.unit_selector_label ?? 'Select Option'),
+    price,
+    original_price,
+    min_price: toSafeNumber(raw?.min_price, price),
+    max_price: toSafeNumber(raw?.max_price, price),
+    price_range_display: String(raw?.price_range_display ?? formatINR(price)),
+    discount_enabled: Boolean(raw?.discount_enabled),
+    discount_type: String(raw?.discount_type ?? ''),
+    discount_value: toSafeNumber(raw?.discount_value, 0),
+    discount_percentage: Math.max(0, Math.round(toSafeNumber(raw?.discount_percentage, 0))),
+    savings_amount: Math.max(0, toSafeNumber(raw?.savings_amount, 0)),
+    is_featured: Boolean(raw?.is_featured),
+    is_available:
+      typeof raw?.is_available === 'boolean' ? raw.is_available : stock > 0,
+    stock,
+    colours,
+    sizes,
+    variants,
+  };
+}
+
+export async function fetchCategories(): Promise<Category[]> {
+  const response = await apiClient.get<{ categories?: unknown[] }>(
+    '/orders/api/categories/'
+  );
+  const rawList = Array.isArray(response.data?.categories)
+    ? response.data.categories
+    : [];
+  return rawList
+    .map(normalizeCategory)
+    .filter((c): c is Category => c !== null);
+}
+
+export async function fetchProducts(): Promise<CatalogProduct[]> {
+  const response = await apiClient.get<{ products?: unknown[] }>(
+    '/orders/api/products/',
+    { timeout: 30000 }
+  );
+  const rawList = Array.isArray(response.data?.products)
+    ? response.data.products
+    : [];
+  return rawList
+    .map(normalizeCatalogProduct)
+    .filter((p): p is CatalogProduct => p !== null);
+}
+
+export async function searchProducts(
+  query: string,
+  categorySlug = ''
+): Promise<SearchResponse> {
+  const params: Record<string, string> = { q: query.trim() };
+  if (categorySlug.trim()) {
+    params.category = categorySlug.trim().toLowerCase();
+  }
+
+  const response = await apiClient.get<{
+    results?: unknown[];
+    query?: string;
+    did_you_mean?: string;
+    match_tier?: string;
+    helpful_suggestions?: string[];
+    total?: number;
+  }>('/orders/api/search/', { params });
+
+  const rawResults = Array.isArray(response.data?.results)
+    ? response.data.results
+    : [];
+  const results = rawResults
+    .map(normalizeCatalogProduct)
+    .filter((p): p is CatalogProduct => p !== null);
+
+  return {
+    results,
+    query: String(response.data?.query ?? query),
+    did_you_mean: String(response.data?.did_you_mean ?? ''),
+    match_tier: String(response.data?.match_tier ?? ''),
+    helpful_suggestions: Array.isArray(response.data?.helpful_suggestions)
+      ? response.data.helpful_suggestions.map(String)
+      : [],
+    total: toSafeNumber(response.data?.total, results.length),
+  };
+}
+
+export async function fetchSearchSuggestions(
+  query: string
+): Promise<SearchSuggestionsResponse> {
+  const response = await apiClient.get<SearchSuggestionsResponse>(
+    '/api/search/suggestions/',
+    { params: { q: query.trim() } }
+  );
+
+  const data = response.data || {};
+  return {
+    products: Array.isArray(data.products)
+      ? data.products.map((p) => ({
+          ...p,
+          image_url: resolveMediaUrl(p.image_url),
+        }))
+      : [],
+    colours: Array.isArray(data.colours)
+      ? data.colours.map((c) => ({
+          ...c,
+          image_url: resolveMediaUrl(c.image_url),
+        }))
+      : [],
+    categories: Array.isArray(data.categories) ? data.categories : [],
+    did_you_mean: String(data.did_you_mean ?? ''),
+    matched_synonym: data.matched_synonym ? String(data.matched_synonym) : undefined,
+    match_tier: data.match_tier ? String(data.match_tier) : undefined,
+    helpful_suggestions: Array.isArray(data.helpful_suggestions)
+      ? data.helpful_suggestions.map(String)
+      : [],
+  };
+}
+
+export function findMatchingVariant(
+  product: CatalogProduct,
+  colourId: number | null,
+  sizeId: number | null
+): ProductVariant | null {
+  if (!product.is_variable || product.variants.length === 0) {
+    return null;
+  }
+
+  const exact = product.variants.find((v) => {
+    const colourMatch = colourId === null || v.colour_id === colourId;
+    const sizeMatch = sizeId === null || v.size_id === sizeId;
+    return colourMatch && sizeMatch;
+  });
+  if (exact) {
+    return exact;
+  }
+
+  if (colourId !== null) {
+    const byColour = product.variants.find((v) => v.colour_id === colourId);
+    if (byColour) {
+      return byColour;
+    }
+  }
+
+  if (sizeId !== null) {
+    const bySize = product.variants.find((v) => v.size_id === sizeId);
+    if (bySize) {
+      return bySize;
+    }
+  }
+
+  return (
+    product.variants.find((v) => v.is_available && v.stock > 0) ??
+    product.variants[0] ??
+    null
+  );
+}

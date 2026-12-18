@@ -4,7 +4,9 @@ from django.core.cache import cache
 from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
 
 from delivery.models import DeliveryAssignment, OrderStatusHistory
 from delivery.tracking_service import stop_location_sharing_if_idle
@@ -22,7 +24,9 @@ def _require_authenticated_json(request):
     return None
 
 
-@require_GET
+@api_view(["GET"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def notifications_feed_api(request):
     auth_err = _require_authenticated_json(request)
     if auth_err:
@@ -72,7 +76,9 @@ def notifications_feed_api(request):
     )
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def notification_mark_read_api(request, notif_id):
     auth_err = _require_authenticated_json(request)
     if auth_err:
@@ -93,19 +99,16 @@ def notification_mark_read_api(request, notif_id):
     return JsonResponse({"ok": True, "id": notif.id, "unread_count": unread_count})
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def notification_mark_all_read_api(request):
     auth_err = _require_authenticated_json(request)
     if auth_err:
         return auth_err
 
-    requested_role = request.POST.get("role", "").strip().lower()
-    if not requested_role and request.body:
-        try:
-            body = json.loads(request.body.decode("utf-8"))
-            requested_role = str(body.get("role", "")).strip().lower()
-        except Exception:
-            requested_role = ""
+    payload = request.data if isinstance(request.data, dict) else {}
+    requested_role = str(payload.get("role") or request.POST.get("role") or "").strip().lower()
 
     role = resolve_portal_role(request.user, requested_role)
     if not role:
@@ -118,7 +121,9 @@ def notification_mark_all_read_api(request):
     return JsonResponse({"ok": True, "role": role, "marked_count": updated, "unread_count": 0})
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def notification_driver_action_api(request, assignment_id):
     auth_err = _require_authenticated_json(request)
     if auth_err:
@@ -128,15 +133,10 @@ def notification_driver_action_api(request, assignment_id):
     if not partner or not partner.is_active:
         return JsonResponse({"error": "Active delivery partner account required."}, status=403)
 
-    payload = {}
-    if request.body:
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except Exception:
-            payload = {}
+    payload = request.data if isinstance(request.data, dict) else {}
 
-    action = (request.POST.get("action") or payload.get("action") or "").strip().lower()
-    reason = (request.POST.get("rejection_reason") or payload.get("rejection_reason") or "").strip()
+    action = str(request.POST.get("action") or payload.get("action") or "").strip().lower()
+    reason = str(request.POST.get("rejection_reason") or payload.get("rejection_reason") or "").strip()
 
     if action not in ("accept", "reject"):
         return JsonResponse({"error": "Action must be 'accept' or 'reject'."}, status=400)

@@ -1,6 +1,6 @@
 
 from django.urls import path
-from . import views
+from . import mobile_api_views, views
 
 urlpatterns = [
     path("", views.home, name="home"),
@@ -33,4 +33,16 @@ urlpatterns = [
 
     # Live Search Autocomplete Suggestions API
     path("api/search/suggestions/", views.search_suggestions_api, name="search_suggestions_api"),
+    # Public Read-Only Storefront Homepage JSON API
+    path("api/homepage/", views.homepage_api, name="homepage_api"),
+
+    # Public Mobile FAQs & Contact Support APIs
+    path("api/faqs/", mobile_api_views.faqs_api, name="faqs_api"),
+    path("api/contact/", mobile_api_views.contact_api, name="contact_api"),
+    path("api/track-order/", mobile_api_views.track_order_api, name="track_order_api"),
+    path(
+        "api/newsletter/subscribe/",
+        mobile_api_views.newsletter_subscribe_api,
+        name="newsletter_subscribe_api",
+    ),
 ]

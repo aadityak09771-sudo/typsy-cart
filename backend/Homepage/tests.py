@@ -2241,7 +2241,15 @@ class HeroMediaUploadTests(TestCase):
         from Homepage.signals import purge_homepage_cache
 
         with tempfile.TemporaryDirectory() as tmp_media:
-            with override_settings(MEDIA_ROOT=tmp_media, MEDIA_URL="/media/"):
+            with override_settings(
+                MEDIA_ROOT=tmp_media,
+                MEDIA_URL="/media/",
+                CLOUDINARY_STORAGE_ENABLED=False,
+                STORAGES={
+                    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+                },
+            ):
                 self.client.force_login(self.staff)
 
                 # 1. Upload JPG on HeroPromoCard via Admin add form
@@ -2579,7 +2587,15 @@ class HeroMediaUploadTests(TestCase):
 
         # Valid high-resolution WebP image must succeed cleanly
         with tempfile.TemporaryDirectory() as tmp_media:
-            with override_settings(MEDIA_ROOT=tmp_media, MEDIA_URL="/media/"):
+            with override_settings(
+                MEDIA_ROOT=tmp_media,
+                MEDIA_URL="/media/",
+                CLOUDINARY_STORAGE_ENABLED=False,
+                STORAGES={
+                    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+                },
+            ):
                 hi_webp = self._make_test_image("crisp_card.webp", fmt="WEBP", size=(1200, 900))
                 ok_resp = self.client.post(
                     "/admin/Homepage/heropromocard/add/",
@@ -2611,3 +2627,359 @@ class HeroMediaUploadTests(TestCase):
         self.assertIn("object-fit: contain;", css_src)
         self.assertIn("object-position: center center;", css_src)
         self.assertNotIn(".tc-hero-cat-card:hover .tc-hero-cat-img", css_src)
+
+
+class HomepageAPITests(TestCase):
+    def setUp(self):
+        from Homepage.models import (
+            DayWiseOffer,
+            HeroBanner,
+            HeroFeatureItem,
+            HeroPromoCard,
+            PromoBannerCard,
+            StoreSetting,
+        )
+
+        # Isolate API tests from migration-seeded storefront defaults inside this TestCase transaction.
+        DayWiseOffer.objects.all().delete()
+        HeroPromoCard.objects.all().delete()
+        HeroFeatureItem.objects.all().delete()
+        HeroBanner.objects.all().delete()
+        PromoBannerCard.objects.all().delete()
+        StoreSetting.objects.all().delete()
+        Coupon.objects.all().delete()
+        Product.objects.all().delete()
+        Subcategory.objects.all().delete()
+        Category.objects.all().delete()
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_homepage_api_empty_state_and_read_only(self):
+        from Homepage.models import StoreSetting
+
+        # Public GET works with empty database and does not auto-seed or create StoreSetting
+        resp = self.client.get("/api/homepage/")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+
+        self.assertEqual(data["hero_banner"], {"desktop": None, "mobile": None})
+        self.assertEqual(data["hero_promo_cards"], {"desktop": [], "mobile": []})
+        self.assertEqual(data["hero_feature_items"], {"desktop": [], "mobile": []})
+        self.assertEqual(data["daywise_offers"], [])
+        self.assertEqual(data["promo_banner_cards"], [])
+        self.assertIsNone(data["store_setting"])
+        self.assertIsNone(data["first_order_offer"])
+        self.assertEqual(data["todays_deals"]["is_expired"], False)
+        self.assertEqual(data["todays_deals"]["items"], [])
+
+        self.assertFalse(StoreSetting.objects.exists())
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(Category.objects.exists())
+
+        # Endpoint is strictly read-only
+        post_resp = self.client.post("/api/homepage/", data={}, content_type="application/json")
+        self.assertEqual(post_resp.status_code, 405)
+
+    def test_homepage_api_populated_structure_and_deals_expiry(self):
+        from datetime import timedelta
+        from Homepage.models import (
+            DayWiseOffer,
+            HeroBanner,
+            HeroFeatureItem,
+            HeroPromoCard,
+            PromoBannerCard,
+            StoreSetting,
+        )
+
+        now = timezone.now()
+        today_weekday = timezone.localtime(now).weekday()
+
+        cat = Category.objects.create(
+            name="Fresh Produce API",
+            slug="fresh-produce-api",
+            is_active=True,
+            approval_status="approved",
+        )
+        deal_prod = Product.objects.create(
+            name="API Deal Mango",
+            category=cat.name,
+            category_ref=cat,
+            price=Decimal("120.00"),
+            original_price=Decimal("150.00"),
+            discount_enabled=True,
+            discount_type="percentage",
+            discount_value=Decimal("20.00"),
+            is_deal_of_the_day=True,
+            stock=15,
+            is_active=True,
+            is_available=True,
+            approval_status="approved",
+            image_url="https://cdn.example.com/mango.jpg",
+        )
+        store_setting = StoreSetting.objects.create(
+            store_name="TipsyCart",
+            delivery_fee=Decimal("25.00"),
+            free_delivery_threshold=Decimal("89.00"),
+            deals_title="Flash Deals",
+            deals_timer_mode="fixed_datetime",
+            deals_end_datetime=now + timedelta(hours=2),
+        )
+        HeroBanner.objects.create(
+            badge_text="KANPUR STORE",
+            title="Desktop Banner Title",
+            title_highlight="Banner",
+            subtitle="Fresh essentials",
+            button_text="Shop Now",
+            button_link="/categories/",
+            image_url="https://cdn.example.com/hero-desktop.png",
+            mobile_title="Mobile Banner Title",
+            mobile_image_url="https://cdn.example.com/hero-mobile.png",
+            show_on_desktop=True,
+            show_on_mobile=True,
+            is_active=True,
+        )
+        HeroPromoCard.objects.create(
+            title="Fresh & Healthy",
+            short_description="Farm produce",
+            badge_text="Up to 30% OFF",
+            badge_tone="green",
+            theme="mint",
+            category=cat,
+            image_url="https://cdn.example.com/promo-desktop.webp",
+            mobile_image_url="https://cdn.example.com/promo-mobile.webp",
+            show_on_desktop=True,
+            show_on_mobile=True,
+            is_active=True,
+        )
+        HeroFeatureItem.objects.create(
+            title="10 km Delivery",
+            subtitle="in Kanpur",
+            icon_key="truck",
+            image_url="https://cdn.example.com/feature-truck.png",
+            target_url="/shipping-delivery/",
+            show_on_desktop=True,
+            show_on_mobile=True,
+            is_active=True,
+        )
+        DayWiseOffer.objects.create(
+            day_of_week=today_weekday,
+            title="Today Special",
+            subtitle="Handpicked deals",
+            badge_text="TODAY",
+            category=cat,
+            image_url="https://cdn.example.com/daywise.jpg",
+            is_active=True,
+        )
+        PromoBannerCard.objects.create(
+            title="Under ₹99 Store",
+            subtitle="Daily picks",
+            badge_text="BUDGET",
+            link_type="under_99",
+            image_url="https://cdn.example.com/spot.jpg",
+            theme="lavender",
+            is_active=True,
+        )
+        Coupon.objects.create(
+            code="FIRST50",
+            discount_type="fixed",
+            discount_value=Decimal("50.00"),
+            min_order_amount=Decimal("299.00"),
+            first_order_only=True,
+            per_user_limit=1,
+            exclude_discounted_items=True,
+            is_active=True,
+        )
+
+        resp = self.client.get("/api/homepage/")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+
+        self.assertEqual(data["hero_banner"]["desktop"]["title"], "Desktop Banner Title")
+        self.assertEqual(data["hero_banner"]["desktop"]["image_url"], "https://cdn.example.com/hero-desktop.png")
+        self.assertEqual(data["hero_banner"]["mobile"]["title"], "Mobile Banner Title")
+        self.assertEqual(data["hero_banner"]["mobile"]["image_url"], "https://cdn.example.com/hero-mobile.png")
+
+        self.assertEqual(len(data["hero_promo_cards"]["desktop"]), 1)
+        self.assertEqual(data["hero_promo_cards"]["desktop"][0]["image_url"], "https://cdn.example.com/promo-desktop.webp")
+        self.assertEqual(data["hero_promo_cards"]["mobile"][0]["mobile_image_url"], "https://cdn.example.com/promo-mobile.webp")
+
+        self.assertEqual(len(data["hero_feature_items"]["desktop"]), 1)
+        self.assertEqual(data["hero_feature_items"]["mobile"][0]["image_url"], "https://cdn.example.com/feature-truck.png")
+
+        self.assertEqual(len(data["daywise_offers"]), 1)
+        self.assertTrue(data["daywise_offers"][0]["is_today"])
+        self.assertEqual(data["daywise_offers"][0]["image_url"], "https://cdn.example.com/daywise.jpg")
+
+        self.assertEqual(len(data["promo_banner_cards"]), 1)
+        self.assertEqual(data["promo_banner_cards"][0]["target_url"], "/shop/?max_price=99")
+
+        self.assertEqual(data["store_setting"]["store_name"], "TipsyCart")
+        self.assertEqual(data["store_setting"]["delivery_fee"], "25.00")
+        self.assertEqual(data["store_setting"]["free_delivery_threshold"], "89.00")
+        self.assertFalse(data["store_setting"]["is_deals_expired"])
+
+        self.assertIsNotNone(data["first_order_offer"])
+        self.assertEqual(data["first_order_offer"]["code"], "FIRST50")
+
+        self.assertEqual(data["todays_deals"]["title"], "Flash Deals")
+        self.assertEqual(data["todays_deals"]["timer_mode"], "fixed_datetime")
+        self.assertIsNotNone(data["todays_deals"]["end_datetime"])
+        self.assertFalse(data["todays_deals"]["is_expired"])
+        self.assertEqual(data["todays_deals"]["items"][0]["id"], deal_prod.id)
+        self.assertEqual(data["todays_deals"]["items"][0]["image_url"], "https://cdn.example.com/mango.jpg")
+
+        # Expired fixed_datetime clears active Today's Deals and reports is_expired=True
+        store_setting.deals_end_datetime = now - timedelta(minutes=5)
+        store_setting.save(update_fields=["deals_end_datetime"])
+
+        exp_resp = self.client.get("/api/homepage/")
+        self.assertEqual(exp_resp.status_code, 200)
+        exp_data = exp_resp.json()
+        self.assertTrue(exp_data["store_setting"]["is_deals_expired"])
+        self.assertTrue(exp_data["todays_deals"]["is_expired"])
+        self.assertEqual(exp_data["todays_deals"]["items"], [])
+
+
+class MobileFaqAndContactApiTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_faqs_api_returns_fallback_and_active_db_faqs(self):
+        res_fallback = self.client.get("/api/faqs/")
+        self.assertEqual(res_fallback.status_code, 200)
+        fallback_data = res_fallback.json()
+        self.assertTrue(fallback_data["success"])
+        self.assertGreaterEqual(len(fallback_data["faqs"]), 3)
+        self.assertIn("email", fallback_data["support"])
+
+        FAQItem.objects.create(
+            question="Do you deliver same day in Kanpur?",
+            answer="Yes, local Kanpur deliveries arrive same day.",
+            display_order=1,
+            is_active=True,
+        )
+        FAQItem.objects.create(
+            question="Inactive hidden question",
+            answer="Should not appear.",
+            display_order=2,
+            is_active=False,
+        )
+        res_db = self.client.get("/api/faqs/")
+        self.assertEqual(res_db.status_code, 200)
+        db_data = res_db.json()
+        self.assertEqual(len(db_data["faqs"]), 1)
+        self.assertEqual(db_data["faqs"][0]["question"], "Do you deliver same day in Kanpur?")
+
+    @patch("Homepage.mobile_api_views.send_contact_support_email", return_value=(True, "Message sent to support."))
+    def test_mobile_contact_api_validates_and_sends(self, mock_send):
+        bad_res = self.client.post(
+            "/api/contact/",
+            data=json.dumps({"name": "A", "email": "bad", "subject": "order", "message": "short"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+        mock_send.assert_not_called()
+
+        ok_res = self.client.post(
+            "/api/contact/",
+            data=json.dumps({
+                "name": "Priya Sharma",
+                "email": "priya@example.com",
+                "subject": "order",
+                "message": "Please share the dispatch status for my order #102.",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertTrue(ok_res.json()["success"])
+        mock_send.assert_called_once()
+
+
+class MobileTrackOrderAndNewsletterApiTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            username="trackowner",
+            email="trackowner@tipsycart.in",
+            password="StrongPass!123",
+        )
+        self.other = User.objects.create_user(
+            username="trackstranger",
+            email="stranger@tipsycart.in",
+            password="StrongPass!123",
+        )
+        from rest_framework.authtoken.models import Token
+        self.owner_token = Token.objects.create(user=self.user)
+        self.order = Order.objects.create(
+            user=self.user,
+            full_name="Meera Kanpur",
+            phone="9876543210",
+            address="42 Swaroop Nagar, Kanpur",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208002",
+            total_amount=Decimal("299.00"),
+            payment_method="COD",
+            status="Confirmed",
+            delivery_latitude=Decimal("26.472500"),
+            delivery_longitude=Decimal("80.313000"),
+        )
+
+    def test_track_order_api_privacy_and_owner_access(self):
+        bad_res = self.client.get("/api/track-order/?order_id=abc")
+        self.assertEqual(bad_res.status_code, 400)
+
+        missing_res = self.client.get("/api/track-order/?order_id=999999")
+        self.assertEqual(missing_res.status_code, 404)
+
+        anon_res = self.client.get(f"/api/track-order/?order_id=%23{self.order.id}")
+        self.assertEqual(anon_res.status_code, 200)
+        anon_json = anon_res.json()
+        self.assertTrue(anon_json["privacy_protected"])
+        self.assertFalse(anon_json["can_view_live_tracking"])
+        self.assertIsNone(anon_json["live_tracking"])
+        self.assertNotIn("Meera Kanpur", anon_json["customer_label"])
+        self.assertNotIn("42 Swaroop Nagar", anon_json["delivery_area"])
+        self.assertIn("208***", anon_json["delivery_area"])
+
+        owner_client = Client(HTTP_AUTHORIZATION=f"Token {self.owner_token.key}")
+        owner_res = owner_client.get(f"/api/track-order/?order_id={self.order.id}")
+        self.assertEqual(owner_res.status_code, 200)
+        owner_json = owner_res.json()
+        self.assertFalse(owner_json["privacy_protected"])
+        self.assertTrue(owner_json["can_view_live_tracking"])
+        self.assertEqual(owner_json["customer_label"], "Meera Kanpur")
+        self.assertIsNotNone(owner_json["live_tracking"])
+        self.assertIn("steps", owner_json["step_info"])
+
+    def test_newsletter_subscribe_api_validates_and_persists(self):
+        from Homepage.models import NewsletterSubscriber
+
+        bad_res = self.client.post(
+            "/api/newsletter/subscribe/",
+            data=json.dumps({"email": "not-an-email"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+
+        ok_res = self.client.post(
+            "/api/newsletter/subscribe/",
+            data=json.dumps({"email": "Reader@TipsyCart.in"}),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        ok_data = ok_res.json()
+        self.assertTrue(ok_data["success"])
+        self.assertFalse(ok_data["already_subscribed"])
+        self.assertTrue(NewsletterSubscriber.objects.filter(email="reader@tipsycart.in").exists())
+
+        dup_res = self.client.post(
+            "/api/newsletter/subscribe/",
+            data=json.dumps({"email": "reader@tipsycart.in"}),
+            content_type="application/json",
+        )
+        self.assertEqual(dup_res.status_code, 200)
+        self.assertTrue(dup_res.json()["already_subscribed"])

@@ -320,9 +320,17 @@ class AdminOrderAssignmentWorkflowTests(TestCase):
         )
 
     def test_admin_assign_order_workflow(self):
-        """Admin selects a delivery partner and assigns the order."""
+        """Admin cannot assign an unpacked order, and assigns once the order is Packed."""
         self.client.login(username="superadmin", password="AdminPass123!")
         url = reverse("admin:orders_order_assign_delivery", args=[self.order.id])
+
+        # Packing gate: Confirmed order cannot be assigned before Packed
+        blocked_res = self.client.get(url)
+        self.assertEqual(blocked_res.status_code, 302)
+
+        # Transition order to Packed, then verify GET & POST assignment workflow
+        self.order.status = "Packed"
+        self.order.save(update_fields=["status"])
 
         # Check GET shows assign delivery page with available partners
         get_res = self.client.get(url)
@@ -1118,18 +1126,43 @@ class LiveDeliveryTrackingTests(TestCase):
         dash = drv_c.get(reverse("delivery:dashboard"))
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, f"Order #{new_order.id}")
-        self.assertContains(dash, "Call Customer")
-        self.assertContains(dash, "Open in Google Maps")
-        self.assertContains(dash, "https://www.google.com/maps/dir/?api=1&amp;destination=26.470000,80.340000&amp;travelmode=two-wheeler")
+        self.assertContains(dash, "Open Store in Google Maps")
+        self.assertNotContains(dash, "9876543210")
+        self.assertNotContains(dash, "108 Civil Lines")
+        self.assertNotContains(dash, "26.470000")
+
+        dash_new = drv_c.get(f"{reverse('delivery:dashboard')}?tab=new")
+        self.assertEqual(dash_new.status_code, 200)
+        self.assertContains(dash_new, f"Order #{new_order.id}")
+        self.assertNotContains(dash_new, "Call Customer")
+        self.assertNotContains(dash_new, "Open in Google Maps")
 
         detail_resp = drv_c.get(reverse("delivery:order_detail", kwargs={"order_id": new_order.id}))
         self.assertEqual(detail_resp.status_code, 200)
         self.assertContains(detail_resp, "tc-driver-gps-panel")
-        self.assertContains(detail_resp, "Open in Google Maps")
+        self.assertContains(detail_resp, "Open Store in Google Maps")
+        self.assertNotContains(detail_resp, "Open Delivery Directions")
+        self.assertNotContains(detail_resp, "26.470000")
 
-        # 4. Driver accepts, picks up, and starts delivery -> ?gps_autostart=1
+        # 4. Driver accepts and picks up -> customer PII & directions unlock, then starts delivery -> ?gps_autostart=1
         drv_c.post(reverse("delivery:accept_order", kwargs={"assignment_id": new_assign.id}))
         drv_c.post(reverse("delivery:pickup_order", kwargs={"assignment_id": new_assign.id}))
+
+        dash_picked = drv_c.get(reverse("delivery:dashboard"))
+        self.assertEqual(dash_picked.status_code, 200)
+        self.assertContains(dash_picked, "Call Customer")
+        self.assertContains(dash_picked, "Open in Google Maps")
+        self.assertContains(
+            dash_picked,
+            "https://www.google.com/maps/dir/?api=1&amp;destination=26.470000,80.340000&amp;travelmode=two-wheeler",
+        )
+
+        detail_picked = drv_c.get(reverse("delivery:order_detail", kwargs={"order_id": new_order.id}))
+        self.assertEqual(detail_picked.status_code, 200)
+        self.assertContains(detail_picked, "Open in Google Maps")
+        self.assertContains(detail_picked, "Open Delivery Directions")
+        self.assertContains(detail_picked, "26.470000")
+
         out_resp = drv_c.post(reverse("delivery:out_for_delivery", kwargs={"assignment_id": new_assign.id}))
         self.assertEqual(out_resp.status_code, 302)
         self.assertIn("gps_autostart=1", out_resp["Location"])

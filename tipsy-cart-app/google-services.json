@@ -1,21 +1,40 @@
 {
   "project_info": {
-    "project_number": "663378100956",
-    "project_id": "tipsy-cart",
-    "storage_bucket": "tipsy-cart.firebasestorage.app"
+    "project_number": "911340406979",
+    "project_id": "tipsycart-app",
+    "storage_bucket": "tipsycart-app.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:663378100956:android:08fb1e83938662654caa19",
+        "mobilesdk_app_id": "1:911340406979:android:9e8f57c1bba5095eb47a76",
         "android_client_info": {
-          "package_name": "com.akash1601steam.tipsycartapp"
+          "package_name": "com.tipsy.cart.app"
         }
       },
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyB6MWG-SpWb7WTD4ywILaExqDt4P3ZtgLM"
+          "current_key": "AIzaSyDvIZchbpNI71LGto4KQQK-nPy-x0FXf-w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:911340406979:android:8cae71f5b67f1c99b47a76",
+        "android_client_info": {
+          "package_name": "com.tipsycart.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDvIZchbpNI71LGto4KQQK-nPy-x0FXf-w"
         }
       ],
       "services": {

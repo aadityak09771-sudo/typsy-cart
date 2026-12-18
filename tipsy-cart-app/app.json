@@ -19,7 +19,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.akash1601steam.tipsycartapp"
+      "package": "com.tipsycart.app"
     },
     "web": {
       "output": "server",
@@ -36,8 +36,19 @@
         }
       ],
       "expo-notifications",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Tipsy Cart to detect your delivery location for Kanpur serviceability.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isIosBackgroundLocationEnabled": false
+        }
+      ],
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-secure-store",
+      "expo-image",
+      "./plugins/withWindowsCmakePathFix"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -50,9 +61,9 @@
         }
       },
       "eas": {
-        "projectId": "5e8e9f30-585c-413e-aa58-4fc92eeda432"
+        "projectId": "e714771b-5fc3-4f4b-aab6-ee0950013ee8"
       }
     },
-    "owner": "akash1601s-team"
+    "owner": "tipsy-cart"
   }
 }

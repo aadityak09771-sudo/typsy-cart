@@ -1,10 +1,12 @@
+from contextlib import contextmanager
 import hashlib
 import logging
+import threading
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
 from django.db.models import F, Value
 from django.db.models.functions import Greatest
 
@@ -12,6 +14,22 @@ from delivery.models import OrderStatusHistory
 from .models import Coupon, CouponRedemption, Order
 
 logger = logging.getLogger(__name__)
+
+_SQLITE_CHECKOUT_LOCK = threading.RLock()
+
+
+@contextmanager
+def sqlite_checkout_lock():
+    """
+    Serialize atomic checkout transactions on SQLite, where select_for_update()
+    is ignored and concurrent write upgrades raise table lock errors.
+    No-op on PostgreSQL and other backends with row-level locking.
+    """
+    if connection.vendor == "sqlite":
+        with _SQLITE_CHECKOUT_LOCK:
+            yield
+    else:
+        yield
 
 QUALIFYING_ORDER_EXCLUDE_STATUSES = ("Cancelled", "Delivery Failed")
 COUPON_RATE_LIMIT_MAX_IP = 25

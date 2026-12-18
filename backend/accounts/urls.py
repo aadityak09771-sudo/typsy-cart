@@ -16,6 +16,23 @@ urlpatterns = [
     path("auth/reset-password/", views.reset_password_view, name="reset_password"),
 
     # Mobile app authentication APIs
+    path("api/auth/send-otp/", api_views.SendOTPAPIView.as_view(), name="api_send_otp"),
+    path("api/auth/verify-otp/", api_views.VerifyOTPAPIView.as_view(), name="api_verify_otp"),
+    path(
+        "api/auth/forgot-password/send-otp/",
+        api_views.ForgotPasswordSendOTPAPIView.as_view(),
+        name="api_forgot_password_send_otp",
+    ),
+    path(
+        "api/auth/forgot-password/verify-otp/",
+        api_views.ForgotPasswordVerifyOTPAPIView.as_view(),
+        name="api_forgot_password_verify_otp",
+    ),
+    path(
+        "api/auth/reset-password/",
+        api_views.ResetPasswordAPIView.as_view(),
+        name="api_reset_password",
+    ),
     path("api/register/", api_views.RegisterAPIView.as_view(), name="api_register"),
     path("api/login/", api_views.LoginAPIView.as_view(), name="api_login"),
     path("api/logout/", api_views.LogoutAPIView.as_view(), name="api_logout"),

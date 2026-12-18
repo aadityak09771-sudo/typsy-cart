@@ -10,22 +10,69 @@ import {
   Text,
   View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useStore } from '@/context/store-context';
+import { NewsletterCard } from '@/components/newsletter-card';
+import {
+  fetchCustomerProfile,
+  logoutCustomer,
+  parseApiError,
+  setApiAuthToken,
+} from '@/services/api';
+import {
+  AuthUser,
+  clearAuthSession,
+  getAuthToken,
+  getStoredUser,
+  setStoredUser,
+} from '@/services/auth-storage';
 
-const API_BASE = 'https://tipsy-cart.onrender.com/accounts/api';
+type User = AuthUser;
 
-const TOKEN_KEY = '@tipsy_cart_auth_token_v1';
-const USER_KEY = '@tipsy_cart_auth_user_v1';
+const MenuItem = ({
+  emoji,
+  title,
+  subtitle,
+  onPress,
+}: {
+  emoji: string;
+  title: string;
+  subtitle: string;
+  onPress: () => void;
+}) => (
+  <Pressable style={styles.menuItem} onPress={onPress}>
+    <View style={styles.menuIcon}>
+      <Text style={styles.menuEmoji}>{emoji}</Text>
+    </View>
 
-type User = {
-  id?: number;
-  username: string;
-  email: string;
-};
+    <View style={styles.menuTextContainer}>
+      <Text style={styles.menuTitle}>{title}</Text>
+      <Text style={styles.menuSubtitle}>{subtitle}</Text>
+    </View>
+
+    <Text style={styles.arrow}>›</Text>
+  </Pressable>
+);
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const {
+    wishlistCount,
+    cartCount,
+    cartSubtotal,
+    openCart,
+    refreshCart,
+    clearCartLocal,
+    refreshWishlist,
+    clearWishlistLocal,
+    addresses,
+    selectedLocation,
+    refreshAddresses,
+    clearAddressesLocal,
+    unreadNotificationCount,
+    refreshNotifications,
+    clearNotificationsLocal,
+  } = useStore();
 
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -36,45 +83,41 @@ export default function ProfileScreen() {
     try {
       setLoading(true);
 
-      const savedToken = await AsyncStorage.getItem(TOKEN_KEY);
-      const savedUser = await AsyncStorage.getItem(USER_KEY);
+      const savedToken = await getAuthToken();
+      const savedUser = await getStoredUser();
 
       setToken(savedToken);
 
       if (!savedToken) {
+        setApiAuthToken(null);
         setUser(null);
         return;
       }
 
+      setApiAuthToken(savedToken);
+
       if (savedUser) {
-        setUser(JSON.parse(savedUser));
+        setUser(savedUser);
       }
 
-      const response = await fetch(`${API_BASE}/profile/`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Token ${savedToken}`,
-          Accept: 'application/json',
-        },
-      });
+      const data = await fetchCustomerProfile(savedToken);
 
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        if (response.status === 401) {
-          await AsyncStorage.multiRemove([TOKEN_KEY, USER_KEY]);
-          setToken(null);
-          setUser(null);
-          return;
-        }
-
+      if (!data.success || !data.user) {
         throw new Error(data.error || 'Profile load nahi ho paya.');
       }
 
       setUser(data.user);
-      await AsyncStorage.setItem(USER_KEY, JSON.stringify(data.user));
+      await setStoredUser(data.user);
     } catch (error) {
-      console.log('Profile error:', error);
+      const parsed = parseApiError(error, 'Profile load nahi ho paya.');
+      if (parsed.status === 401) {
+        await clearAuthSession();
+        setApiAuthToken(null);
+        setToken(null);
+        setUser(null);
+        return;
+      }
+      console.log('Profile error:', parsed.message);
     } finally {
       setLoading(false);
     }
@@ -83,7 +126,11 @@ export default function ProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       loadProfile();
-    }, [loadProfile])
+      void refreshCart(undefined, { throttleMs: 3000 });
+      void refreshWishlist();
+      void refreshAddresses();
+      void refreshNotifications();
+    }, [loadProfile, refreshCart, refreshWishlist, refreshAddresses, refreshNotifications])
   );
 
   const handleLogout = async () => {
@@ -99,19 +146,27 @@ export default function ProfileScreen() {
             try {
               setLoggingOut(true);
 
-              const savedToken = await AsyncStorage.getItem(TOKEN_KEY);
+              const savedToken = await getAuthToken();
 
               if (savedToken) {
-                await fetch(`${API_BASE}/logout/`, {
-                  method: 'POST',
-                  headers: {
-                    Authorization: `Token ${savedToken}`,
-                    Accept: 'application/json',
-                  },
-                });
+                try {
+                  await logoutCustomer(savedToken);
+                } catch (logoutErr) {
+                  const parsed = parseApiError(logoutErr, 'Logout failed.');
+                  if (parsed.status !== 401) {
+                    throw logoutErr;
+                  }
+                }
               }
 
-              await AsyncStorage.multiRemove([TOKEN_KEY, USER_KEY]);
+              await clearAuthSession();
+              setApiAuthToken(null);
+              await Promise.all([
+                clearCartLocal(),
+                clearWishlistLocal(),
+                clearAddressesLocal(),
+              ]);
+              clearNotificationsLocal();
 
               setToken(null);
               setUser(null);
@@ -139,51 +194,10 @@ export default function ProfileScreen() {
     router.push('/addresses');
   };
 
-  const comingSoon = (feature: string) => {
-    Alert.alert(
-      feature,
-      `${feature} feature Tipsy Cart mein jald hi available hoga. ❤️`
-    );
+  const goToWishlist = () => {
+    router.push('/wishlist');
   };
 
-  const showAbout = () => {
-    Alert.alert(
-      'About Tipsy Cart',
-      'Care • Comfort • Confidence\n\nTipsy Cart – Shopping that cares for you. ❤️'
-    );
-  };
-
-  const showHelp = () => {
-    Alert.alert(
-      'Help & Support',
-      'Aapko kisi bhi help ki zaroorat ho toh Tipsy Cart support team se contact karein. Support contact details jald add hongi.'
-    );
-  };
-
-  const MenuItem = ({
-    emoji,
-    title,
-    subtitle,
-    onPress,
-  }: {
-    emoji: string;
-    title: string;
-    subtitle: string;
-    onPress: () => void;
-  }) => (
-    <Pressable style={styles.menuItem} onPress={onPress}>
-      <View style={styles.menuIcon}>
-        <Text style={styles.menuEmoji}>{emoji}</Text>
-      </View>
-
-      <View style={styles.menuTextContainer}>
-        <Text style={styles.menuTitle}>{title}</Text>
-        <Text style={styles.menuSubtitle}>{subtitle}</Text>
-      </View>
-
-      <Text style={styles.arrow}>›</Text>
-    </Pressable>
-  );
 
   if (loading) {
     return (
@@ -269,10 +283,42 @@ export default function ProfileScreen() {
 
         <View style={styles.menuCard}>
           <MenuItem
+            emoji="🛒"
+            title="Shopping Cart"
+            subtitle={
+              cartCount > 0
+                ? `${cartCount} item${cartCount === 1 ? '' : 's'} • ₹${cartSubtotal.toFixed(0)}`
+                : 'View cart & checkout'
+            }
+            onPress={openCart}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
             emoji="📍"
             title="Saved Addresses"
-            subtitle="Manage your delivery addresses"
+            subtitle={
+              selectedLocation
+                ? `Delivering to ${selectedLocation.display}`
+                : addresses.length > 0
+                  ? `${addresses.length} saved ${addresses.length === 1 ? 'address' : 'addresses'}`
+                  : 'Manage your delivery addresses'
+            }
             onPress={goToAddresses}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="🔔"
+            title="Notifications"
+            subtitle={
+              unreadNotificationCount > 0
+                ? `${unreadNotificationCount} unread alert${unreadNotificationCount === 1 ? '' : 's'}`
+                : 'Order & delivery updates'
+            }
+            onPress={() => router.push('/notifications')}
           />
 
           <View style={styles.separator} />
@@ -280,17 +326,57 @@ export default function ProfileScreen() {
           <MenuItem
             emoji="❤️"
             title="Wishlist"
-            subtitle="Your favourite products"
-            onPress={() => comingSoon('Wishlist')}
+            subtitle={
+              wishlistCount > 0
+                ? `${wishlistCount} saved ${wishlistCount === 1 ? 'product' : 'products'}`
+                : 'Your favourite products'
+            }
+            onPress={goToWishlist}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="🔍"
+            title="Track Any Order"
+            subtitle="Check order status using your Order ID"
+            onPress={() => router.push('/track-order')}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="🔑"
+            title="Reset Password"
+            subtitle="Set or update your password via email OTP"
+            onPress={() => router.push('/forgot-password')}
           />
 
           <View style={styles.separator} />
 
           <MenuItem
             emoji="🎧"
-            title="Help & Support"
-            subtitle="We are here to help you"
-            onPress={showHelp}
+            title="Help Center"
+            subtitle="Support, orders, policies & quick answers"
+            onPress={() => router.push('/help')}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="✉️"
+            title="Contact Us"
+            subtitle="Send an enquiry to our Kanpur support team"
+            onPress={() => router.push('/contact')}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="❓"
+            title="FAQs"
+            subtitle="Common questions & answers"
+            onPress={() => router.push('/faqs')}
           />
 
           <View style={styles.separator} />
@@ -298,8 +384,46 @@ export default function ProfileScreen() {
           <MenuItem
             emoji="ℹ️"
             title="About Tipsy Cart"
-            subtitle="Know more about our brand"
-            onPress={showAbout}
+            subtitle="Know more about our platform & values"
+            onPress={() => router.push('/about')}
+          />
+        </View>
+
+        <Text style={styles.sectionTitle}>Policies & Legal</Text>
+
+        <View style={styles.menuCard}>
+          <MenuItem
+            emoji="🚚"
+            title="Shipping & Delivery"
+            subtitle="Kanpur service area, packaging & tracking"
+            onPress={() => router.push('/shipping')}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="↩️"
+            title="Returns & Refunds"
+            subtitle="Replacement, hygiene & refund guidelines"
+            onPress={() => router.push('/returns')}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="🔒"
+            title="Privacy Policy"
+            subtitle="How we protect your personal & payment data"
+            onPress={() => router.push('/privacy')}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="📜"
+            title="Terms & Conditions"
+            subtitle="Platform guidelines & governing law"
+            onPress={() => router.push('/terms')}
           />
         </View>
 
@@ -314,6 +438,10 @@ export default function ProfileScreen() {
             </Text>
           </Pressable>
         )}
+
+        <View style={{ marginTop: 18 }}>
+          <NewsletterCard />
+        </View>
 
         <Text style={styles.footer}>
           Shopping that cares for you. ❤️

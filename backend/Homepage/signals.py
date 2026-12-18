@@ -29,8 +29,9 @@ def purge_homepage_cache():
             get_homepage_cache_key(today - timedelta(days=1)),
             get_homepage_cache_key(today + timedelta(days=1)),
         ]
-        cache.delete_many(keys)
-        logger.info("Homepage cache purged successfully.")
+        if cache.get_many(keys):
+            cache.delete_many(keys)
+            logger.info("Homepage cache purged successfully.")
     except Exception as e:
         logger.warning("Failed to purge homepage cache: %s", e)
 

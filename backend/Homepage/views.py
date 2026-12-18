@@ -11,6 +11,9 @@ from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.utils import timezone
 from django.utils.text import slugify
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
 
 from products.models import Product, Category, Subcategory, ProductColour, ColorMaster
 from Homepage.models import StoreSetting, HeroBanner, HeroFeatureItem, HeroPromoCard, FAQItem, DayWiseOffer, PromoBannerCard
@@ -39,17 +42,21 @@ def serialize_homepage_product(p):
     active_variants = [v for v in p.variants.all() if v.is_active] if is_var else []
     first_var = next((v for v in active_variants if v.is_in_stock and v.stock > 0), active_variants[0] if active_variants else None)
 
-    current_price = first_var.price if first_var else p.price
-    orig_price = first_var.original_price if (first_var and first_var.original_price) else (p.original_price or current_price)
+    current_price = (first_var.price if first_var and first_var.price is not None else p.price) or Decimal("0.00")
+    orig_price = (
+        first_var.original_price
+        if (first_var and first_var.original_price is not None)
+        else (p.original_price if p.original_price is not None else current_price)
+    ) or Decimal("0.00")
     if is_var and active_variants:
         var_prices = [v.price for v in active_variants if v.price is not None]
         min_var_price = min(var_prices) if var_prices else current_price
         max_var_price = max(var_prices) if var_prices else current_price
-        total_var_stock = sum(max(0, v.stock) for v in active_variants)
+        total_var_stock = sum(max(0, v.stock or 0) for v in active_variants)
     else:
         min_var_price = current_price
         max_var_price = current_price
-        total_var_stock = p.stock
+        total_var_stock = p.stock or 0
 
     discount_pct = 0
     if first_var and getattr(first_var, "discount_percentage", None):
@@ -173,7 +180,7 @@ def serialize_homepage_product(p):
 def ensure_categories_exist():
     """Ensure core categories exist in DB; auto-sync from catalog if empty."""
     try:
-        if not Category.objects.filter(is_active=True).exists():
+        if not Category.objects.exists():
             from sync_initial_data import run_sync
             run_sync()
     except Exception as e:
@@ -236,35 +243,50 @@ def _get_first_order_offer_for_request(request):
         return None
 
 
-def home(request):
-    now = timezone.now()
+def _serialize_store_setting(store_setting, now=None):
+    """Serialize StoreSetting display, delivery threshold, and deals timer fields without mutating DB."""
+    if not store_setting:
+        return None
+    deals_end_dt = getattr(store_setting, "deals_end_datetime", None)
+    return {
+        "store_name": store_setting.store_name,
+        "tagline": store_setting.tagline,
+        "contact_email": store_setting.contact_email,
+        "contact_phone": store_setting.contact_phone,
+        "store_address": store_setting.store_address,
+        "instagram_url": store_setting.instagram_url,
+        "facebook_url": store_setting.facebook_url,
+        "delivery_fee": str(store_setting.delivery_fee),
+        "free_delivery_threshold": str(store_setting.free_delivery_threshold),
+        "is_store_open": store_setting.is_store_open,
+        "operating_hours": store_setting.operating_hours,
+        "announcement_text": store_setting.announcement_text,
+        "deals_title": store_setting.deals_title,
+        "deals_timer_mode": store_setting.deals_timer_mode,
+        "deals_end_datetime": deals_end_dt.isoformat() if deals_end_dt else None,
+        "is_deals_expired": bool(store_setting.is_deals_expired(now)),
+    }
+
+
+def _build_homepage_context(now=None, *, auto_seed=True):
+    """Build shared homepage context reusing existing models, querysets, and business logic."""
+    now = now or timezone.now()
     local_now = timezone.localtime(now)
     today_local = local_now.date()
     today_weekday = today_local.weekday()
-    cache_key = get_homepage_cache_key(today_local)
-
-    # Check shared day-keyed cache first for instant page load
-    try:
-        cached_context = cache.get(cache_key)
-        if cached_context and isinstance(cached_context, dict):
-            render_context = {
-                **cached_context,
-                "first_order_offer": _get_first_order_offer_for_request(request),
-            }
-            return render(request, "home/index.html", render_context)
-    except Exception as ce:
-        logger.warning("Cache check error: %s", ce)
 
     try:
-        ensure_categories_exist()
-        if not Product.objects.exists():
-            from django.core.management import call_command
-            try:
-                call_command("loaddata", "initial_products.json", verbosity=0)
-            except Exception as se:
-                logger.warning("Could not auto-seed initial products: %s", se)
-
-        store_setting = StoreSetting.get_settings()
+        if auto_seed:
+            ensure_categories_exist()
+            if not Product.objects.exists():
+                from django.core.management import call_command
+                try:
+                    call_command("loaddata", "initial_products.json", verbosity=0)
+                except Exception as se:
+                    logger.warning("Could not auto-seed initial products: %s", se)
+            store_setting = StoreSetting.get_settings()
+        else:
+            store_setting = StoreSetting.objects.first()
 
         # Hero Banners: support independent desktop & mobile active banners ordered by admin
         hero_banners_qs = HeroBanner.objects.filter(is_active=True).order_by("display_order", "-created_at")
@@ -645,6 +667,28 @@ def home(request):
         "top_categories_tabs": top_categories_tabs,
         "store_setting": store_setting,
     }
+    return context, next_expiry_dt
+
+
+def home(request):
+    now = timezone.now()
+    local_now = timezone.localtime(now)
+    today_local = local_now.date()
+    cache_key = get_homepage_cache_key(today_local)
+
+    # Check shared day-keyed cache first for instant page load
+    try:
+        cached_context = cache.get(cache_key)
+        if cached_context and isinstance(cached_context, dict):
+            render_context = {
+                **cached_context,
+                "first_order_offer": _get_first_order_offer_for_request(request),
+            }
+            return render(request, "home/index.html", render_context)
+    except Exception as ce:
+        logger.warning("Cache check error: %s", ce)
+
+    context, next_expiry_dt = _build_homepage_context(now=now, auto_seed=True)
 
     try:
         # Expire cache cleanly at midnight or next scheduled offer expiry (max 1800s)
@@ -662,6 +706,64 @@ def home(request):
         "first_order_offer": _get_first_order_offer_for_request(request),
     }
     return render(request, "home/index.html", render_context)
+
+
+@api_view(["GET"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
+def homepage_api(request):
+    """
+    Public read-only JSON API exposing existing Homepage banners, promo cards,
+    feature strip items, day-wise offers, promo spotlight cards, store settings,
+    first-order welcome coupon, and Today's Deals with expiry metadata.
+    """
+    now = timezone.now()
+    today_local = timezone.localtime(now).date()
+    cache_key = get_homepage_cache_key(today_local)
+
+    context = None
+    try:
+        cached_context = cache.get(cache_key)
+        if cached_context and isinstance(cached_context, dict):
+            context = cached_context
+    except Exception as ce:
+        logger.warning("Homepage API cache check error: %s", ce)
+
+    if context is None:
+        context, _ = _build_homepage_context(now=now, auto_seed=False)
+
+    store_setting = context.get("store_setting")
+    deals_expired = bool(store_setting and store_setting.is_deals_expired(now))
+    deals_items = [] if deals_expired else context.get("todays_deals", [])
+
+    return JsonResponse(
+        {
+            "hero_banner": {
+                "desktop": context.get("hero_desktop"),
+                "mobile": context.get("hero_mobile"),
+            },
+            "hero_promo_cards": {
+                "desktop": context.get("desktop_hero_cards", []),
+                "mobile": context.get("mobile_hero_cards", []),
+            },
+            "hero_feature_items": {
+                "desktop": context.get("desktop_feature_items", []),
+                "mobile": context.get("mobile_feature_items", []),
+            },
+            "daywise_offers": context.get("daywise_offers", []),
+            "promo_banner_cards": context.get("promo_banners", []),
+            "store_setting": _serialize_store_setting(store_setting, now=now),
+            "first_order_offer": _get_first_order_offer_for_request(request),
+            "todays_deals": {
+                "title": context.get("deals_title", "Today's Deals"),
+                "timer_mode": store_setting.deals_timer_mode if store_setting else "daily_midnight",
+                "end_datetime": context.get("deals_end_iso") or None,
+                "is_expired": deals_expired,
+                "items": deals_items,
+            },
+            "top_categories_tabs": context.get("top_categories_tabs", []),
+        }
+    )
 
 
 def categories(request):

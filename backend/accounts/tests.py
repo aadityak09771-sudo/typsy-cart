@@ -279,6 +279,74 @@ class WishlistAndAddressIsolationTests(TestCase):
         self.assertEqual(rem_r.status_code, 200)
         self.assertFalse(rem_r.json()["in_wishlist"])
 
+    def test_wishlist_post_and_variant_switching(self):
+        from decimal import Decimal
+        from rest_framework.authtoken.models import Token
+        from rest_framework.test import APIClient
+        from products.models import Product, ProductVariant
+
+        var_prod = Product.objects.create(
+            name="Variant Wishlist Shirt",
+            product_type="variable",
+            price=Decimal("499.00"),
+            stock=0,
+            category=self.cat.name,
+            category_ref=self.cat,
+            is_active=True,
+            approval_status="approved",
+        )
+        v1 = ProductVariant.objects.create(
+            product=var_prod,
+            variant_name="Red - M",
+            price=Decimal("499.00"),
+            original_price=Decimal("599.00"),
+            stock=5,
+            is_active=True,
+        )
+        v2 = ProductVariant.objects.create(
+            product=var_prod,
+            variant_name="Blue - L",
+            price=Decimal("549.00"),
+            original_price=Decimal("649.00"),
+            stock=3,
+            is_active=True,
+        )
+
+        tok_a = Token.objects.create(user=self.user_a)
+        api_a = APIClient()
+        api_a.credentials(HTTP_AUTHORIZATION=f"Token {tok_a.key}")
+
+        # Add via POST /api/customer/wishlist/ with variant 1
+        post_r = api_a.post(
+            "/api/customer/wishlist/",
+            {"product_id": var_prod.id, "variant_id": v1.id},
+            format="json",
+        )
+        self.assertEqual(post_r.status_code, 201)
+        self.assertEqual(post_r.json()["variant_id"], v1.id)
+        self.assertEqual(post_r.json()["item"]["product"]["variant_title"], "Red - M")
+
+        # Toggle while viewing variant 2 updates saved variant instead of deleting
+        sw_r = api_a.post(
+            "/api/customer/wishlist/toggle/",
+            {"product_id": var_prod.id, "variant_id": v2.id},
+            format="json",
+        )
+        self.assertEqual(sw_r.status_code, 200)
+        self.assertTrue(sw_r.json()["in_wishlist"])
+        self.assertEqual(sw_r.json()["variant_id"], v2.id)
+        self.assertEqual(sw_r.json()["item"]["product"]["price"], "549.00")
+        self.assertEqual(sw_r.json()["item"]["product"]["variant_title"], "Blue - L")
+
+        # Toggle again on same variant 2 removes it
+        off_r = api_a.post(
+            "/api/customer/wishlist/toggle/",
+            {"product_id": var_prod.id, "variant_id": v2.id},
+            format="json",
+        )
+        self.assertEqual(off_r.status_code, 200)
+        self.assertFalse(off_r.json()["in_wishlist"])
+
     def test_customer_addresses_coordinates_checkout_and_driver_isolation(self):
         from decimal import Decimal
         from django.test import Client
@@ -378,14 +446,31 @@ class WishlistAndAddressIsolationTests(TestCase):
         self.assertEqual(order.delivery_latitude, Decimal("26.472500"))
         self.assertEqual(order.delivery_longitude, Decimal("80.313000"))
 
-        # Delivery Partner A assigned sees address + directions; unassigned Partner B gets 404
-        DeliveryAssignment.objects.create(order=order, partner=self.driver_a, status="Assigned")
+        # Delivery Partner A assigned sees privacy lock before pickup; unassigned Partner B gets 404
+        assignment = DeliveryAssignment.objects.create(
+            order=order, partner=self.driver_a, status="Assigned"
+        )
         drv_a = Client()
         drv_a.force_login(self.driver_user_a)
-        det_a = drv_a.get(f"/delivery/orders/{order.id}/")
-        self.assertEqual(det_a.status_code, 200)
-        self.assertContains(det_a, "Open Delivery Directions")
-        self.assertContains(det_a, "26.472500")
+        det_a_assigned = drv_a.get(f"/delivery/orders/{order.id}/")
+        self.assertEqual(det_a_assigned.status_code, 200)
+        self.assertNotContains(det_a_assigned, "Open Delivery Directions")
+        self.assertNotContains(det_a_assigned, "26.472500")
+
+        # After Partner A accepts and picks up the order, address + directions unlock
+        self.assertEqual(
+            drv_a.post(f"/delivery/assignment/{assignment.id}/accept/").status_code,
+            302,
+        )
+        self.assertEqual(
+            drv_a.post(f"/delivery/assignment/{assignment.id}/pickup/").status_code,
+            302,
+        )
+        det_a_picked = drv_a.get(f"/delivery/orders/{order.id}/")
+        self.assertEqual(det_a_picked.status_code, 200)
+        self.assertContains(det_a_picked, "Open Delivery Directions")
+        self.assertContains(det_a_picked, "Open in Google Maps")
+        self.assertContains(det_a_picked, "26.472500")
 
         drv_b = Client()
         drv_b.force_login(self.driver_user_b)
@@ -419,3 +504,77 @@ class WishlistAndAddressIsolationTests(TestCase):
         self.assertTrue(data["available"])
         self.assertEqual(data["address"]["city"], "Kanpur")
         self.assertEqual(data["address"]["pincode"], "208002")
+
+
+class MobileForgotPasswordApiTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.User = get_user_model()
+        self.user = self.User.objects.create_user(
+            username="reset_customer",
+            email="resetme@tipsycart.in",
+            password="InitialStrong!123",
+        )
+
+    def test_forgot_password_send_verify_and_reset_flow(self):
+        import json
+        from unittest.mock import patch
+        from django.contrib.auth.hashers import make_password
+        from django.utils import timezone
+        from datetime import timedelta
+        from accounts.models import EmailOTP
+
+        client = Client()
+
+        with patch("accounts.services.otp_service.send_otp_email", return_value=(True, "Sent")) as mock_email:
+            send_res = client.post(
+                "/accounts/api/auth/forgot-password/send-otp/",
+                data=json.dumps({"email": "resetme@tipsycart.in"}),
+                content_type="application/json",
+            )
+        self.assertEqual(send_res.status_code, 200)
+        self.assertTrue(send_res.json()["success"])
+        mock_email.assert_called_once()
+
+        # Replace OTP hash with known 6-digit code matching the service's SHA-256 scheme or mock verify
+        otp_row = EmailOTP.objects.filter(email="resetme@tipsycart.in", purpose="forgot_password").latest("id")
+        with patch(
+            "accounts.api_views.verify_otp_submission",
+            return_value=(True, "Verified", {"otp_id": otp_row.id}),
+        ):
+            verify_res = client.post(
+                "/accounts/api/auth/forgot-password/verify-otp/",
+                data=json.dumps({"email": "resetme@tipsycart.in", "otp": "654321"}),
+                content_type="application/json",
+            )
+        self.assertEqual(verify_res.status_code, 200)
+        reset_token = verify_res.json()["reset_token"]
+        self.assertTrue(reset_token)
+
+        # Weak password rejected
+        weak_res = client.post(
+            "/accounts/api/auth/reset-password/",
+            data=json.dumps({
+                "reset_token": reset_token,
+                "new_password": "short",
+                "confirm_password": "short",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(weak_res.status_code, 400)
+
+        # Strong 12+ character password succeeds
+        ok_res = client.post(
+            "/accounts/api/auth/reset-password/",
+            data=json.dumps({
+                "reset_token": reset_token,
+                "new_password": "NewUltraStrong!2026",
+                "confirm_password": "NewUltraStrong!2026",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertTrue(ok_res.json()["success"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("NewUltraStrong!2026"))

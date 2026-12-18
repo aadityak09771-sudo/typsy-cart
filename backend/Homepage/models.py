@@ -654,3 +654,17 @@ class HeroFeatureItem(models.Model):
             except Exception:
                 pass
         return (self.image_url or "").strip()
+
+
+class NewsletterSubscriber(models.Model):
+    email = models.EmailField(unique=True, max_length=254)
+    is_active = models.BooleanField(default=True)
+    subscribed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-subscribed_at"]
+        verbose_name = "Newsletter Subscriber"
+        verbose_name_plural = "Newsletter Subscribers"
+
+    def __str__(self):
+        return self.email

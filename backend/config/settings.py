@@ -2,6 +2,7 @@
 import os
 import re
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 import dj_database_url
 
@@ -202,6 +203,10 @@ if DATABASE_URL:
             conn_health_checks=True,
         )
     }
+elif is_render or not DEBUG:
+    raise ImproperlyConfigured(
+        "DATABASE_URL is required when is_render=True or DEBUG=False; SQLite fallback is disabled in production."
+    )
 else:
     DATABASES = {
         "default": {

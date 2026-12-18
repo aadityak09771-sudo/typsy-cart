@@ -3,9 +3,9 @@ import { Platform } from 'react-native';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
+import { API_BASE_URL } from '@/services/api';
 
-const PUSH_TOKEN_API =
-  'https://tipsy-cart.onrender.com/accounts/api/push-token/';
+const PUSH_TOKEN_API = `${API_BASE_URL}/accounts/api/push-token/`;
 
 export async function registerForPushNotifications(
   authToken: string

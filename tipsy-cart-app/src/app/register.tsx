@@ -1,8 +1,6 @@
-
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,115 +11,29 @@ import {
   TextInput,
   View,
 } from 'react-native';
-
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import { registerForPushNotifications } from '../../utils/push-notifications';
-
-const API_URL = 'https://tipsy-cart.onrender.com/accounts/api/register/';
-
-const TOKEN_KEY = '@tipsy_cart_auth_token_v1';
-const USER_KEY = '@tipsy_cart_auth_user_v1';
+import { useEmailOtpAuth } from '@/hooks/use-email-otp-auth';
 
 export default function RegisterScreen() {
   const router = useRouter();
-
-  const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  const handleRegister = async () => {
-    const cleanUsername = username.trim();
-    const cleanEmail = email.trim().toLowerCase();
-
-    if (!cleanUsername || !cleanEmail || !password || !confirmPassword) {
-      Alert.alert('Required', 'Saari details fill karein.');
-      return;
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      Alert.alert('Invalid Email', 'Valid email enter karein.');
-      return;
-    }
-
-    if (password.length < 8) {
-      Alert.alert(
-        'Weak Password',
-        'Password minimum 8 characters ka hona chahiye.'
-      );
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      Alert.alert('Password Error', 'Dono passwords match nahi kar rahe.');
-      return;
-    }
-
-    try {
-      setLoading(true);
-
-      const response = await fetch(API_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          username: cleanUsername,
-          email: cleanEmail,
-          password: password,
-        }),
-      });
-
-      const responseText = await response.text();
-
-      let data: any = {};
-
-      try {
-        data = responseText ? JSON.parse(responseText) : {};
-      } catch {
-        data = {};
-      }
-
-      const token = data.token || data.key;
-      const user = data.user;
-
-      if (!response.ok || data.success === false || !token || !user) {
-        Alert.alert(
-          `Registration Failed (HTTP ${response.status})`,
-          `Server response:\n${responseText || 'Empty response'}`
-        );
-        return;
-      }
-
-      await AsyncStorage.setItem(TOKEN_KEY, token);
-      await AsyncStorage.setItem(USER_KEY, JSON.stringify(user));
-
-      // Register device for push notifications
-      await registerForPushNotifications(token);
-
-      Alert.alert(
-        'Account Created',
-        'Welcome to Tipsy Cart!',
-        [
-          {
-            text: 'Continue',
-            onPress: () => router.replace('/profile'),
-          },
-        ]
-      );
-    } catch (error: any) {
-      Alert.alert(
-        'Connection Error',
-        error?.message ||
-          'Server se connect nahi ho paya. Internet check karein aur dobara try karein.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const {
+    step,
+    email,
+    setEmail,
+    username,
+    setUsername,
+    otp,
+    setOtp,
+    sendingOtp,
+    verifyingOtp,
+    busy,
+    cooldownSeconds,
+    errorMessage,
+    infoMessage,
+    handleSendOtp,
+    handleVerifyOtp,
+    handleChangeEmail,
+  } = useEmailOtpAuth({ requireUsername: true });
 
   return (
     <SafeAreaView style={styles.container}>
@@ -129,88 +41,139 @@ export default function RegisterScreen() {
         style={styles.keyboard}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScrollView contentContainerStyle={styles.scroll}>
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.card}>
             <Text style={styles.brand}>Tipsy Cart</Text>
-
-            <Text style={styles.tagline}>
-              Care • Comfort • Confidence
-            </Text>
+            <Text style={styles.tagline}>Care • Comfort • Confidence</Text>
 
             <Text style={styles.heading}>Create Account</Text>
-
             <Text style={styles.subtitle}>
-              Join Tipsy Cart today!
+              {step === 'email'
+                ? 'Join Tipsy Cart with a 6-digit Email OTP'
+                : 'Enter the verification code sent to your email'}
             </Text>
 
-            <Text style={styles.label}>Username</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Choose username"
-              value={username}
-              onChangeText={setUsername}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!loading}
-            />
+            {!!errorMessage && (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{errorMessage}</Text>
+              </View>
+            )}
 
-            <Text style={styles.label}>Email Address</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Enter email"
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!loading}
-            />
+            {step === 'email' ? (
+              <>
+                <Text style={styles.label}>Full Name / Username</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter your name"
+                  placeholderTextColor="#999"
+                  value={username}
+                  onChangeText={setUsername}
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  maxLength={40}
+                  editable={!busy}
+                />
 
-            <Text style={styles.label}>Password</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Minimum 8 characters"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              editable={!loading}
-            />
+                <Text style={styles.label}>Email Address</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter email"
+                  placeholderTextColor="#999"
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="email"
+                  editable={!busy}
+                />
 
-            <Text style={styles.label}>Confirm Password</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Re-enter password"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              secureTextEntry
-              editable={!loading}
-            />
+                <Pressable
+                  style={[styles.button, busy && styles.disabledButton]}
+                  onPress={handleSendOtp}
+                  disabled={busy}
+                >
+                  {sendingOtp ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.buttonText}>Send OTP</Text>
+                  )}
+                </Pressable>
+              </>
+            ) : (
+              <>
+                <View style={styles.emailBanner}>
+                  <View style={styles.emailBannerTextWrap}>
+                    <Text style={styles.emailBannerLabel}>{username}</Text>
+                    <Text style={styles.emailBannerValue}>{email}</Text>
+                  </View>
+                  <Pressable onPress={handleChangeEmail} disabled={busy}>
+                    <Text style={styles.changeLink}>Edit</Text>
+                  </Pressable>
+                </View>
 
-            <Pressable
-              style={[
-                styles.button,
-                loading && styles.disabledButton,
-              ]}
-              onPress={handleRegister}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.buttonText}>
-                  Create Account
-                </Text>
-              )}
-            </Pressable>
+                {!!infoMessage && (
+                  <Text style={styles.infoText}>{infoMessage}</Text>
+                )}
+
+                <Text style={styles.label}>6-Digit OTP</Text>
+                <TextInput
+                  style={[styles.input, styles.otpInput]}
+                  placeholder="------"
+                  placeholderTextColor="#B99AA9"
+                  value={otp}
+                  onChangeText={(value) =>
+                    setOtp(value.replace(/\D/g, '').slice(0, 6))
+                  }
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  editable={!busy}
+                />
+
+                <Pressable
+                  style={[styles.button, busy && styles.disabledButton]}
+                  onPress={handleVerifyOtp}
+                  disabled={busy}
+                >
+                  {verifyingOtp ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.buttonText}>
+                      Verify & Create Account
+                    </Text>
+                  )}
+                </Pressable>
+
+                <Pressable
+                  style={[
+                    styles.resendButton,
+                    (busy || cooldownSeconds > 0) && styles.disabledButton,
+                  ]}
+                  onPress={handleSendOtp}
+                  disabled={busy || cooldownSeconds > 0}
+                >
+                  {sendingOtp ? (
+                    <ActivityIndicator color="#D63384" />
+                  ) : (
+                    <Text style={styles.resendText}>
+                      {cooldownSeconds > 0
+                        ? `Resend OTP in ${cooldownSeconds}s`
+                        : 'Resend OTP'}
+                    </Text>
+                  )}
+                </Pressable>
+              </>
+            )}
 
             <View style={styles.footerRow}>
-              <Text style={styles.footerText}>
-                Already have an account?
-              </Text>
-
+              <Text style={styles.footerText}>Already have an account?</Text>
               <Pressable
                 onPress={() => router.push('/login')}
-                disabled={loading}
+                disabled={busy}
               >
                 <Text style={styles.link}> Login</Text>
               </Pressable>
@@ -219,11 +182,9 @@ export default function RegisterScreen() {
             <Pressable
               onPress={() => router.replace('/profile')}
               style={styles.backButton}
-              disabled={loading}
+              disabled={busy}
             >
-              <Text style={styles.backText}>
-                Back to Account
-              </Text>
+              <Text style={styles.backText}>Back to Account</Text>
             </Pressable>
           </View>
         </ScrollView>
@@ -276,6 +237,19 @@ const styles = StyleSheet.create({
     marginTop: 5,
     marginBottom: 20,
   },
+  errorBox: {
+    backgroundColor: '#FDEAEA',
+    borderWidth: 1,
+    borderColor: '#F5C2C7',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  errorText: {
+    color: '#B02A37',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   label: {
     fontWeight: '700',
     color: '#29202A',
@@ -291,12 +265,55 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#29202A',
   },
+  otpInput: {
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: 8,
+    textAlign: 'center',
+  },
+  emailBanner: {
+    backgroundColor: '#FFF7FA',
+    borderWidth: 1,
+    borderColor: '#F0D5E2',
+    borderRadius: 12,
+    padding: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    gap: 10,
+  },
+  emailBannerTextWrap: {
+    flex: 1,
+  },
+  emailBannerLabel: {
+    fontSize: 12,
+    color: '#888',
+    fontWeight: '700',
+  },
+  emailBannerValue: {
+    fontSize: 14,
+    color: '#29202A',
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  changeLink: {
+    color: '#D63384',
+    fontWeight: '800',
+    fontSize: 13,
+  },
+  infoText: {
+    color: '#6B4E5C',
+    fontSize: 12,
+    marginBottom: 6,
+    lineHeight: 18,
+  },
   button: {
     backgroundColor: '#D63384',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
-    marginTop: 25,
+    marginTop: 22,
   },
   disabledButton: {
     opacity: 0.65,
@@ -304,6 +321,18 @@ const styles = StyleSheet.create({
   buttonText: {
     color: '#FFFFFF',
     fontSize: 16,
+    fontWeight: '800',
+  },
+  resendButton: {
+    backgroundColor: '#FCE0ED',
+    padding: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  resendText: {
+    color: '#B51F68',
+    fontSize: 14,
     fontWeight: '800',
   },
   footerRow: {

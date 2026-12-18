@@ -1,471 +1,906 @@
-
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  Image,
+  RefreshControl,
+  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
+  TextInput,
+  TouchableOpacity,
   View,
-  Pressable,
-  StatusBar,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
-const COLORS = {
-  background: '#FFF8FA',
-  primary: '#D63384',
-  dark: '#25212A',
-  muted: '#817984',
-  white: '#FFFFFF',
-  lightPink: '#FCE4EF',
-  border: '#F2E5EC',
-};
-
-const categories = [
-  {
-    emoji: '🌸',
-    title: "Women's Care",
-    subtitle: 'Care & comfort',
-    color: '#FCE4EF',
-  },
-  {
-    emoji: '🛡️',
-    title: 'Safety Essentials',
-    subtitle: 'Safety first',
-    color: '#E9E8FF',
-  },
-  {
-    emoji: '🧴',
-    title: 'Personal Care',
-    subtitle: 'Everyday beauty',
-    color: '#FCEEDC',
-  },
-  {
-    emoji: '🛍️',
-    title: 'Daily Essentials',
-    subtitle: 'Everyday needs',
-    color: '#E4F4ED',
-  },
-  {
-    emoji: '🥑',
-    title: 'Groceries',
-    subtitle: 'Coming soon',
-    color: '#E8F2DF',
-  },
-  {
-    emoji: '✨',
-    title: 'Beauty & Skincare',
-    subtitle: 'Feel your best',
-    color: '#F0E5FA',
-  },
-];
-
-const collections = [
-  {
-    emoji: '🔥',
-    title: 'Trending Now',
-    description: 'Popular picks everyone loves',
-    color: '#FFF0E5',
-  },
-  {
-    emoji: '🆕',
-    title: 'New Arrivals',
-    description: 'Discover something new',
-    color: '#E9F2FF',
-  },
-  {
-    emoji: '🎁',
-    title: 'Special Offers',
-    description: 'Explore exciting deals',
-    color: '#FCE4EF',
-  },
-];
+import { useStore } from '@/context/store-context';
+import {
+  Category,
+  fetchSearchSuggestions,
+  resolveMediaUrl,
+  SearchSuggestionsResponse,
+  Subcategory,
+} from '@/services/catalog';
 
 export default function ExploreScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
+  const {
+    categories,
+    categoriesLoading,
+    categoriesError,
+    refreshCategories,
+    products,
+    cartCount,
+    openCart,
+  } = useStore();
 
-  const goToHome = () => {
-    router.navigate('/(tabs)');
+  const [searchText, setSearchText] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsError, setSuggestionsError] = useState('');
+  const [suggestions, setSuggestions] = useState<SearchSuggestionsResponse | null>(
+    null
+  );
+
+  const trimmedQuery = searchText.trim();
+
+  useEffect(() => {
+    if (trimmedQuery.length < 2) {
+      const resetTimer = setTimeout(() => {
+        setSuggestions(null);
+        setSuggestionsError('');
+        setSuggestionsLoading(false);
+      }, 0);
+      return () => clearTimeout(resetTimer);
+    }
+
+    let active = true;
+    const timer = setTimeout(() => {
+      async function loadSuggestions() {
+        try {
+          setSuggestionsLoading(true);
+          setSuggestionsError('');
+          const data = await fetchSearchSuggestions(trimmedQuery);
+          if (active) {
+            setSuggestions(data);
+          }
+        } catch {
+          if (active) {
+            setSuggestionsError('Suggestions load nahi ho sake.');
+          }
+        } finally {
+          if (active) {
+            setSuggestionsLoading(false);
+          }
+        }
+      }
+      void loadSuggestions();
+    }, 300);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [trimmedQuery]);
+
+  const filteredCategories = useMemo(() => {
+    if (!trimmedQuery) {
+      return categories;
+    }
+    const q = trimmedQuery.toLowerCase();
+    return categories.filter((cat) => {
+      if (
+        cat.name.toLowerCase().includes(q) ||
+        cat.description.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return cat.subcategories.some((sub) =>
+        sub.name.toLowerCase().includes(q)
+      );
+    });
+  }, [categories, trimmedQuery]);
+
+  const productCountByCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of products) {
+      const slugKey = (p.category_slug || '').toLowerCase();
+      const nameKey = (p.category || '').toLowerCase();
+      if (slugKey) {
+        map.set(slugKey, (map.get(slugKey) ?? 0) + 1);
+      }
+      if (nameKey && nameKey !== slugKey) {
+        map.set(nameKey, (map.get(nameKey) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [products]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshCategories();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
+  const openCategoryInHome = (cat: Category, sub?: Subcategory) => {
+    router.push({
+      pathname: '/(tabs)',
+      params: {
+        categorySlug: cat.slug,
+        categoryName: cat.name,
+        ...(sub ? { subcategory: sub.name } : {}),
+      },
+    });
+  };
+
+  const submitSearchToHome = (queryOverride?: string) => {
+    const q = (queryOverride ?? trimmedQuery).trim();
+    if (!q) {
+      return;
+    }
+    router.push({
+      pathname: '/(tabs)',
+      params: { q },
+    });
+  };
+
+  const openSuggestedCategory = (categoryName: string) => {
+    const matched = categories.find(
+      (c) => c.name.toLowerCase() === categoryName.toLowerCase()
+    );
+    if (matched) {
+      openCategoryInHome(matched);
+      return;
+    }
+    router.push({
+      pathname: '/(tabs)',
+      params: { categoryName },
+    });
+  };
+
+  const hasSuggestionContent =
+    suggestions &&
+    (suggestions.products.length > 0 ||
+      suggestions.categories.length > 0 ||
+      suggestions.colours.length > 0 ||
+      Boolean(suggestions.did_you_mean) ||
+      Boolean(suggestions.helpful_suggestions?.length));
+
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
-
       <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingTop: insets.top + 12, paddingBottom: 110 },
-        ]}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            colors={['#0F5132']}
+            tintColor="#0F5132"
+          />
+        }
       >
-        {/* Header */}
         <View style={styles.header}>
-          <View>
-            <Text style={styles.brand}>TIPSY CART</Text>
-            <Text style={styles.heading}>Explore</Text>
-            <Text style={styles.subheading}>
-              Discover products made for everyday life.
-            </Text>
-          </View>
-
-          <View style={styles.headerIcon}>
-            <Text style={styles.headerEmoji}>🛍️</Text>
-          </View>
-        </View>
-
-        {/* Search-style banner */}
-        <Pressable style={styles.searchBanner} onPress={goToHome}>
-          <Text style={styles.searchIcon}>🔍</Text>
-          <Text style={styles.searchText}>Find your everyday essentials</Text>
-          <Text style={styles.searchArrow}>›</Text>
-        </Pressable>
-
-        {/* Brand message */}
-        <View style={styles.brandBanner}>
-          <View style={styles.brandBannerText}>
-            <Text style={styles.brandTag}>CARE • COMFORT • CONFIDENCE</Text>
-            <Text style={styles.brandTitle}>
-              Shopping that{'\n'}cares for you.
-            </Text>
-            <Text style={styles.brandDescription}>
-              Your everyday essentials, all in one place.
-            </Text>
-          </View>
-          <Text style={styles.brandBannerEmoji}>💗</Text>
-        </View>
-
-        {/* Categories */}
-        <View style={styles.sectionHeader}>
-          <View>
-            <Text style={styles.sectionTitle}>Shop by Category</Text>
-            <Text style={styles.sectionSubtitle}>
-              Find exactly what you need
-            </Text>
-          </View>
-          <Text style={styles.sectionSymbol}>✦</Text>
-        </View>
-
-        <View style={styles.categoryGrid}>
-          {categories.map((item, index) => (
-            <Pressable
-              key={item.title}
-              onPress={goToHome}
-              style={({ pressed }) => [
-                styles.categoryCard,
-                { backgroundColor: item.color },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.categoryEmoji}>{item.emoji}</Text>
-              <Text style={styles.categoryTitle}>{item.title}</Text>
-              <Text style={styles.categorySubtitle}>{item.subtitle}</Text>
-            </Pressable>
-          ))}
-        </View>
-
-        {/* Collections */}
-        <View style={styles.sectionHeader}>
-          <View>
-            <Text style={styles.sectionTitle}>Discover More</Text>
-            <Text style={styles.sectionSubtitle}>
-              Explore our shopping collections
-            </Text>
-          </View>
-        </View>
-
-        {collections.map((item) => (
-          <Pressable
-            key={item.title}
-            onPress={goToHome}
-            style={({ pressed }) => [
-              styles.collectionCard,
-              { backgroundColor: item.color },
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={styles.collectionIcon}>
-              <Text style={styles.collectionEmoji}>{item.emoji}</Text>
-            </View>
-
-            <View style={styles.collectionInfo}>
-              <Text style={styles.collectionTitle}>{item.title}</Text>
-              <Text style={styles.collectionDescription}>
-                {item.description}
+          <View style={styles.headerTopRow}>
+            <View style={styles.headerTextCol}>
+              <Text style={styles.brandTag}>TIPSYCART CATALOG</Text>
+              <Text style={styles.pageTitle}>Categories & Search</Text>
+              <Text style={styles.pageSubtitle}>
+                {categories.length > 0
+                  ? `${categories.length} live categories • Tap any category or subcategory`
+                  : 'Browse TipsyCart categories and instant search'}
               </Text>
             </View>
+            <View style={styles.headerActionsRow}>
+              <TouchableOpacity
+                style={styles.browseAllPill}
+                onPress={() => router.push('/(tabs)')}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.browseAllPillText}>All Products</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.cartHeaderPill}
+                onPress={openCart}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.cartHeaderPillText}>
+                  🛒 ({cartCount})
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
 
-            <Text style={styles.collectionArrow}>›</Text>
-          </Pressable>
-        ))}
+          <View style={styles.searchBarRow}>
+            <Text style={styles.searchIcon}>🔍</Text>
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search products, brands, flavours, colours..."
+              placeholderTextColor="#9CA3AF"
+              value={searchText}
+              onChangeText={setSearchText}
+              returnKeyType="search"
+              onSubmitEditing={() => submitSearchToHome()}
+            />
+            {searchText.length > 0 ? (
+              <TouchableOpacity
+                style={styles.clearBtn}
+                onPress={() => setSearchText('')}
+              >
+                <Text style={styles.clearBtnText}>✕</Text>
+              </TouchableOpacity>
+            ) : null}
+            {trimmedQuery.length > 0 ? (
+              <TouchableOpacity
+                style={styles.goBtn}
+                onPress={() => submitSearchToHome()}
+              >
+                <Text style={styles.goBtnText}>Go</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
 
-        {/* Coming Soon */}
-        <View style={styles.comingSoon}>
-          <Text style={styles.comingEmoji}>🥑</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.comingTitle}>Groceries are coming!</Text>
-            <Text style={styles.comingDescription}>
-              Fresh everyday essentials, coming soon to Tipsy Cart.
+        {trimmedQuery.length >= 2 ? (
+          <View style={styles.suggestionsCard}>
+            <View style={styles.suggestionsHeader}>
+              <Text style={styles.suggestionsTitle}>
+                Suggestions for &ldquo;{trimmedQuery}&rdquo;
+              </Text>
+              <TouchableOpacity onPress={() => submitSearchToHome()}>
+                <Text style={styles.viewAllResultsLink}>View All Results →</Text>
+              </TouchableOpacity>
+            </View>
+
+            {suggestionsLoading ? (
+              <View style={styles.suggestionLoadingRow}>
+                <ActivityIndicator size="small" color="#0F5132" />
+                <Text style={styles.suggestionMetaText}>
+                  Searching live catalog...
+                </Text>
+              </View>
+            ) : null}
+
+            {suggestionsError ? (
+              <Text style={styles.suggestionErrorText}>{suggestionsError}</Text>
+            ) : null}
+
+            {suggestions?.did_you_mean ? (
+              <TouchableOpacity
+                style={styles.didYouMeanBtn}
+                onPress={() => setSearchText(suggestions.did_you_mean)}
+              >
+                <Text style={styles.didYouMeanText}>
+                  Did you mean: <Text style={styles.boldText}>{suggestions.did_you_mean}</Text>?
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {suggestions?.categories?.length ? (
+              <View style={styles.suggestionGroup}>
+                <Text style={styles.suggestionGroupLabel}>CATEGORIES</Text>
+                <View style={styles.chipWrap}>
+                  {suggestions.categories.map((cat, idx) => (
+                    <TouchableOpacity
+                      key={`${cat.name}-${idx}`}
+                      style={styles.suggestionCatChip}
+                      onPress={() => openSuggestedCategory(cat.name)}
+                    >
+                      <Text style={styles.suggestionCatChipText}>{cat.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
+            {suggestions?.products?.length ? (
+              <View style={styles.suggestionGroup}>
+                <Text style={styles.suggestionGroupLabel}>PRODUCTS</Text>
+                {suggestions.products.map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.suggestionProductRow}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/product/[id]',
+                        params: { id: String(item.id), q: trimmedQuery },
+                      })
+                    }
+                    activeOpacity={0.85}
+                  >
+                    {item.image_url ? (
+                      <Image
+                        source={{ uri: resolveMediaUrl(item.image_url) }}
+                        style={styles.suggestionThumb}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={styles.suggestionThumbFallback}>
+                        <Text>🛍️</Text>
+                      </View>
+                    )}
+                    <View style={styles.suggestionProductInfo}>
+                      <Text style={styles.suggestionProductName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.suggestionProductMeta} numberOfLines={1}>
+                        {[item.brand, item.category, item.pack_size]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </Text>
+                    </View>
+                    <Text style={styles.suggestionPrice}>₹{item.price}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+
+            {suggestions?.colours?.length ? (
+              <View style={styles.suggestionGroup}>
+                <Text style={styles.suggestionGroupLabel}>COLOURS & VARIANTS</Text>
+                <View style={styles.chipWrap}>
+                  {suggestions.colours.map((col) => (
+                    <TouchableOpacity
+                      key={col.id}
+                      style={styles.suggestionCatChip}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/product/[id]',
+                          params: { id: String(col.product_id), q: trimmedQuery },
+                        })
+                      }
+                    >
+                      <View
+                        style={[
+                          styles.colourSwatchDot,
+                          { backgroundColor: col.color_code || '#9CA3AF' },
+                        ]}
+                      />
+                      <Text style={styles.suggestionCatChipText}>
+                        {col.product_name} ({col.name})
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
+            {suggestions?.helpful_suggestions?.length ? (
+              <View style={styles.suggestionGroup}>
+                <Text style={styles.suggestionGroupLabel}>TRY SEARCHING</Text>
+                <View style={styles.chipWrap}>
+                  {suggestions.helpful_suggestions.map((term) => (
+                    <TouchableOpacity
+                      key={term}
+                      style={styles.helpfulChip}
+                      onPress={() => setSearchText(term)}
+                    >
+                      <Text style={styles.helpfulChipText}>{term}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
+            {!suggestionsLoading && !suggestionsError && suggestions && !hasSuggestionContent ? (
+              <Text style={styles.suggestionMetaText}>
+                No quick suggestions matched. Tap &ldquo;View All Results&rdquo; to search all products.
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {categoriesLoading && categories.length === 0 ? (
+          <View style={styles.stateCard}>
+            <ActivityIndicator size="large" color="#0F5132" />
+            <Text style={styles.stateTitle}>Loading categories...</Text>
+            <Text style={styles.stateText}>
+              Fetching live store categories from TipsyCart.
             </Text>
           </View>
-          <View style={styles.soonBadge}>
-            <Text style={styles.soonText}>SOON</Text>
+        ) : categoriesError && categories.length === 0 ? (
+          <View style={styles.stateCard}>
+            <Text style={styles.stateEmoji}>⚠️</Text>
+            <Text style={styles.stateTitle}>Could not load categories</Text>
+            <Text style={styles.stateText}>{categoriesError}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => void refreshCategories()}
+            >
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
           </View>
-        </View>
+        ) : filteredCategories.length === 0 ? (
+          <View style={styles.stateCard}>
+            <Text style={styles.stateEmoji}>🗂️</Text>
+            <Text style={styles.stateTitle}>No categories found</Text>
+            <Text style={styles.stateText}>
+              {trimmedQuery
+                ? `"${trimmedQuery}" se koi category match nahi hui.`
+                : 'No categories available right now.'}
+            </Text>
+            {trimmedQuery ? (
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={() => submitSearchToHome()}
+              >
+                <Text style={styles.retryBtnText}>Search Products Instead</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : (
+          <View style={styles.categoryList}>
+            {filteredCategories.map((cat) => {
+              const imageUri = resolveMediaUrl(cat.image_url);
+              const count =
+                productCountByCategory.get(cat.slug.toLowerCase()) ??
+                productCountByCategory.get(cat.name.toLowerCase()) ??
+                0;
 
-        {/* Footer */}
-        <View style={styles.footer}>
-          <Text style={styles.footerBrand}>TIPSY CART 💗</Text>
-          <Text style={styles.footerText}>
-            Care • Comfort • Confidence
-          </Text>
-        </View>
+              return (
+                <View key={cat.id} style={styles.categoryCard}>
+                  <TouchableOpacity
+                    style={styles.categoryTopRow}
+                    onPress={() => openCategoryInHome(cat)}
+                    activeOpacity={0.85}
+                  >
+                    {imageUri ? (
+                      <Image
+                        source={{ uri: imageUri }}
+                        style={styles.categoryImage}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={styles.categoryImageFallback}>
+                        <Text style={styles.categoryFallbackEmoji}>🛒</Text>
+                      </View>
+                    )}
+
+                    <View style={styles.categoryInfo}>
+                      <Text style={styles.categoryName}>{cat.name}</Text>
+                      {cat.description ? (
+                        <Text style={styles.categoryDesc} numberOfLines={2}>
+                          {cat.description}
+                        </Text>
+                      ) : null}
+                      <View style={styles.categoryMetaRow}>
+                        {cat.subcategories.length > 0 ? (
+                          <Text style={styles.categoryMetaPill}>
+                            {cat.subcategories.length} subcategories
+                          </Text>
+                        ) : null}
+                        {count > 0 ? (
+                          <Text style={styles.categoryMetaPill}>
+                            {count} items
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+
+                    <Text style={styles.chevronText}>›</Text>
+                  </TouchableOpacity>
+
+                  {cat.subcategories.length > 0 ? (
+                    <View style={styles.subcategoriesWrap}>
+                      {cat.subcategories.map((sub) => (
+                        <TouchableOpacity
+                          key={sub.id}
+                          style={styles.subcategoryChip}
+                          onPress={() => openCategoryInHome(cat, sub)}
+                          activeOpacity={0.82}
+                        >
+                          <Text style={styles.subcategoryChipText}>
+                            {sub.name}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        )}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
+  safeArea: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: '#F5F7F5',
   },
-  scrollContent: {
-    paddingHorizontal: 20,
+  container: {
+    flex: 1,
+    backgroundColor: '#F5F7F5',
+  },
+  contentContainer: {
+    paddingBottom: 32,
   },
   header: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+    gap: 12,
+  },
+  headerTopRow: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 22,
+    gap: 12,
   },
-  brand: {
-    color: COLORS.primary,
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 2,
-    marginBottom: 5,
-  },
-  heading: {
-    fontSize: 30,
-    fontWeight: '900',
-    color: COLORS.dark,
-  },
-  subheading: {
-    color: COLORS.muted,
-    fontSize: 13,
-    marginTop: 5,
-  },
-  headerIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 18,
-    backgroundColor: COLORS.lightPink,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerEmoji: {
-    fontSize: 25,
-  },
-  searchBanner: {
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 15,
-    paddingHorizontal: 15,
-    height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  searchIcon: {
-    fontSize: 17,
-    marginRight: 10,
-  },
-  searchText: {
-    flex: 1,
-    color: COLORS.muted,
-    fontSize: 13,
-  },
-  searchArrow: {
-    color: COLORS.primary,
-    fontSize: 26,
-  },
-  brandBanner: {
-    backgroundColor: '#D63384',
-    borderRadius: 22,
-    padding: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 28,
-    overflow: 'hidden',
-  },
-  brandBannerText: {
+  headerTextCol: {
     flex: 1,
   },
   brandTag: {
-    color: '#FFE0EF',
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1.1,
-  },
-  brandTitle: {
-    color: COLORS.white,
-    fontSize: 25,
-    lineHeight: 31,
-    fontWeight: '900',
-    marginTop: 12,
-  },
-  brandDescription: {
-    color: '#FFEAF3',
     fontSize: 11,
-    marginTop: 9,
+    fontWeight: '800',
+    letterSpacing: 1,
+    color: '#0F5132',
+    marginBottom: 4,
   },
-  brandBannerEmoji: {
-    fontSize: 55,
-    marginLeft: 5,
+  pageTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#111827',
   },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
+  pageSubtitle: {
+    fontSize: 12.5,
+    color: '#6B7280',
     marginTop: 2,
   },
-  sectionTitle: {
-    fontSize: 19,
-    fontWeight: '900',
-    color: COLORS.dark,
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  sectionSubtitle: {
-    color: COLORS.muted,
+  browseAllPill: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  browseAllPillText: {
     fontSize: 12,
-    marginTop: 4,
+    fontWeight: '800',
+    color: '#0F5132',
   },
-  sectionSymbol: {
-    color: COLORS.primary,
-    fontSize: 23,
+  cartHeaderPill: {
+    backgroundColor: '#FDF2F8',
+    borderWidth: 1,
+    borderColor: '#FBCFE8',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
-  categoryGrid: {
+  cartHeaderPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#A51655',
+  },
+  searchBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingHorizontal: 12,
+    height: 46,
+    gap: 8,
+  },
+  searchIcon: {
+    fontSize: 15,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: '#111827',
+    fontWeight: '500',
+  },
+  clearBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  clearBtnText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#6B7280',
+  },
+  goBtn: {
+    backgroundColor: '#0F5132',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  goBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  suggestionsCard: {
+    marginHorizontal: 16,
+    marginTop: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#D1FAE5',
+    gap: 12,
+  },
+  suggestionsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  suggestionsTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#111827',
+    flex: 1,
+  },
+  viewAllResultsLink: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0F5132',
+  },
+  suggestionLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  suggestionMetaText: {
+    fontSize: 12.5,
+    color: '#6B7280',
+  },
+  suggestionErrorText: {
+    fontSize: 12.5,
+    color: '#DC2626',
+    fontWeight: '600',
+  },
+  didYouMeanBtn: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  didYouMeanText: {
+    fontSize: 12.5,
+    color: '#92400E',
+  },
+  boldText: {
+    fontWeight: '900',
+  },
+  suggestionGroup: {
+    gap: 7,
+  },
+  suggestionGroupLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#6B7280',
+    letterSpacing: 0.6,
+  },
+  chipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    marginBottom: 27,
+    gap: 8,
+  },
+  suggestionCatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  suggestionCatChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F5132',
+  },
+  colourSwatchDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+  },
+  helpfulChip: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  helpfulChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#374151',
+  },
+  suggestionProductRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  suggestionThumb: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#F3F4F6',
+  },
+  suggestionThumbFallback: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestionProductInfo: {
+    flex: 1,
+  },
+  suggestionProductName: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  suggestionProductMeta: {
+    fontSize: 11.5,
+    color: '#6B7280',
+    marginTop: 1,
+  },
+  suggestionPrice: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: '#0F5132',
+  },
+  stateCard: {
+    marginHorizontal: 16,
+    marginTop: 20,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    gap: 8,
+  },
+  stateEmoji: {
+    fontSize: 36,
+  },
+  stateTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#111827',
+    textAlign: 'center',
+  },
+  stateText: {
+    fontSize: 13,
+    color: '#6B7280',
+    textAlign: 'center',
+  },
+  retryBtn: {
+    marginTop: 6,
+    backgroundColor: '#0F5132',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  categoryList: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    gap: 12,
   },
   categoryCard: {
-    width: '48%',
-    minHeight: 130,
+    backgroundColor: '#FFFFFF',
     borderRadius: 18,
     padding: 14,
-    marginBottom: 12,
-    justifyContent: 'center',
-  },
-  categoryEmoji: {
-    fontSize: 29,
-    marginBottom: 10,
-  },
-  categoryTitle: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: COLORS.dark,
-  },
-  categorySubtitle: {
-    fontSize: 11,
-    color: COLORS.muted,
-    marginTop: 5,
-  },
-  collectionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 15,
-    borderRadius: 17,
-    marginBottom: 11,
-  },
-  collectionIcon: {
-    width: 45,
-    height: 45,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFFAA',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  collectionEmoji: {
-    fontSize: 23,
-  },
-  collectionInfo: {
-    flex: 1,
-    marginLeft: 13,
-  },
-  collectionTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: COLORS.dark,
-  },
-  collectionDescription: {
-    fontSize: 11,
-    color: COLORS.muted,
-    marginTop: 5,
-  },
-  collectionArrow: {
-    fontSize: 27,
-    color: COLORS.primary,
-  },
-  comingSoon: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderRadius: 18,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 15,
-    marginTop: 13,
+    borderColor: '#E5E7EB',
+    gap: 10,
   },
-  comingEmoji: {
-    fontSize: 33,
-    marginRight: 12,
-  },
-  comingTitle: {
-    color: COLORS.dark,
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  comingDescription: {
-    color: COLORS.muted,
-    fontSize: 10,
-    marginTop: 5,
-    lineHeight: 15,
-  },
-  soonBadge: {
-    backgroundColor: COLORS.lightPink,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 8,
-    marginLeft: 5,
-  },
-  soonText: {
-    color: COLORS.primary,
-    fontSize: 9,
-    fontWeight: '900',
-  },
-  footer: {
+  categoryTopRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 28,
-    paddingBottom: 10,
+    gap: 12,
   },
-  footerBrand: {
-    color: COLORS.primary,
+  categoryImage: {
+    width: 62,
+    height: 62,
+    borderRadius: 14,
+    backgroundColor: '#F3F4F6',
+  },
+  categoryImageFallback: {
+    width: 62,
+    height: 62,
+    borderRadius: 14,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryFallbackEmoji: {
+    fontSize: 26,
+  },
+  categoryInfo: {
+    flex: 1,
+    gap: 3,
+  },
+  categoryName: {
+    fontSize: 15.5,
     fontWeight: '900',
-    fontSize: 13,
-    letterSpacing: 2,
+    color: '#111827',
   },
-  footerText: {
-    color: COLORS.muted,
+  categoryDesc: {
+    fontSize: 12.5,
+    color: '#6B7280',
+    lineHeight: 17,
+  },
+  categoryMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  categoryMetaPill: {
     fontSize: 11,
-    marginTop: 7,
+    fontWeight: '700',
+    color: '#0F5132',
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
-  pressed: {
-    opacity: 0.75,
+  chevronText: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#9CA3AF',
+    paddingLeft: 4,
+  },
+  subcategoriesWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  subcategoryChip: {
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  subcategoryChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#374151',
   },
 });

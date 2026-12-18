@@ -1,15 +1,11 @@
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
-  SafeAreaView,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -18,350 +14,190 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useStore } from "@/context/store-context";
+import { HomepageSections } from "@/components/homepage-sections";
+import { NewsletterCard } from "@/components/newsletter-card";
+import {
+  CatalogProduct,
+  fetchSearchSuggestions,
+  formatINR,
+  resolveMediaUrl,
+  searchProducts,
+  SearchResponse,
+  SearchSuggestionsResponse,
+} from "@/services/catalog";
+import {
+  HomepageDealProduct,
+  parseStoreTargetUrl,
+} from "@/services/homepage";
 
-const API_URL = "https://tipsy-cart.onrender.com/orders/products/";
-
-const GUEST_CHECKOUT_API_URL =
-  "https://tipsy-cart.onrender.com/orders/checkout/guest-order/";
-
-const MOBILE_CHECKOUT_API_URL =
-  "https://tipsy-cart.onrender.com/orders/checkout/mobile-order/";
-
-const AUTH_TOKEN_STORAGE_KEY = "@tipsy_cart_auth_token_v1";
-const CART_STORAGE_KEY = "@tipsy_cart_saved_cart_v1";
-const SAVED_ADDRESSES_STORAGE_KEY = "@tipsy_cart_saved_addresses_v1";
-
-type ShoppingSection = "everyday" | "groceries";
-
-type Product = {
-  id: number;
-  name: string;
-  description: string;
-  category: string;
-  subcategory: string;
-  brand: string;
-  image_url: string;
-  price: number;
-  stock: number;
-};
-
-type CartItem = Product & {
-  quantity: number;
-};
-
-type PaymentMethod = "COD" | "UPI";
-
-type CheckoutForm = {
-  full_name: string;
-  phone: string;
-  address: string;
-  city: string;
-  state: string;
-  pincode: string;
-};
-
-type SavedAddress = {
-  id: string;
-  full_name: string;
-  phone: string;
-  address: string;
-  city: string;
-  state: string;
-  pincode: string;
-  isDefault: boolean;
-};
-
-const EVERYDAY_CATEGORIES = [
-  "All",
-  "Safety",
-  "Personal Care",
-  "Daily Essentials",
-];
-
-const GROCERY_CATEGORIES = [
-  "All",
-  "Fruits & Vegetables",
-  "Atta, Rice & Pulses",
-  "Dairy & Bakery",
-  "Snacks & Beverages",
-  "Household Essentials",
-];
-
-const EMPTY_FORM: CheckoutForm = {
-  full_name: "",
-  phone: "",
-  address: "",
-  city: "Kanpur",
-  state: "Uttar Pradesh",
-  pincode: "",
-};
+const PAGE_SIZE = 20;
 
 function formatPrice(price: number) {
-  return `₹${Number(price || 0).toLocaleString("en-IN", {
-    maximumFractionDigits: 2,
-  })}`;
-}
-
-function normalizeProduct(item: any): Product | null {
-  const id = Number(item?.id);
-  const price = Number(item?.price);
-  const stock = Number(item?.stock ?? 0);
-
-  if (
-    !Number.isInteger(id) ||
-    id <= 0 ||
-    typeof item?.name !== "string" ||
-    !Number.isFinite(price) ||
-    price < 0
-  ) {
-    return null;
-  }
-
-  return {
-    id,
-    name: item.name,
-    description: String(item.description ?? ""),
-    category: String(item.category ?? "Daily Essentials"),
-    subcategory: String(item.subcategory ?? ""),
-    brand: String(item.brand ?? ""),
-    image_url: String(item.image_url ?? ""),
-    price,
-    stock: Math.max(0, Number.isFinite(stock) ? stock : 0),
-  };
-}
-
-function normalizeSavedAddress(item: any): SavedAddress | null {
-  if (!item || typeof item !== "object") {
-    return null;
-  }
-
-  if (
-    !item.id ||
-    typeof item.full_name !== "string" ||
-    typeof item.phone !== "string" ||
-    typeof item.address !== "string" ||
-    typeof item.city !== "string" ||
-    typeof item.state !== "string" ||
-    typeof item.pincode !== "string"
-  ) {
-    return null;
-  }
-
-  return {
-    id: String(item.id),
-    full_name: item.full_name,
-    phone: item.phone,
-    address: item.address,
-    city: item.city,
-    state: item.state,
-    pincode: item.pincode,
-    isDefault: item.isDefault === true,
-  };
-}
-
-function getGroceryEmoji(subcategory: string) {
-  const value = subcategory.toLowerCase();
-
-  if (value.includes("fruit") || value.includes("vegetable")) {
-    return "🥦";
-  }
-
-  if (
-    value.includes("atta") ||
-    value.includes("rice") ||
-    value.includes("pulse")
-  ) {
-    return "🌾";
-  }
-
-  if (value.includes("dairy") || value.includes("bakery")) {
-    return "🥛";
-  }
-
-  if (value.includes("snack") || value.includes("beverage")) {
-    return "🥤";
-  }
-
-  if (value.includes("household")) {
-    return "🧹";
-  }
-
-  return "🛒";
+  return formatINR(price);
 }
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    categorySlug?: string;
+    categoryName?: string;
+    subcategory?: string;
+    q?: string;
+  }>();
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const [cart, setCart] = useState<CartItem[]>([]);
-
-  const [cartLoaded, setCartLoaded] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-
-  const [shoppingSection, setShoppingSection] =
-    useState<ShoppingSection>("everyday");
+  const {
+    categories,
+    categoriesLoading,
+    categoriesError,
+    refreshCategories,
+    products,
+    productsLoading,
+    productsError,
+    refreshProducts,
+    homepage,
+    homepageLoading,
+    homepageError,
+    refreshHomepage,
+    cartLoaded,
+    cartCount,
+    refreshCart,
+    addToCart,
+    getProductInCartQty,
+    wishlistCount,
+    wishlistTogglingIds,
+    isWishlisted,
+    toggleWishlist,
+    unreadNotificationCount,
+    selectedLocation,
+    openCart,
+    openLocationPicker,
+  } = useStore();
 
   const [search, setSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [selectedCategorySlug, setSelectedCategorySlug] = useState("all");
+  const [selectedSubcategory, setSelectedSubcategory] = useState("");
+  const [sortMode, setSortMode] = useState<"default" | "discount" | "newest">("default");
+  const [maxPriceFilter, setMaxPriceFilter] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const [cartVisible, setCartVisible] = useState(false);
-  const [checkoutVisible, setCheckoutVisible] = useState(false);
-
-  const [form, setForm] = useState<CheckoutForm>(EMPTY_FORM);
-  const [paymentMethod, setPaymentMethod] =
-    useState<PaymentMethod>("COD");
-  const [submitting, setSubmitting] = useState(false);
-
-  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
-  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(
+  const [suggestions, setSuggestions] =
+    useState<SearchSuggestionsResponse | null>(null);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [remoteSearch, setRemoteSearch] = useState<SearchResponse | null>(
     null
   );
-  const [addressesLoading, setAddressesLoading] = useState(false);
+  const [remoteSearchLoading, setRemoteSearchLoading] = useState(false);
 
-  // Restore saved cart and load products.
   useEffect(() => {
-    let active = true;
-
-    async function initializeApp() {
-      const productPromise = loadProducts(() => active);
-
-      try {
-        const savedCart = await AsyncStorage.getItem(CART_STORAGE_KEY);
-
-        if (savedCart && active) {
-          const parsed: unknown = JSON.parse(savedCart);
-
-          if (Array.isArray(parsed)) {
-            const restoredCart: CartItem[] = parsed
-              .filter((item: any) => {
-                return (
-                  item &&
-                  Number.isInteger(Number(item.id)) &&
-                  Number(item.id) > 0 &&
-                  typeof item.name === "string" &&
-                  Number.isFinite(Number(item.price)) &&
-                  Number(item.price) >= 0 &&
-                  Number.isInteger(Number(item.quantity)) &&
-                  Number(item.quantity) > 0
-                );
-              })
-              .map((item: any) => ({
-                id: Number(item.id),
-                name: item.name,
-                description: String(item.description ?? ""),
-                category: String(item.category ?? "Daily Essentials"),
-                subcategory: String(item.subcategory ?? ""),
-                brand: String(item.brand ?? ""),
-                image_url: String(item.image_url ?? ""),
-                price: Number(item.price),
-                stock: Math.max(0, Number(item.stock) || 0),
-                quantity: Number(item.quantity),
-              }));
-
-            if (active) {
-              setCart(restoredCart);
-            }
-          }
-        }
-      } catch (error) {
-        console.warn("Could not restore saved cart:", error);
-      } finally {
-        if (active) {
-          setCartLoaded(true);
-        }
+    const syncTimer = setTimeout(() => {
+      if (typeof params.q === "string") {
+        setSearch(params.q);
       }
+      if (typeof params.categorySlug === "string" && params.categorySlug) {
+        setSelectedCategorySlug(params.categorySlug);
+      } else if (typeof params.categoryName === "string" && params.categoryName) {
+        const match = categories.find(
+          (c) =>
+            c.name.toLowerCase() === params.categoryName!.trim().toLowerCase()
+        );
+        setSelectedCategorySlug(match ? match.slug : params.categoryName.trim());
+      }
+      if (typeof params.subcategory === "string") {
+        setSelectedSubcategory(params.subcategory);
+      } else if (params.categorySlug || params.categoryName) {
+        setSelectedSubcategory("");
+      }
+    }, 0);
+    return () => clearTimeout(syncTimer);
+  }, [
+    params.categorySlug,
+    params.categoryName,
+    params.subcategory,
+    params.q,
+    categories,
+  ]);
 
-      await productPromise;
+  const selectedCategoryObj = useMemo(() => {
+    if (selectedCategorySlug === "all") {
+      return null;
+    }
+    const key = selectedCategorySlug.toLowerCase();
+    return (
+      categories.find(
+        (c) => c.slug.toLowerCase() === key || c.name.toLowerCase() === key
+      ) ?? null
+    );
+  }, [categories, selectedCategorySlug]);
+
+  const trimmedSearch = search.trim();
+  const paginationFilterKey = `${trimmedSearch}|${selectedCategorySlug}|${selectedSubcategory}|${sortMode}|${maxPriceFilter ?? ""}`;
+  const [paginationState, setPaginationState] = useState({
+    filterKey: paginationFilterKey,
+    visibleCount: PAGE_SIZE,
+  });
+  const visibleCount =
+    paginationState.filterKey === paginationFilterKey
+      ? paginationState.visibleCount
+      : PAGE_SIZE;
+
+  useEffect(() => {
+    if (trimmedSearch.length < 2) {
+      const resetTimer = setTimeout(() => {
+        setSuggestions(null);
+        setRemoteSearch(null);
+        setSuggestionsLoading(false);
+        setRemoteSearchLoading(false);
+      }, 0);
+      return () => clearTimeout(resetTimer);
     }
 
-    void initializeApp();
+    let active = true;
+    const timer = setTimeout(() => {
+      async function runLiveSearch() {
+        setSuggestionsLoading(true);
+        setRemoteSearchLoading(true);
+        const [suggResult, searchResult] = await Promise.allSettled([
+          fetchSearchSuggestions(trimmedSearch),
+          searchProducts(trimmedSearch, selectedCategoryObj?.slug || undefined),
+        ]);
+
+        if (!active) {
+          return;
+        }
+
+        if (suggResult.status === "fulfilled") {
+          setSuggestions(suggResult.value);
+        }
+        if (searchResult.status === "fulfilled") {
+          setRemoteSearch(searchResult.value);
+        } else {
+          setRemoteSearch(null);
+        }
+
+        setSuggestionsLoading(false);
+        setRemoteSearchLoading(false);
+      }
+
+      void runLiveSearch();
+    }, 320);
 
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, []);
-
-  async function loadProducts(isActive: () => boolean = () => true) {
-    try {
-      setLoading(true);
-      setLoadError("");
-
-      const response = await fetch(API_URL);
-
-      if (!response.ok) {
-        throw new Error(`Server returned ${response.status}`);
-      }
-
-      const data = await response.json();
-      const rawProducts = Array.isArray(data)
-        ? data
-        : data?.products;
-
-      if (!Array.isArray(rawProducts)) {
-        throw new Error("Unexpected product response from server.");
-      }
-
-      const normalized = rawProducts
-        .map(normalizeProduct)
-        .filter((item: Product | null): item is Product => item !== null);
-
-      if (isActive()) {
-        setProducts(normalized);
-      }
-    } catch (error) {
-      console.warn("Tipsy Cart product API error:", error);
-
-      if (isActive()) {
-        setLoadError(
-          "Products load nahi ho rahe. Internet check karke retry karo."
-        );
-      }
-    } finally {
-      if (isActive()) {
-        setLoading(false);
-      }
-    }
-  }
-
-  // Save cart after restoration is complete.
-  useEffect(() => {
-    if (!cartLoaded) {
-      return;
-    }
-
-    AsyncStorage.setItem(
-      CART_STORAGE_KEY,
-      JSON.stringify(cart)
-    ).catch((error) => {
-      console.warn("Could not save cart:", error);
-    });
-  }, [cart, cartLoaded]);
-
-  const categoryOptions =
-    shoppingSection === "groceries"
-      ? GROCERY_CATEGORIES
-      : EVERYDAY_CATEGORIES;
-
-  const sectionProducts = useMemo(() => {
-    return products.filter((product) => {
-      const isGrocery =
-        product.category.trim().toLowerCase() === "groceries";
-
-      return shoppingSection === "groceries"
-        ? isGrocery
-        : !isGrocery;
-    });
-  }, [products, shoppingSection]);
+  }, [trimmedSearch, selectedCategoryObj?.slug]);
 
   const filteredProducts = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = trimmedSearch.toLowerCase();
+    const useRemote = query.length >= 2 && remoteSearch !== null;
+    const baseList = useRemote ? remoteSearch.results : products;
 
-    return sectionProducts.filter((product) => {
+    const filtered = baseList.filter((product) => {
       const matchesSearch =
+        useRemote ||
         !query ||
         product.name.toLowerCase().includes(query) ||
         product.description.toLowerCase().includes(query) ||
@@ -369,472 +205,327 @@ export default function HomeScreen() {
         product.subcategory.toLowerCase().includes(query) ||
         product.brand.toLowerCase().includes(query);
 
-      const matchesCategory =
-        selectedCategory === "All" ||
-        (shoppingSection === "groceries"
-          ? product.subcategory.trim().toLowerCase() ===
-            selectedCategory.toLowerCase()
-          : product.category.trim().toLowerCase() ===
-            selectedCategory.toLowerCase());
+      let matchesCategory = true;
+      if (selectedCategorySlug !== "all") {
+        if (selectedCategoryObj) {
+          matchesCategory =
+            product.category_id === selectedCategoryObj.id ||
+            product.category_slug.toLowerCase() ===
+              selectedCategoryObj.slug.toLowerCase() ||
+            product.category.trim().toLowerCase() ===
+              selectedCategoryObj.name.trim().toLowerCase();
+        } else {
+          const target = selectedCategorySlug.toLowerCase();
+          matchesCategory =
+            product.category_slug.toLowerCase() === target ||
+            product.category.trim().toLowerCase() === target;
+        }
+      }
 
-      return matchesSearch && matchesCategory;
+      const matchesSubcategory =
+        !selectedSubcategory ||
+        product.subcategory.trim().toLowerCase() ===
+          selectedSubcategory.trim().toLowerCase();
+
+      const matchesMaxPrice =
+        maxPriceFilter === null || product.price <= maxPriceFilter;
+
+      const matchesSortDiscount =
+        sortMode !== "discount" ||
+        product.discount_percentage > 0 ||
+        product.original_price > product.price;
+
+      return (
+        matchesSearch &&
+        matchesCategory &&
+        matchesSubcategory &&
+        matchesMaxPrice &&
+        matchesSortDiscount
+      );
     });
+
+    if (sortMode === "discount") {
+      return [...filtered].sort(
+        (a, b) => b.discount_percentage - a.discount_percentage
+      );
+    }
+    if (sortMode === "newest") {
+      return [...filtered].sort((a, b) => b.id - a.id);
+    }
+    return filtered;
   }, [
-    sectionProducts,
-    search,
-    selectedCategory,
-    shoppingSection,
+    products,
+    remoteSearch,
+    trimmedSearch,
+    selectedCategorySlug,
+    selectedCategoryObj,
+    selectedSubcategory,
+    maxPriceFilter,
+    sortMode,
   ]);
 
-  const cartCount = useMemo(
-    () => cart.reduce((sum, item) => sum + item.quantity, 0),
-    [cart]
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice(0, visibleCount),
+    [filteredProducts, visibleCount]
   );
 
-  const subtotal = useMemo(
-    () =>
-      cart.reduce(
-        (sum, item) => sum + item.price * item.quantity,
-        0
-      ),
-    [cart]
+  const hasMoreProducts = filteredProducts.length > visibleCount;
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshCart(undefined, { throttleMs: 3000 });
+    }, [refreshCart])
   );
 
-  function switchShoppingSection(section: ShoppingSection) {
-    setShoppingSection(section);
-    setSelectedCategory("All");
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        refreshHomepage(),
+        refreshCategories(),
+        refreshProducts(),
+        refreshCart(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  function handleSelectCategory(slug: string) {
+    setSelectedCategorySlug(slug);
+    setSelectedSubcategory("");
+  }
+
+  function resetAllFilters() {
+    setSelectedCategorySlug("all");
+    setSelectedSubcategory("");
+    setSortMode("default");
+    setMaxPriceFilter(null);
     setSearch("");
   }
 
-  function addToCart(product: Product) {
-    if (!cartLoaded) {
-      Alert.alert("Please wait", "Cart abhi load ho raha hai.");
-      return;
+  function buildCatalogAdapterFromDeal(deal: HomepageDealProduct): CatalogProduct {
+    const existing = products.find((p) => p.id === deal.id);
+    if (existing) {
+      return existing;
     }
-
-    if (product.stock <= 0) {
-      Alert.alert("Out of stock", "Yeh product abhi available nahi hai.");
-      return;
-    }
-
-    const existing = cart.find((item) => item.id === product.id);
-
-    if (existing && existing.quantity >= product.stock) {
-      Alert.alert(
-        "Stock limit",
-        `Is product ke sirf ${product.stock} pieces available hain.`
-      );
-      return;
-    }
-
-    setCart((current) => {
-      const found = current.find((item) => item.id === product.id);
-
-      if (found) {
-        return current.map((item) =>
-          item.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        );
-      }
-
-      return [...current, { ...product, quantity: 1 }];
-    });
-  }
-
-  function changeQuantity(productId: number, change: number) {
-    setCart((current) =>
-      current
-        .map((item) => {
-          if (item.id !== productId) {
-            return item;
-          }
-
-          const nextQuantity = item.quantity + change;
-
-          if (nextQuantity <= 0) {
-            return item;
-          }
-
-          if (nextQuantity > item.stock) {
-            Alert.alert(
-              "Stock limit",
-              `Sirf ${item.stock} pieces available hain.`
-            );
-            return item;
-          }
-
-          return { ...item, quantity: nextQuantity };
-        })
-        .filter((item) => item.quantity > 0)
+    const priceNum = Number(deal.price_raw || deal.price || 0);
+    const origNum = Math.max(
+      priceNum,
+      Number(deal.original_price_raw || deal.original_price || priceNum)
     );
+    return {
+      id: deal.id,
+      product_number: "",
+      product_type: deal.is_variable ? "variable" : "simple",
+      is_variable: deal.is_variable,
+      name: deal.name,
+      description: "",
+      category: deal.category,
+      subcategory: deal.subcategory,
+      category_id: null,
+      category_slug: deal.category_slug,
+      subcategory_id: null,
+      subcategory_slug: deal.subcategory_slug,
+      brand: deal.brand,
+      image_url: deal.image_url,
+      gallery_images: deal.gallery_images,
+      unit_type: "none",
+      unit: deal.unit,
+      unit_value: deal.unit,
+      pack_size: deal.pack_size,
+      pieces_count: deal.pieces_count,
+      unit_selector_label: "Select Option",
+      price: priceNum,
+      original_price: origNum,
+      min_price: Number(deal.min_price || priceNum),
+      max_price: Number(deal.max_price || priceNum),
+      price_range_display: deal.has_price_range
+        ? `₹${deal.min_price} – ₹${deal.max_price}`
+        : formatPrice(priceNum),
+      discount_enabled: deal.has_discount,
+      discount_type: "percentage",
+      discount_value: deal.discount_percentage,
+      discount_percentage: deal.discount_percentage,
+      savings_amount: Math.max(0, origNum - priceNum),
+      is_featured: false,
+      is_available: deal.in_stock,
+      stock: deal.in_stock ? 99 : 0,
+      colours: [],
+      sizes: [],
+      variants: [],
+    };
   }
 
-  function removeFromCart(productId: number) {
-    setCart((current) =>
-      current.filter((item) => item.id !== productId)
-    );
-  }
-
-  function clearCart() {
-    Alert.alert(
-      "Clear cart?",
-      "Saare products cart se remove ho jayenge.",
-      [
-        { text: "Keep items", style: "cancel" },
-        {
-          text: "Clear cart",
-          style: "destructive",
-          onPress: () => setCart([]),
-        },
-      ]
-    );
-  }
-
-  function updateForm(field: keyof CheckoutForm, value: string) {
-    setForm((current) => ({ ...current, [field]: value }));
-    setSelectedAddressId(null);
-  }
-
-  function applySavedAddress(address: SavedAddress) {
-    setSelectedAddressId(address.id);
-
-    setForm({
-      full_name: address.full_name,
-      phone: address.phone.replace(/\D/g, "").slice(0, 10),
-      address: address.address,
-      city: address.city,
-      state: address.state,
-      pincode: address.pincode,
-    });
-  }
-
-  async function loadSavedAddresses() {
-    try {
-      setAddressesLoading(true);
-
-      const stored = await AsyncStorage.getItem(
-        SAVED_ADDRESSES_STORAGE_KEY
-      );
-
-      if (!stored) {
-        setSavedAddresses([]);
-        setSelectedAddressId(null);
-        return;
-      }
-
-      const parsed: unknown = JSON.parse(stored);
-
-      if (!Array.isArray(parsed)) {
-        setSavedAddresses([]);
-        setSelectedAddressId(null);
-        return;
-      }
-
-      const addresses = parsed
-        .map(normalizeSavedAddress)
-        .filter(
-          (item: SavedAddress | null): item is SavedAddress =>
-            item !== null
-        );
-
-      setSavedAddresses(addresses);
-
-      const defaultAddress =
-        addresses.find((item) => item.isDefault) ?? addresses[0];
-
-      if (defaultAddress) {
-        applySavedAddress(defaultAddress);
-      } else {
-        setSelectedAddressId(null);
-      }
-    } catch (error) {
-      console.warn("Could not load saved addresses:", error);
-      Alert.alert(
-        "Address issue",
-        "Saved addresses load nahi ho paaye. Aap manually address enter kar sakte hain."
-      );
-    } finally {
-      setAddressesLoading(false);
-    }
-  }
-
-  async function openCheckout() {
-    if (!cartLoaded || cart.length === 0) {
-      Alert.alert("Empty cart", "Checkout se pehle products add karo.");
+  function handleNavigateTarget(rawTarget: string) {
+    const parsed = parseStoreTargetUrl(rawTarget);
+    if (parsed.type === "categories") {
+      router.push("/(tabs)/explore");
       return;
     }
-
-    setCartVisible(false);
-    setCheckoutVisible(true);
-
-    await loadSavedAddresses();
-  }
-
-  function openAddressManager() {
-    if (submitting) {
+    if (parsed.type === "wishlist") {
+      router.push("/wishlist");
       return;
     }
-
-    setCheckoutVisible(false);
-    router.push("/addresses");
-  }
-
-  function validateCheckout(): boolean {
-    const name = form.full_name.trim();
-    const phone = form.phone.replace(/\D/g, "");
-    const address = form.address.trim();
-    const city = form.city.trim();
-    const state = form.state.trim();
-    const pincode = form.pincode.trim();
-
-    if (!name || !address || !city || !state || !phone || !pincode) {
-      Alert.alert("Missing details", "Saari delivery details fill karo.");
-      return false;
-    }
-
-    if (name.length > 150) {
-      Alert.alert("Invalid name", "Name 150 characters se chhota hona chahiye.");
-      return false;
-    }
-
-    if (!/^[6-9]\d{9}$/.test(phone)) {
-      Alert.alert(
-        "Invalid phone",
-        "Valid 10-digit Indian mobile number enter karo."
-      );
-      return false;
-    }
-
-    if (!/^\d{6}$/.test(pincode)) {
-      Alert.alert("Invalid pincode", "6-digit pincode enter karo.");
-      return false;
-    }
-
-    if (address.length > 255) {
-      Alert.alert("Address too long", "Address 255 characters se chhota rakho.");
-      return false;
-    }
-
-    return true;
-  }
-
-  // Both shopping sections use the same checkout APIs.
-  async function handleContinueCheckout() {
-    if (submitting) {
+    if (parsed.type === "orders") {
+      router.push("/orders");
       return;
     }
-
-    if (!validateCheckout()) {
-      return;
-    }
-
-    if (!cartLoaded || cart.length === 0) {
-      Alert.alert("Empty cart", "Checkout se pehle products add karo.");
-      return;
-    }
-
-    const orderItems = cart.map((item) => ({
-      product_id: item.id,
-      quantity: item.quantity,
-    }));
-
-    setSubmitting(true);
-
-    try {
-      const payload = {
-        full_name: form.full_name.trim(),
-        phone: form.phone.replace(/\D/g, ""),
-        address: form.address.trim(),
-        city: form.city.trim(),
-        state: form.state.trim(),
-        pincode: form.pincode.trim(),
-        payment_method: paymentMethod,
-        items: orderItems,
-      };
-
-      const token = await AsyncStorage.getItem(
-        AUTH_TOKEN_STORAGE_KEY
-      );
-
-      const checkoutUrl = token
-        ? MOBILE_CHECKOUT_API_URL
-        : GUEST_CHECKOUT_API_URL;
-
-      const headers: Record<string, string> = {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      };
-
-      if (token) {
-        headers.Authorization = `Token ${token}`;
-      }
-
-      const response = await fetch(checkoutUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
+    if (parsed.type === "product") {
+      router.push({
+        pathname: "/product/[id]",
+        params: { id: String(parsed.productId) },
       });
-
-      const responseText = await response.text();
-
-      let result: any = null;
-
-      try {
-        result = responseText ? JSON.parse(responseText) : null;
-      } catch {
-        throw new Error(
-          "Server ka response samajh nahi aaya. Order status verify karke hi dobara try karo."
-        );
-      }
-
-      if (token && response.status === 401) {
-        Alert.alert(
-          "Login expired",
-          "Aapka login session expire ho gaya hai. Please dobara login karke order place karo. Aapka cart safe hai."
-        );
-        return;
-      }
-
-      if (!response.ok) {
-        const message =
-          typeof result?.error === "string"
-            ? result.error
-            : typeof result?.message === "string"
-            ? result.message
-            : `Order place nahi hua. Server error: ${response.status}`;
-
-        throw new Error(message);
-      }
-
-      if (result?.success !== true || !result?.order_id) {
-        throw new Error(
-          "Server se order confirmation nahi mila. Dobara try karne se pehle order status verify karo."
-        );
-      }
-
-      const orderId = result.order_id;
-      const serverTotal = result.total_amount ?? result.total;
-
-      setCart([]);
-
-      try {
-        await AsyncStorage.setItem(
-          CART_STORAGE_KEY,
-          JSON.stringify([])
-        );
-      } catch (storageError) {
-        console.warn("Could not clear saved cart:", storageError);
-      }
-
-      setCheckoutVisible(false);
-      setForm(EMPTY_FORM);
-      setSelectedAddressId(null);
-      setPaymentMethod("COD");
-
-      Alert.alert(
-        "Order received!",
-        `Order number: #${orderId}\nTotal: ${formatPrice(
-          Number(serverTotal ?? 0)
-        )}\nStatus: ${result.status ?? "Pending"}\nPayment: ${
-          paymentMethod === "COD"
-            ? "Cash on Delivery"
-            : "UPI payment is not completed"
-        }\n\n${
-          result.message ?? "Your order has been received."
-        }`,
-        [{ text: "OK" }]
-      );
-    } catch (error) {
-      console.warn("Tipsy Cart checkout error:", error);
-
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Order place nahi ho saka. Please try again.";
-
-      Alert.alert("Checkout issue", message);
-    } finally {
-      setSubmitting(false);
+      return;
     }
+    setSelectedCategorySlug(parsed.categorySlug || "all");
+    setSelectedSubcategory(parsed.subcategory || "");
+    setSortMode(parsed.sort || "default");
+    setMaxPriceFilter(parsed.maxPrice ?? null);
+    setSearch(parsed.searchQuery || "");
   }
 
-  function renderProduct({ item }: { item: Product }) {
-    const cartItem = cart.find(
-      (cartProduct) => cartProduct.id === item.id
-    );
+  function openProductDetail(item: CatalogProduct) {
+    router.push({
+      pathname: "/product/[id]",
+      params: {
+        id: String(item.id),
+        ...(trimmedSearch ? { q: trimmedSearch } : {}),
+      },
+    });
+  }
 
-    const isGrocery =
-      item.category.trim().toLowerCase() === "groceries";
-
-    const categoryLabel = isGrocery
-      ? item.subcategory || "Groceries"
-      : item.category;
-
-    const fallbackEmoji = isGrocery
-      ? getGroceryEmoji(item.subcategory)
-      : item.category.toLowerCase().includes("safety")
-      ? "🛡️"
-      : item.category.toLowerCase().includes("personal")
-      ? "🧴"
-      : "🛍️";
+  function renderProduct({ item }: { item: CatalogProduct }) {
+    const qtyInCart = getProductInCartQty(item.id, null);
+    const wishlisted = isWishlisted(item.id);
+    const wishlistBusy = Boolean(wishlistTogglingIds[item.id]);
+    const imageUri = resolveMediaUrl(item.image_url);
+    const showDiscount =
+      item.original_price > item.price && item.discount_percentage > 0;
+    const priceDisplay =
+      item.is_variable && item.price_range_display
+        ? item.price_range_display
+        : formatPrice(item.price);
+    const inStock = item.is_available && item.stock > 0;
 
     return (
-      <View style={styles.productCard}>
-        <View
-          style={[
-            styles.productIcon,
-            isGrocery && styles.groceryProductIcon,
-          ]}
-        >
-          {item.image_url ? (
+      <Pressable
+        style={styles.productCard}
+        onPress={() => openProductDetail(item)}
+      >
+        <View style={styles.productIcon}>
+          {imageUri ? (
             <Image
-              source={{ uri: item.image_url }}
+              source={{ uri: imageUri }}
               style={styles.productImage}
               resizeMode="contain"
             />
           ) : (
-            <Text style={styles.productEmoji}>{fallbackEmoji}</Text>
+            <Text style={styles.productEmoji}>🛍️</Text>
           )}
+          {showDiscount ? (
+            <View style={styles.cardDiscountBadge}>
+              <Text style={styles.cardDiscountText}>
+                {Math.round(item.discount_percentage)}% OFF
+              </Text>
+            </View>
+          ) : null}
+
+          <Pressable
+            style={[
+              styles.cardWishlistBtn,
+              wishlisted && styles.cardWishlistBtnActive,
+            ]}
+            disabled={wishlistBusy}
+            hitSlop={8}
+            onPress={(e) => {
+              e.stopPropagation();
+              void toggleWishlist(item, null);
+            }}
+          >
+            <Text
+              style={[
+                styles.cardWishlistIcon,
+                wishlisted && styles.cardWishlistIconActive,
+              ]}
+            >
+              {wishlisted ? "♥" : "♡"}
+            </Text>
+          </Pressable>
         </View>
 
-        <Text style={styles.productCategory}>{categoryLabel}</Text>
+        <Text style={styles.productCategory} numberOfLines={1}>
+          {item.subcategory || item.category || "Catalog"}
+        </Text>
 
-        {!!item.brand && (
+        {(item.brand || item.pack_size) ? (
           <Text style={styles.productBrand} numberOfLines={1}>
-            {item.brand}
+            {[item.brand, item.pack_size].filter(Boolean).join(" • ")}
           </Text>
-        )}
+        ) : null}
 
         <Text style={styles.productName} numberOfLines={2}>
           {item.name}
         </Text>
 
         <Text style={styles.productDescription} numberOfLines={2}>
-          {item.description || "Quality essentials for everyday life."}
+          {item.description || "Quality essentials from TipsyCart."}
         </Text>
 
-        <Text style={styles.productPrice}>
-          {formatPrice(item.price)}
-        </Text>
+        <View style={styles.cardPriceRow}>
+          <Text style={styles.productPrice}>{priceDisplay}</Text>
+          {showDiscount ? (
+            <Text style={styles.cardOriginalPrice}>
+              {formatPrice(item.original_price)}
+            </Text>
+          ) : null}
+        </View>
 
-        <Text style={styles.stockText}>
-          {item.stock > 0 ? `${item.stock} available` : "Out of stock"}
-        </Text>
-
-        <Pressable
+        <Text
           style={[
-            styles.addButton,
-            (item.stock <= 0 || !cartLoaded) && styles.disabledButton,
+            styles.stockText,
+            !inStock && styles.outOfStockLabel,
           ]}
-          disabled={item.stock <= 0 || !cartLoaded}
-          onPress={() => addToCart(item)}
         >
-          <Text style={styles.addButtonText}>
-            {cartItem ? `Add more (${cartItem.quantity})` : "+ Add to Cart"}
-          </Text>
-        </Pressable>
-      </View>
+          {inStock
+            ? item.stock <= 5
+              ? `Only ${item.stock} left`
+              : `${item.stock} available`
+            : "Out of stock"}
+        </Text>
+
+        {item.is_variable ? (
+          <Pressable
+            style={[
+              styles.addButton,
+              styles.optionsButton,
+              !inStock && styles.disabledButton,
+            ]}
+            onPress={() => openProductDetail(item)}
+          >
+            <Text style={styles.addButtonText}>
+              {inStock
+                ? qtyInCart > 0
+                  ? `Options (${qtyInCart} in cart)`
+                  : "Select Options"
+                : "View Details"}
+            </Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            style={[
+              styles.addButton,
+              (!inStock || !cartLoaded) && styles.disabledButton,
+            ]}
+            disabled={!inStock || !cartLoaded}
+            onPress={() => addToCart(item, null)}
+          >
+            <Text style={styles.addButtonText}>
+              {qtyInCart > 0 ? `Add more (${qtyInCart})` : "+ Add to Cart"}
+            </Text>
+          </Pressable>
+        )}
+      </Pressable>
     );
   }
 
@@ -852,663 +543,502 @@ export default function HomeScreen() {
 
       <View style={styles.header}>
         <View>
-          <Text style={styles.brandName}>Tipsy Cart</Text>
+          <Text style={styles.brandName}>
+            {homepage?.store_setting?.store_name || "Tipsy Cart"}
+          </Text>
           <Text style={styles.brandTagline}>
-            Care • Comfort • Confidence
+            {homepage?.store_setting?.tagline || "Care • Comfort • Confidence"}
           </Text>
         </View>
 
-        <Pressable
-          style={styles.cartButton}
-          onPress={() => setCartVisible(true)}
-        >
-          <Text style={styles.cartButtonText}>
-            🛒 Cart ({cartCount})
-          </Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            style={styles.notifHeaderBtn}
+            onPress={() => router.push("/notifications")}
+          >
+            <Text style={styles.notifHeaderIcon}>🔔</Text>
+            {unreadNotificationCount > 0 ? (
+              <View style={styles.notifBadge}>
+                <Text style={styles.notifBadgeText}>
+                  {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+
+          <Pressable
+            style={styles.wishlistHeaderBtn}
+            onPress={() => router.push("/wishlist")}
+          >
+            <Text style={styles.wishlistHeaderText}>
+              ♥{wishlistCount > 0 ? ` ${wishlistCount}` : ""}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={styles.cartButton}
+            onPress={openCart}
+          >
+            <Text style={styles.cartButtonText}>
+              🛒 ({cartCount})
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
+      <Pressable
+        style={styles.locationBar}
+        onPress={() => openLocationPicker({ returnToCheckout: false })}
+      >
+        <View style={styles.locationBarLeft}>
+          <Text style={styles.locationBarPin}>📍</Text>
+          <View style={styles.locationBarTextWrap}>
+            <Text style={styles.locationBarLabel}>DELIVER TO</Text>
+            <Text style={styles.locationBarValue} numberOfLines={1}>
+              {selectedLocation?.display || "Select Kanpur Delivery Location"}
+              {typeof selectedLocation?.distance_km === "number"
+                ? ` • ${selectedLocation.distance_km} km`
+                : ""}
+            </Text>
+          </View>
+        </View>
+        <Text style={styles.locationBarAction}>Change ›</Text>
+      </Pressable>
+
       <FlatList
-        data={filteredProducts}
+        data={paginatedProducts}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderProduct}
         numColumns={2}
         columnWrapperStyle={styles.productRow}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        onEndReachedThreshold={0.4}
+        onEndReached={() => {
+          if (hasMoreProducts) {
+            setPaginationState((prev) => ({
+              filterKey: paginationFilterKey,
+              visibleCount:
+                (prev.filterKey === paginationFilterKey
+                  ? prev.visibleCount
+                  : PAGE_SIZE) + PAGE_SIZE,
+            }));
+          }
+        }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            colors={["#D63384"]}
+            tintColor="#D63384"
+          />
+        }
         ListHeaderComponent={
           <View>
-            {/* Main shopping section selector */}
-            <View style={styles.sectionSwitch}>
-              <Pressable
-                style={[
-                  styles.sectionSwitchCard,
-                  shoppingSection === "everyday" &&
-                    styles.sectionSwitchCardActive,
-                ]}
-                onPress={() => switchShoppingSection("everyday")}
-              >
-                <Text style={styles.sectionSwitchEmoji}>💗</Text>
-                <View style={styles.sectionSwitchTextContainer}>
-                  <Text
-                    style={[
-                      styles.sectionSwitchTitle,
-                      shoppingSection === "everyday" &&
-                        styles.sectionSwitchTitleActive,
-                    ]}
+            <View style={styles.searchWrapper}>
+              <TextInput
+                style={[styles.searchInput, styles.searchInputFlex]}
+                placeholder="Search products, brands, flavours, colours..."
+                placeholderTextColor="#A18B96"
+                value={search}
+                onChangeText={setSearch}
+                autoCorrect={false}
+                returnKeyType="search"
+              />
+              {search.length > 0 ? (
+                <Pressable
+                  style={styles.clearSearchBtn}
+                  onPress={() => setSearch("")}
+                >
+                  <Text style={styles.clearSearchBtnText}>✕</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {trimmedSearch.length >= 2 && (suggestionsLoading || remoteSearchLoading || suggestions) ? (
+              <View style={styles.liveSuggestionBox}>
+                {suggestionsLoading || remoteSearchLoading ? (
+                  <View style={styles.liveSuggestionRow}>
+                    <ActivityIndicator size="small" color="#D63384" />
+                    <Text style={styles.liveSuggestionMeta}>
+                      Searching catalog...
+                    </Text>
+                  </View>
+                ) : null}
+
+                {(remoteSearch?.did_you_mean || suggestions?.did_you_mean) ? (
+                  <Pressable
+                    onPress={() =>
+                      setSearch(
+                        remoteSearch?.did_you_mean ||
+                          suggestions?.did_you_mean ||
+                          ""
+                      )
+                    }
                   >
-                    Tipsy Cart
-                  </Text>
-                  <Text
-                    style={[
-                      styles.sectionSwitchSubtitle,
-                      shoppingSection === "everyday" &&
-                        styles.sectionSwitchSubtitleActive,
-                    ]}
+                    <Text style={styles.didYouMeanInline}>
+                      Did you mean:{" "}
+                      {remoteSearch?.did_you_mean || suggestions?.did_you_mean}?
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {suggestions?.categories?.length ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.suggestionChipScroll}
                   >
-                    Care & essentials
-                  </Text>
+                    {suggestions.categories.map((c, idx) => (
+                      <Pressable
+                        key={`${c.name}-${idx}`}
+                        style={styles.suggestionMiniChip}
+                        onPress={() => {
+                          const match = categories.find(
+                            (cat) =>
+                              cat.name.toLowerCase() === c.name.toLowerCase()
+                          );
+                          handleSelectCategory(match ? match.slug : c.name);
+                          setSearch("");
+                        }}
+                      >
+                        <Text style={styles.suggestionMiniChipText}>
+                          Category: {c.name}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                ) : null}
+
+                {suggestions?.helpful_suggestions?.length ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.suggestionChipScroll}
+                  >
+                    {suggestions.helpful_suggestions.map((term) => (
+                      <Pressable
+                        key={term}
+                        style={styles.suggestionMiniChip}
+                        onPress={() => setSearch(term)}
+                      >
+                        <Text style={styles.suggestionMiniChipText}>
+                          Try: {term}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                ) : null}
+              </View>
+            ) : null}
+
+            {!trimmedSearch &&
+            selectedCategorySlug === "all" &&
+            !selectedSubcategory &&
+            sortMode === "default" &&
+            maxPriceFilter === null ? (
+              <HomepageSections
+                homepage={homepage}
+                homepageLoading={homepageLoading}
+                homepageError={homepageError}
+                onRetryHomepage={() => void refreshHomepage()}
+                categories={categories}
+                categoriesLoading={categoriesLoading}
+                categoriesError={categoriesError}
+                selectedCategorySlug={selectedCategorySlug}
+                onSelectCategory={handleSelectCategory}
+                onViewAllCategories={() => router.push("/(tabs)/explore")}
+                onNavigateTarget={handleNavigateTarget}
+                onOpenProduct={(id, variantId) =>
+                  router.push({
+                    pathname: "/product/[id]",
+                    params: {
+                      id: String(id),
+                      ...(variantId != null ? { variantId: String(variantId) } : {}),
+                    },
+                  })
+                }
+                onQuickAddDeal={(deal) =>
+                  addToCart(buildCatalogAdapterFromDeal(deal), null)
+                }
+                onToggleDealWishlist={(deal) =>
+                  void toggleWishlist(buildCatalogAdapterFromDeal(deal), null)
+                }
+                isWishlisted={(id) => isWishlisted(id)}
+                wishlistTogglingIds={wishlistTogglingIds}
+                storeProducts={products}
+              />
+            ) : null}
+
+            {(sortMode !== "default" || maxPriceFilter !== null) ? (
+              <View style={styles.activeFilterBar}>
+                <View style={styles.activeFilterChipsRow}>
+                  {maxPriceFilter !== null ? (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterText}>
+                        Under ₹{maxPriceFilter}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {sortMode === "discount" ? (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterText}>
+                        Top Discounted Deals
+                      </Text>
+                    </View>
+                  ) : null}
+                  {sortMode === "newest" ? (
+                    <View style={styles.activeFilterChip}>
+                      <Text style={styles.activeFilterText}>New Arrivals</Text>
+                    </View>
+                  ) : null}
                 </View>
-              </Pressable>
+                <Pressable onPress={resetAllFilters}>
+                  <Text style={styles.activeFilterClear}>Reset</Text>
+                </Pressable>
+              </View>
+            ) : null}
 
-              <Pressable
-                style={[
-                  styles.sectionSwitchCard,
-                  shoppingSection === "groceries" &&
-                    styles.grocerySwitchCardActive,
-                ]}
-                onPress={() => switchShoppingSection("groceries")}
-              >
-                <Text style={styles.sectionSwitchEmoji}>🥬</Text>
-                <View style={styles.sectionSwitchTextContainer}>
-                  <Text
-                    style={[
-                      styles.sectionSwitchTitle,
-                      shoppingSection === "groceries" &&
-                        styles.grocerySwitchTitleActive,
-                    ]}
-                  >
-                    Groceries
-                  </Text>
-                  <Text
-                    style={[
-                      styles.sectionSwitchSubtitle,
-                      shoppingSection === "groceries" &&
-                        styles.grocerySwitchSubtitleActive,
-                    ]}
-                  >
-                    Fresh daily needs
-                  </Text>
-                </View>
-              </Pressable>
+            <View style={styles.categoryHeaderRow}>
+              <Text style={styles.sectionTitle}>Shop by category</Text>
+              {categoriesLoading ? (
+                <ActivityIndicator size="small" color="#D63384" />
+              ) : (
+                <Pressable onPress={() => router.push("/(tabs)/explore")}>
+                  <Text style={styles.seeAllCatsLink}>See all ›</Text>
+                </Pressable>
+              )}
             </View>
 
-            <View
-              style={[
-                styles.hero,
-                shoppingSection === "groceries" && styles.groceryHero,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.heroEyebrow,
-                  shoppingSection === "groceries" &&
-                    styles.groceryHeroEyebrow,
-                ]}
-              >
-                {shoppingSection === "groceries"
-                  ? "YOUR DAILY GROCERY STORE"
-                  : "YOUR EVERYDAY CARE STORE"}
-              </Text>
-
-              <Text
-                style={[
-                  styles.heroTitle,
-                  shoppingSection === "groceries" &&
-                    styles.groceryHeroTitle,
-                ]}
-              >
-                {shoppingSection === "groceries"
-                  ? "Fresh choices.\nEveryday comfort."
-                  : "Your needs.\nYour comfort."}
-              </Text>
-
-              <Text
-                style={[
-                  styles.heroDescription,
-                  shoppingSection === "groceries" &&
-                    styles.groceryHeroDescription,
-                ]}
-              >
-                {shoppingSection === "groceries"
-                  ? "Fruits, vegetables, daily staples and household essentials in one place."
-                  : "Personal care, daily essentials and safety products delivered with care."}
-              </Text>
-            </View>
-
-            <View style={styles.trustRow}>
-              <Text style={styles.trustText}>
-                {shoppingSection === "groceries"
-                  ? "🥬 Daily essentials"
-                  : "♡ Everyday care"}
-              </Text>
-              <Text style={styles.trustText}>✓ Easy shopping</Text>
-            </View>
-
-            <TextInput
-              style={styles.searchInput}
-              placeholder={
-                shoppingSection === "groceries"
-                  ? "Search groceries..."
-                  : "Search products..."
-              }
-              placeholderTextColor="#A18B96"
-              value={search}
-              onChangeText={setSearch}
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-
-            <Text style={styles.sectionTitle}>
-              {shoppingSection === "groceries"
-                ? "Shop grocery categories"
-                : "Shop by category"}
-            </Text>
+            {categoriesError && categories.length === 0 ? (
+              <View style={styles.catErrorBanner}>
+                <Text style={styles.catErrorText}>{categoriesError}</Text>
+                <Pressable onPress={() => void refreshCategories()}>
+                  <Text style={styles.catRetryText}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : null}
 
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.categoryRow}
             >
-              {categoryOptions.map((category) => (
-                <Pressable
-                  key={category}
-                  onPress={() => setSelectedCategory(category)}
+              <Pressable
+                onPress={() => handleSelectCategory("all")}
+                style={[
+                  styles.categoryChip,
+                  selectedCategorySlug === "all" && styles.categoryChipActive,
+                ]}
+              >
+                <Text
                   style={[
-                    styles.categoryChip,
-                    selectedCategory === category &&
-                      styles.categoryChipActive,
-                    shoppingSection === "groceries" &&
-                      selectedCategory === category &&
-                      styles.groceryCategoryChipActive,
+                    styles.categoryText,
+                    selectedCategorySlug === "all" && styles.categoryTextActive,
+                  ]}
+                >
+                  All
+                </Text>
+              </Pressable>
+
+              {categories.map((cat) => {
+                const isActive =
+                  selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase() ||
+                  selectedCategorySlug.toLowerCase() === cat.name.toLowerCase();
+                return (
+                  <Pressable
+                    key={cat.id}
+                    onPress={() => handleSelectCategory(cat.slug)}
+                    style={[
+                      styles.categoryChip,
+                      isActive && styles.categoryChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.categoryText,
+                        isActive && styles.categoryTextActive,
+                      ]}
+                    >
+                      {cat.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {selectedCategoryObj && selectedCategoryObj.subcategories.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.subcategoryRow}
+              >
+                <Pressable
+                  onPress={() => setSelectedSubcategory("")}
+                  style={[
+                    styles.subcategoryChip,
+                    !selectedSubcategory && styles.subcategoryChipActive,
                   ]}
                 >
                   <Text
                     style={[
-                      styles.categoryText,
-                      selectedCategory === category &&
-                        styles.categoryTextActive,
+                      styles.subcategoryChipText,
+                      !selectedSubcategory && styles.subcategoryChipTextActive,
                     ]}
                   >
-                    {category}
+                    All {selectedCategoryObj.name}
                   </Text>
                 </Pressable>
-              ))}
-            </ScrollView>
+
+                {selectedCategoryObj.subcategories.map((sub) => {
+                  const activeSub =
+                    selectedSubcategory.toLowerCase() === sub.name.toLowerCase();
+                  return (
+                    <Pressable
+                      key={sub.id}
+                      onPress={() => setSelectedSubcategory(sub.name)}
+                      style={[
+                        styles.subcategoryChip,
+                        activeSub && styles.subcategoryChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.subcategoryChipText,
+                          activeSub && styles.subcategoryChipTextActive,
+                        ]}
+                      >
+                        {sub.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>
-                {shoppingSection === "groceries"
-                  ? "Fresh groceries"
-                  : "Our products"}
+                {selectedSubcategory ||
+                  selectedCategoryObj?.name ||
+                  (trimmedSearch ? `Results for "${trimmedSearch}"` : "Our products")}
               </Text>
               <Text style={styles.productCount}>
                 {filteredProducts.length} items
               </Text>
             </View>
 
-            {loading && (
+            {productsLoading && products.length === 0 && !remoteSearch && (
               <View style={styles.statusContainer}>
-                <ActivityIndicator
-                  size="large"
-                  color={
-                    shoppingSection === "groceries" ? "#39834C" : "#D63384"
-                  }
-                />
+                <ActivityIndicator size="large" color="#D63384" />
                 <Text style={styles.statusText}>
                   Loading products...
                 </Text>
               </View>
             )}
 
-            {!loading && !!loadError && (
+            {!productsLoading && !!productsError && products.length === 0 && !remoteSearch && (
               <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{loadError}</Text>
+                <Text style={styles.errorText}>{productsError}</Text>
                 <Pressable
                   style={styles.retryButton}
-                  onPress={() => void loadProducts()}
+                  onPress={() => void refreshProducts()}
                 >
                   <Text style={styles.retryButtonText}>Retry</Text>
                 </Pressable>
               </View>
             )}
 
-            {!loading && !loadError && products.length === 0 && (
-              <Text style={styles.emptyMessage}>
-                Abhi koi product available nahi hai.
-              </Text>
-            )}
-
-            {!loading &&
-              !loadError &&
-              products.length > 0 &&
-              sectionProducts.length === 0 && (
+            {!productsLoading &&
+              !productsError &&
+              products.length === 0 &&
+              !remoteSearch && (
                 <Text style={styles.emptyMessage}>
-                  {shoppingSection === "groceries"
-                    ? "Groceries section mein products jald add honge. Stay tuned!"
-                    : "Abhi is section mein koi product available nahi hai."}
+                  Abhi koi product available nahi hai.
                 </Text>
               )}
           </View>
         }
         ListEmptyComponent={
-          !loading &&
-          !loadError &&
-          sectionProducts.length > 0 ? (
-            <Text style={styles.emptyMessage}>
-              Is search ya category mein product nahi mila.
-            </Text>
+          !productsLoading &&
+          (!productsError || remoteSearch !== null) &&
+          (products.length > 0 || remoteSearch !== null) ? (
+            <View style={styles.emptyFilterBox}>
+              <Text style={styles.emptyMessage}>
+                Is search ya category mein product nahi mila.
+              </Text>
+              {(selectedCategorySlug !== "all" ||
+                selectedSubcategory ||
+                trimmedSearch ||
+                sortMode !== "default" ||
+                maxPriceFilter !== null) ? (
+                <Pressable
+                  style={styles.resetFilterBtn}
+                  onPress={resetAllFilters}
+                >
+                  <Text style={styles.resetFilterBtnText}>Reset Filters</Text>
+                </Pressable>
+              ) : null}
+            </View>
           ) : undefined
         }
         ListFooterComponent={
-          <View style={styles.footer}>
-            <Text style={styles.footerTitle}>Tipsy Cart</Text>
-            <Text style={styles.footerText}>
-              Thoughtful essentials for everyday life.
-            </Text>
-            <Text style={styles.footerSmall}>
-              Your comfort and privacy matter to us.
-            </Text>
+          <View>
+            {hasMoreProducts ? (
+              <Pressable
+                style={styles.loadMoreBtn}
+                onPress={() =>
+                  setPaginationState((prev) => ({
+                    filterKey: paginationFilterKey,
+                    visibleCount:
+                      (prev.filterKey === paginationFilterKey
+                        ? prev.visibleCount
+                        : PAGE_SIZE) + PAGE_SIZE,
+                  }))
+                }
+              >
+                <Text style={styles.loadMoreBtnText}>
+                  Load More ({filteredProducts.length - paginatedProducts.length} remaining)
+                </Text>
+              </Pressable>
+            ) : null}
+            <View style={styles.footer}>
+              <View style={styles.footerNewsletterWrap}>
+                <NewsletterCard />
+              </View>
+
+              <View style={styles.footerLinksRow}>
+                {[
+                  { label: "Track Order", route: "/track-order" as const },
+                  { label: "Help", route: "/help" as const },
+                  { label: "Contact", route: "/contact" as const },
+                  { label: "FAQs", route: "/faqs" as const },
+                  { label: "About", route: "/about" as const },
+                  { label: "Shipping", route: "/shipping" as const },
+                  { label: "Returns", route: "/returns" as const },
+                  { label: "Privacy", route: "/privacy" as const },
+                  { label: "Terms", route: "/terms" as const },
+                ].map((link) => (
+                  <Pressable
+                    key={link.route}
+                    style={styles.footerLinkPill}
+                    onPress={() => router.push(link.route)}
+                  >
+                    <Text style={styles.footerLinkText}>{link.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={styles.footerTitle}>Tipsy Cart</Text>
+              <Text style={styles.footerText}>
+                Thoughtful essentials for everyday life.
+              </Text>
+              <Text style={styles.footerSmall}>
+                Your comfort and privacy matter to us.
+              </Text>
+            </View>
           </View>
         }
       />
-
-      {/* Shopping cart modal */}
-      <Modal
-        visible={cartVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setCartVisible(false)}
-      >
-        <SafeAreaView style={styles.modalSafeArea}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Your Cart</Text>
-            <Pressable onPress={() => setCartVisible(false)}>
-              <Text style={styles.closeButton}>✕</Text>
-            </Pressable>
-          </View>
-
-          {!cartLoaded ? (
-            <ActivityIndicator
-              size="large"
-              color="#D63384"
-              style={styles.modalLoader}
-            />
-          ) : cart.length === 0 ? (
-            <View style={styles.emptyCart}>
-              <Text style={styles.emptyCartEmoji}>🛒</Text>
-              <Text style={styles.emptyCartTitle}>
-                Your cart is empty
-              </Text>
-              <Text style={styles.emptyCartText}>
-                Products add karo aur shopping continue karo.
-              </Text>
-              <Pressable
-                style={styles.primaryButton}
-                onPress={() => setCartVisible(false)}
-              >
-                <Text style={styles.primaryButtonText}>
-                  Continue Shopping
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
-            <>
-              <FlatList
-                data={cart}
-                keyExtractor={(item) => String(item.id)}
-                contentContainerStyle={styles.cartList}
-                renderItem={({ item }) => (
-                  <View style={styles.cartItem}>
-                    <View style={styles.cartItemInfo}>
-                      <Text style={styles.cartItemName}>
-                        {item.name}
-                      </Text>
-                      <Text style={styles.cartItemPrice}>
-                        {formatPrice(item.price)} each
-                      </Text>
-                      <Text style={styles.cartItemSubtotal}>
-                        Total: {formatPrice(item.price * item.quantity)}
-                      </Text>
-                    </View>
-
-                    <View style={styles.quantityControls}>
-                      <Pressable
-                        style={styles.quantityButton}
-                        onPress={() => changeQuantity(item.id, -1)}
-                      >
-                        <Text style={styles.quantityButtonText}>−</Text>
-                      </Pressable>
-
-                      <Text style={styles.quantityValue}>
-                        {item.quantity}
-                      </Text>
-
-                      <Pressable
-                        style={styles.quantityButton}
-                        onPress={() => changeQuantity(item.id, 1)}
-                      >
-                        <Text style={styles.quantityButtonText}>+</Text>
-                      </Pressable>
-                    </View>
-
-                    <Pressable
-                      onPress={() => removeFromCart(item.id)}
-                    >
-                      <Text style={styles.removeText}>Remove</Text>
-                    </Pressable>
-                  </View>
-                )}
-              />
-
-              <View style={styles.cartSummary}>
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Items</Text>
-                  <Text style={styles.summaryValue}>
-                    {cartCount}
-                  </Text>
-                </View>
-
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Subtotal</Text>
-                  <Text style={styles.summaryTotal}>
-                    {formatPrice(subtotal)}
-                  </Text>
-                </View>
-
-                <Text style={styles.summaryNote}>
-                  Delivery charges, if applicable, will be confirmed at checkout.
-                </Text>
-
-                <Pressable
-                  style={styles.primaryButton}
-                  onPress={() => void openCheckout()}
-                >
-                  <Text style={styles.primaryButtonText}>
-                    Proceed to Checkout
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={styles.clearButton}
-                  onPress={clearCart}
-                >
-                  <Text style={styles.clearButtonText}>
-                    Clear Cart
-                  </Text>
-                </Pressable>
-              </View>
-            </>
-          )}
-        </SafeAreaView>
-      </Modal>
-
-      {/* Checkout form */}
-      <Modal
-        visible={checkoutVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setCheckoutVisible(false)}
-      >
-        <SafeAreaView style={styles.modalSafeArea}>
-          <KeyboardAvoidingView
-            style={styles.flex}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-          >
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                Delivery Details
-              </Text>
-              <Pressable
-                onPress={() => {
-                  if (!submitting) {
-                    setCheckoutVisible(false);
-                  }
-                }}
-              >
-                <Text style={styles.closeButton}>✕</Text>
-              </Pressable>
-            </View>
-
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.checkoutContent}
-            >
-              <Text style={styles.checkoutIntro}>
-                Enter your details to continue with your order.
-              </Text>
-
-              {/* Saved addresses */}
-              <View style={styles.savedAddressHeader}>
-                <Text style={styles.savedAddressHeading}>
-                  📍 Saved Addresses
-                </Text>
-
-                <Pressable onPress={openAddressManager}>
-                  <Text style={styles.manageAddressText}>
-                    + Add / Manage
-                  </Text>
-                </Pressable>
-              </View>
-
-              {addressesLoading ? (
-                <View style={styles.addressLoading}>
-                  <ActivityIndicator size="small" color="#D63384" />
-                  <Text style={styles.addressLoadingText}>
-                    Loading saved addresses...
-                  </Text>
-                </View>
-              ) : savedAddresses.length > 0 ? (
-                <View style={styles.savedAddressList}>
-                  {savedAddresses.map((address) => {
-                    const selected =
-                      selectedAddressId === address.id;
-
-                    return (
-                      <Pressable
-                        key={address.id}
-                        style={[
-                          styles.savedAddressCard,
-                          selected && styles.savedAddressCardActive,
-                        ]}
-                        onPress={() => applySavedAddress(address)}
-                      >
-                        <View style={styles.savedAddressTop}>
-                          <Text style={styles.savedAddressName}>
-                            {address.full_name}
-                          </Text>
-
-                          <Text
-                            style={[
-                              styles.addressRadio,
-                              selected && styles.addressRadioActive,
-                            ]}
-                          >
-                            {selected ? "●" : "○"}
-                          </Text>
-                        </View>
-
-                        {address.isDefault && (
-                          <Text style={styles.defaultAddressBadge}>
-                            DEFAULT ADDRESS
-                          </Text>
-                        )}
-
-                        <Text style={styles.savedAddressDetails}>
-                          {address.address}
-                        </Text>
-                        <Text style={styles.savedAddressDetails}>
-                          {address.city}, {address.state} - {address.pincode}
-                        </Text>
-                        <Text style={styles.savedAddressPhone}>
-                          📞 {address.phone}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ) : (
-                <View style={styles.noSavedAddress}>
-                  <Text style={styles.noSavedAddressText}>
-                    Abhi koi saved address nahi hai. Aap neeche manually
-                    details enter kar sakte hain.
-                  </Text>
-
-                  <Pressable onPress={openAddressManager}>
-                    <Text style={styles.addFirstAddressText}>
-                      + Save a new address
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
-
-              <Text style={styles.fieldLabel}>Full name *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.full_name}
-                onChangeText={(value) =>
-                  updateForm("full_name", value)
-                }
-                placeholder="Enter your full name"
-                maxLength={150}
-                autoCapitalize="words"
-              />
-
-              <Text style={styles.fieldLabel}>Mobile number *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.phone}
-                onChangeText={(value) =>
-                  updateForm(
-                    "phone",
-                    value.replace(/\D/g, "").slice(0, 10)
-                  )
-                }
-                placeholder="10-digit mobile number"
-                keyboardType="phone-pad"
-                maxLength={10}
-              />
-
-              <Text style={styles.fieldLabel}>
-                Full delivery address *
-              </Text>
-              <TextInput
-                style={[styles.fieldInput, styles.multilineInput]}
-                value={form.address}
-                onChangeText={(value) =>
-                  updateForm("address", value)
-                }
-                placeholder="House number, street, area"
-                multiline
-                maxLength={255}
-              />
-
-              <Text style={styles.fieldLabel}>City *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.city}
-                onChangeText={(value) =>
-                  updateForm("city", value)
-                }
-                placeholder="City"
-                maxLength={100}
-              />
-
-              <Text style={styles.fieldLabel}>State *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.state}
-                onChangeText={(value) =>
-                  updateForm("state", value)
-                }
-                placeholder="State"
-                maxLength={100}
-              />
-
-              <Text style={styles.fieldLabel}>Pincode *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.pincode}
-                onChangeText={(value) =>
-                  updateForm(
-                    "pincode",
-                    value.replace(/\D/g, "").slice(0, 6)
-                  )
-                }
-                placeholder="6-digit pincode"
-                keyboardType="number-pad"
-                maxLength={6}
-              />
-
-              <Text style={styles.fieldLabel}>Payment method</Text>
-
-              <Pressable
-                style={[
-                  styles.paymentOption,
-                  paymentMethod === "COD" &&
-                    styles.paymentOptionActive,
-                ]}
-                onPress={() => setPaymentMethod("COD")}
-              >
-                <Text style={styles.paymentOptionText}>
-                  {paymentMethod === "COD" ? "◉" : "○"}  Cash on Delivery
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={[
-                  styles.paymentOption,
-                  paymentMethod === "UPI" &&
-                    styles.paymentOptionActive,
-                ]}
-                onPress={() => setPaymentMethod("UPI")}
-              >
-                <Text style={styles.paymentOptionText}>
-                  {paymentMethod === "UPI" ? "◉" : "○"}  UPI
-                </Text>
-              </Pressable>
-
-              <View style={styles.checkoutTotal}>
-                <Text style={styles.summaryLabel}>
-                  Order subtotal
-                </Text>
-                <Text style={styles.summaryTotal}>
-                  {formatPrice(subtotal)}
-                </Text>
-              </View>
-
-              <Pressable
-                style={[
-                  styles.primaryButton,
-                  submitting && styles.disabledButton,
-                ]}
-                disabled={submitting}
-                onPress={() => void handleContinueCheckout()}
-              >
-                <Text style={styles.primaryButtonText}>
-                  {submitting ? "Please wait..." : "Place Order"}
-                </Text>
-              </Pressable>
-
-              <Text style={styles.checkoutDisclaimer}>
-                Order submit hone par server stock aur price verify karega.
-                UPI payment gateway abhi connected nahi hai; UPI choose
-                karne se payment complete nahi hogi.
-              </Text>
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
-      </Modal>
     </View>
   );
 }
@@ -1909,10 +1439,38 @@ const styles = StyleSheet.create({
 
   footer: {
     alignItems: "center",
-    paddingVertical: 30,
+    paddingVertical: 24,
     borderTopWidth: 1,
     borderTopColor: "#F1E1E9",
     marginTop: 14,
+  },
+
+  footerNewsletterWrap: {
+    width: "100%",
+    marginBottom: 8,
+  },
+
+  footerLinksRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+    marginBottom: 16,
+  },
+
+  footerLinkPill: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#F3DFE9",
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+
+  footerLinkText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#9D174D",
   },
 
   footerTitle: {
@@ -1941,6 +1499,18 @@ const styles = StyleSheet.create({
     paddingVertical: 17,
     borderBottomWidth: 1,
     borderBottomColor: "#F0E1E9",
+  },
+
+  modalTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+
+  cartErrorBanner: {
+    marginHorizontal: 20,
+    marginTop: 10,
+    marginBottom: 2,
   },
 
   modalTitle: {
@@ -2300,5 +1870,569 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     marginTop: 14,
     textAlign: "center",
+  },
+
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  allCatsHeaderBtn: {
+    backgroundColor: "#FFF0F6",
+    borderWidth: 1,
+    borderColor: "#F3C6D9",
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+
+  allCatsHeaderText: {
+    color: "#B51D65",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+
+  searchWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    position: "relative",
+    marginBottom: 10,
+  },
+
+  searchInputFlex: {
+    flex: 1,
+    marginBottom: 0,
+    paddingRight: 40,
+  },
+
+  clearSearchBtn: {
+    position: "absolute",
+    right: 12,
+    padding: 6,
+  },
+
+  clearSearchBtnText: {
+    color: "#8A6D7E",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+
+  liveSuggestionBox: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: "#F0D8E4",
+    marginBottom: 14,
+    gap: 8,
+  },
+
+  liveSuggestionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  liveSuggestionMeta: {
+    fontSize: 12,
+    color: "#806676",
+  },
+
+  didYouMeanInline: {
+    fontSize: 12.5,
+    fontWeight: "800",
+    color: "#B51D65",
+  },
+
+  suggestionChipScroll: {
+    gap: 8,
+  },
+
+  suggestionMiniChip: {
+    backgroundColor: "#FFF0F6",
+    borderWidth: 1,
+    borderColor: "#F3C6D9",
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+
+  suggestionMiniChipText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#8E2958",
+  },
+
+  categoryHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 6,
+  },
+
+  seeAllCatsLink: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#B51D65",
+  },
+
+  catErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FEF2F2",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginVertical: 6,
+  },
+
+  catErrorText: {
+    color: "#B91C1C",
+    fontSize: 12,
+    flex: 1,
+  },
+
+  catRetryText: {
+    color: "#B91C1C",
+    fontSize: 12,
+    fontWeight: "800",
+    marginLeft: 10,
+  },
+
+  subcategoryRow: {
+    paddingVertical: 6,
+    gap: 8,
+    marginBottom: 4,
+  },
+
+  subcategoryChip: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E9D4E0",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+
+  subcategoryChipActive: {
+    backgroundColor: "#351B2A",
+    borderColor: "#351B2A",
+  },
+
+  subcategoryChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#513347",
+  },
+
+  subcategoryChipTextActive: {
+    color: "#FFFFFF",
+  },
+
+  cardDiscountBadge: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    backgroundColor: "#DC2626",
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+
+  cardDiscountText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "800",
+  },
+
+  cardPriceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 6,
+  },
+
+  cardOriginalPrice: {
+    fontSize: 12,
+    color: "#998692",
+    textDecorationLine: "line-through",
+    fontWeight: "600",
+  },
+
+  outOfStockLabel: {
+    color: "#B91C1C",
+  },
+
+  optionsButton: {
+    backgroundColor: "#0F5132",
+  },
+
+  emptyFilterBox: {
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 14,
+  },
+
+  resetFilterBtn: {
+    backgroundColor: "#D63384",
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+  },
+
+  resetFilterBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+
+  loadMoreBtn: {
+    marginTop: 8,
+    marginBottom: 14,
+    backgroundColor: "#FFF0F6",
+    borderWidth: 1,
+    borderColor: "#F3C6D9",
+    borderRadius: 14,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+
+  loadMoreBtnText: {
+    color: "#B51D65",
+    fontSize: 13.5,
+    fontWeight: "800",
+  },
+
+  cartItemVariant: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#B51D65",
+    marginTop: 2,
+  },
+
+  wishlistHeaderBtn: {
+    backgroundColor: "#FFF0F6",
+    borderWidth: 1,
+    borderColor: "#F3C6D9",
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+
+  wishlistHeaderText: {
+    color: "#D63384",
+    fontSize: 13,
+    fontWeight: "900",
+  },
+
+  notifHeaderBtn: {
+    backgroundColor: "#FFF0F6",
+    borderWidth: 1,
+    borderColor: "#F3C6D9",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 999,
+    position: "relative",
+  },
+
+  notifHeaderIcon: {
+    fontSize: 14,
+  },
+
+  notifBadge: {
+    position: "absolute",
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: "#D63384",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+
+  notifBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
+    fontWeight: "900",
+  },
+
+  cardWishlistBtn: {
+    position: "absolute",
+    top: 7,
+    right: 7,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#FFFFFFEB",
+    borderWidth: 1,
+    borderColor: "#EED6E2",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  cardWishlistBtnActive: {
+    backgroundColor: "#FFF0F6",
+    borderColor: "#D63384",
+  },
+
+  cardWishlistIcon: {
+    fontSize: 15,
+    color: "#8A6D7E",
+    lineHeight: 17,
+  },
+
+  cardWishlistIconActive: {
+    color: "#D63384",
+  },
+
+  activeFilterBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FFF0F6",
+    borderWidth: 1,
+    borderColor: "#FBCFE8",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+
+  activeFilterChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    flex: 1,
+  },
+
+  activeFilterChip: {
+    backgroundColor: "#BE185D",
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+
+  activeFilterText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+
+  activeFilterClear: {
+    color: "#9D174D",
+    fontSize: 12.5,
+    fontWeight: "900",
+    marginLeft: 10,
+  },
+
+  locationBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    backgroundColor: "#FFF0F6",
+    borderBottomWidth: 1,
+    borderBottomColor: "#F3D1E2",
+  },
+
+  locationBarLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    gap: 8,
+  },
+
+  locationBarPin: {
+    fontSize: 16,
+  },
+
+  locationBarTextWrap: {
+    flex: 1,
+  },
+
+  locationBarLabel: {
+    fontSize: 9.5,
+    fontWeight: "900",
+    color: "#9D174D",
+    letterSpacing: 0.7,
+  },
+
+  locationBarValue: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#351B2A",
+    marginTop: 1,
+  },
+
+  locationBarAction: {
+    fontSize: 12.5,
+    fontWeight: "900",
+    color: "#C21868",
+    marginLeft: 10,
+  },
+
+  checkoutPinBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FFF0F6",
+    borderWidth: 1,
+    borderColor: "#F3C6D9",
+    borderRadius: 13,
+    padding: 12,
+    marginTop: 12,
+    gap: 10,
+  },
+
+  checkoutPinInfo: {
+    flex: 1,
+  },
+
+  checkoutPinLabel: {
+    fontSize: 12.5,
+    fontWeight: "900",
+    color: "#351B2A",
+  },
+
+  checkoutPinCoords: {
+    fontSize: 11.5,
+    color: "#7A6170",
+    marginTop: 2,
+  },
+
+  checkoutPinBtn: {
+    backgroundColor: "#D63384",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+
+  checkoutPinBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  couponBox: {
+    marginTop: 18,
+    padding: 13,
+    backgroundColor: "#FDF2F8",
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: "#F472B6",
+    borderRadius: 13,
+  },
+
+  couponTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#A51655",
+    marginBottom: 8,
+  },
+
+  welcomeCouponPill: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#FBCFE8",
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 9,
+  },
+
+  welcomeCouponPillText: {
+    color: "#9D174D",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+
+  couponInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  couponInput: {
+    flex: 1,
+    marginTop: 0,
+    fontWeight: "800",
+    backgroundColor: "#FFFFFF",
+  },
+
+  couponApplyBtn: {
+    backgroundColor: "#A51655",
+    borderRadius: 11,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  couponApplyBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+
+  couponRemoveBtn: {
+    backgroundColor: "#FEE2E2",
+    borderWidth: 1,
+    borderColor: "#FCA5A5",
+    borderRadius: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  couponRemoveBtnText: {
+    color: "#B91C1C",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+
+  couponSuccessText: {
+    color: "#15803D",
+    fontSize: 12.5,
+    fontWeight: "700",
+    marginTop: 8,
+  },
+
+  couponErrorText: {
+    color: "#B91C1C",
+    fontSize: 12.5,
+    fontWeight: "700",
+    marginTop: 8,
+  },
+
+  checkoutSummaryBlock: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#F0E1E9",
+    gap: 8,
+  },
+
+  checkoutTotalTight: {
+    marginTop: 4,
+    paddingVertical: 10,
+  },
+
+  discountLabel: {
+    color: "#15803D",
+    fontWeight: "700",
+    fontSize: 13.5,
+  },
+
+  discountValue: {
+    color: "#15803D",
+    fontWeight: "900",
+    fontSize: 14.5,
   },
 });

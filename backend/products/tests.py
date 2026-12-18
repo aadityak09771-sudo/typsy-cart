@@ -417,6 +417,8 @@ class Stage4Migration0024SafetyTests(TransactionTestCase):
     def test_migration_0024_noop_reverse_and_forward_idempotency(self):
         executor = MigrationExecutor(connection)
         try:
+            executor.migrate([("products", "0023_searchsynonym")])
+            executor.loader.build_graph()
             executor.migrate([("products", "0024_seed_multilingual_synonyms")])
             onion = SearchSynonym.objects.get(canonical_term="onion")
             onion.aliases = f"{onion.aliases}, kanda_custom"

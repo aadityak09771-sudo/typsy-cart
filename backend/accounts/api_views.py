@@ -17,6 +17,15 @@ from .services.auth_security import (
     clear_login_security_state,
     record_login_failure,
 )
+from .services.otp_service import (
+    create_password_reset_token,
+    normalize_email,
+    request_otp,
+    resolve_or_create_customer_from_otp,
+    validate_customer_otp_username,
+    verify_and_apply_password_reset,
+    verify_otp_submission,
+)
 
 User = get_user_model()
 
@@ -201,6 +210,7 @@ class MyOrdersAPIView(APIView):
         orders = (
             Order.objects
             .filter(user=request.user)
+            .select_related("coupon", "delivery_assignment")
             .prefetch_related("items")
             .order_by("-created_at")
         )
@@ -213,16 +223,27 @@ class MyOrdersAPIView(APIView):
             for item in order.items.all():
                 items_data.append({
                     "product_name": item.product_name,
+                    "variant_name": item.variant_name,
                     "price": str(item.price),
                     "quantity": item.quantity,
                     "subtotal": str(item.price * item.quantity),
                 })
 
+            assignment = getattr(order, "delivery_assignment", None)
+            can_cancel = bool(
+                order.status in ("Pending", "Confirmed")
+                and (not assignment or assignment.status not in ("Out for Delivery", "Delivered"))
+            )
+
             order_data.append({
                 "id": order.id,
                 "total_amount": str(order.total_amount),
+                "discount_amount": str(order.discount_amount),
+                "coupon_code": order.coupon.code if order.coupon else "",
                 "status": order.status,
                 "payment_method": order.payment_method,
+                "payment_status": order.payment_status,
+                "razorpay_payment_id": order.razorpay_payment_id,
                 "created_at": order.created_at.isoformat(),
                 "full_name": order.full_name,
                 "phone": order.phone,
@@ -230,6 +251,9 @@ class MyOrdersAPIView(APIView):
                 "city": order.city,
                 "state": order.state,
                 "pincode": order.pincode,
+                "can_cancel": can_cancel,
+                "step_info": order.step_info,
+                "eta_display": order.eta_display,
                 "items": items_data,
             })
 
@@ -309,3 +333,201 @@ class PushDeviceAPIView(APIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+
+class SendOTPAPIView(APIView):
+    """Mobile DRF endpoint to send a 6-digit customer login/signup Email OTP."""
+
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"success": False, "message": "Invalid JSON payload.", "error": "Invalid JSON payload."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        email = normalize_email(request.data.get("email") or "")
+        username = str(
+            request.data.get("username")
+            or request.data.get("name")
+            or request.data.get("full_name")
+            or ""
+        ).strip()
+
+        if username:
+            ok_name, name_err, _ = validate_customer_otp_username(username, email)
+            if not ok_name:
+                return Response(
+                    {"success": False, "message": name_err, "error": name_err},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        success, message, extra = request_otp(email, "customer_login", request=request)
+        if not success:
+            err_status = (
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if ("cooldown_remaining" in extra or "Too many" in message)
+                else status.HTTP_400_BAD_REQUEST
+            )
+            return Response(
+                {"success": False, "message": message, "error": message, **extra},
+                status=err_status,
+            )
+
+        return Response(
+            {"success": True, "message": message, **extra},
+            status=status.HTTP_200_OK,
+        )
+
+
+class VerifyOTPAPIView(APIView):
+    """Mobile DRF endpoint to verify a customer Email OTP and return a DRF Token."""
+
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"success": False, "message": "Invalid JSON payload.", "error": "Invalid JSON payload."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        email = normalize_email(request.data.get("email") or "")
+        otp = str(request.data.get("otp") or "").strip()
+        submitted_username = str(
+            request.data.get("username")
+            or request.data.get("name")
+            or request.data.get("full_name")
+            or ""
+        ).strip()
+
+        if submitted_username:
+            ok_name, name_err, submitted_username = validate_customer_otp_username(submitted_username, email)
+            if not ok_name:
+                return Response(
+                    {"success": False, "message": name_err, "error": name_err},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        success, message, extra = verify_otp_submission(email, otp, "customer_login")
+        if not success:
+            return Response(
+                {"success": False, "message": message, "error": message, **extra},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user, is_new_user, err_msg, err_status = resolve_or_create_customer_from_otp(
+            email,
+            submitted_username=submitted_username,
+        )
+        if err_msg or user is None:
+            return Response(
+                {"success": False, "message": err_msg, "error": err_msg},
+                status=err_status,
+            )
+
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response(
+            {
+                "success": True,
+                "message": "Account created and verified successfully." if is_new_user else "Login successful.",
+                "token": token.key,
+                "is_new_user": is_new_user,
+                "user": {
+                    "id": user.id,
+                    "username": user.username,
+                    "email": user.email,
+                    "first_name": user.first_name,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ForgotPasswordSendOTPAPIView(APIView):
+    """POST /accounts/api/auth/forgot-password/send-otp/"""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        email = normalize_email(request.data.get("email", ""))
+        success, message, extra = request_otp(email, purpose="forgot_password", request=request)
+        if not success:
+            return Response(
+                {
+                    "success": False,
+                    "error": message,
+                    "message": message,
+                    "retry_after": extra.get("retry_after", 0),
+                },
+                status=extra.get("status_code", status.HTTP_400_BAD_REQUEST),
+            )
+        return Response(
+            {
+                "success": True,
+                "message": message,
+                "email": extra.get("email", email),
+                "cooldown": extra.get("cooldown", 60),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ForgotPasswordVerifyOTPAPIView(APIView):
+    """POST /accounts/api/auth/forgot-password/verify-otp/"""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        email = normalize_email(request.data.get("email", ""))
+        otp_code = str(request.data.get("otp", "") or request.data.get("otp_code", "")).strip()
+
+        if not email or not otp_code:
+            msg = "Both email and 6-digit verification code are required."
+            return Response({"success": False, "error": msg, "message": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        success, message, extra = verify_otp_submission(email, otp_code, purpose="forgot_password")
+        if not success:
+            return Response({"success": False, "error": message, "message": message}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = User.objects.filter(email__iexact=email).first()
+        if not user:
+            msg = "User account not found."
+            return Response({"success": False, "error": msg, "message": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        reset_token = create_password_reset_token(user.id, email, extra.get("otp_id", 0))
+        return Response(
+            {
+                "success": True,
+                "message": "Verification code verified. Enter your new password.",
+                "reset_token": reset_token,
+                "email": email,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ResetPasswordAPIView(APIView):
+    """POST /accounts/api/auth/reset-password/"""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        reset_token = str(request.data.get("reset_token", "")).strip()
+        new_password = str(request.data.get("new_password", "")).strip()
+        confirm_password = str(request.data.get("confirm_password", "")).strip()
+
+        success, message = verify_and_apply_password_reset(
+            reset_token, new_password, confirm_password
+        )
+        return Response(
+            {
+                "success": success,
+                "message": message if success else "",
+                "error": "" if success else message,
+            },
+            status=status.HTTP_200_OK if success else status.HTTP_400_BAD_REQUEST,
+        )

@@ -131,6 +131,28 @@ class Order(models.Model):
         choices=PAYMENT_CHOICES,
         default="COD",
     )
+    payment_status = models.CharField(
+        max_length=20,
+        default="Pending",
+        db_index=True,
+    )
+    razorpay_order_id = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_index=True,
+    )
+    razorpay_payment_id = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_index=True,
+    )
+    razorpay_signature = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
     delivery_address_ref = models.ForeignKey(
         "accounts.CustomerAddress",
         on_delete=models.SET_NULL,
@@ -643,3 +665,50 @@ class PortalNotification(models.Model):
 
     def __str__(self):
         return f"[{self.role}] {self.recipient} - {self.title}"
+
+
+class RazorpayPaymentIntent(models.Model):
+    STATUS_CHOICES = [
+        ("created", "Created"),
+        ("paid", "Paid"),
+        ("failed", "Failed"),
+        ("expired", "Expired"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="razorpay_intents",
+    )
+    razorpay_order_id = models.CharField(max_length=100, unique=True, db_index=True)
+    razorpay_payment_id = models.CharField(max_length=100, blank=True, default="")
+    amount_paise = models.PositiveIntegerField()
+    currency = models.CharField(max_length=10, default="INR")
+    subtotal = models.DecimalField(max_digits=10, decimal_places=2)
+    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    coupon_code = models.CharField(max_length=50, blank=True, default="")
+    delivery_payload = models.JSONField(default=dict)
+    items_payload = models.JSONField(default=list)
+    clear_user_cart = models.BooleanField(default=False)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="created", db_index=True)
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="razorpay_intents",
+    )
+    error_message = models.CharField(max_length=255, blank=True, default="")
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = "Razorpay Payment Intent"
+        verbose_name_plural = "Razorpay Payment Intents"
+
+    def __str__(self):
+        return f"Intent {self.razorpay_order_id} ({self.status})"

@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import logging
 from datetime import timedelta
@@ -22,6 +23,76 @@ User = get_user_model()
 def normalize_email(email: str) -> str:
     """Normalizes an email address consistently across the platform."""
     return str(email or "").strip().lower()
+
+
+def validate_customer_otp_username(username_input: str, email_input: str = "") -> tuple[bool, str, str]:
+    """
+    Validate an optional customer display name/username for OTP login/signup
+    and ensure it does not conflict with a different user's account.
+    """
+    username = str(username_input or "").strip()
+    if not username:
+        return True, "", ""
+
+    if not re.match(r"^[a-zA-Z0-9_.\s-]{2,40}$", username):
+        return (
+            False,
+            "Name/Username must be 2-40 characters containing only letters, numbers, spaces, underscores, dots, or hyphens.",
+            "",
+        )
+
+    clean_user = re.sub(r"[^\w.-]", "_", username)
+    email = normalize_email(email_input)
+    existing_with_username = User.objects.filter(username__iexact=clean_user).first()
+    if existing_with_username and email and existing_with_username.email.lower() != email:
+        return False, "This username is already taken. Please choose another username.", ""
+
+    return True, "", username
+
+
+def resolve_or_create_customer_from_otp(email_input: str, submitted_username: str = ""):
+    """
+    Resolve an existing customer account by normalized email or create a new
+    passwordless customer account once OTP verification succeeds.
+    Returns `(user, is_new_user, error_message, http_status)`.
+    """
+    email = normalize_email(email_input)
+    submitted_username = str(submitted_username or "").strip()
+    user = User.objects.filter(email__iexact=email).order_by("is_staff", "id").first()
+    is_new_user = False
+
+    if not user:
+        clean_base = re.sub(r"[^\w.-]", "_", (submitted_username or email.split("@")[0]).strip()) or "customer"
+        final_username = clean_base
+        counter = 1
+        while User.objects.filter(username__iexact=final_username).exists():
+            final_username = f"{clean_base}_{counter}"
+            counter += 1
+
+        user = User.objects.create_user(
+            username=final_username,
+            email=email,
+            first_name=(submitted_username or final_username).strip(),
+        )
+        user.set_unusable_password()
+        user.save()
+        is_new_user = True
+        return user, is_new_user, "", 200
+
+    if not user.is_active:
+        return None, False, "Customer account not found or deactivated.", 400
+
+    if user.is_staff or user.is_superuser:
+        return None, False, "Administrator accounts must use the Admin Portal at /admin/.", 403
+
+    if submitted_username:
+        clean_base = re.sub(r"[^\w.-]", "_", submitted_username)
+        if clean_base and not User.objects.filter(username__iexact=clean_base).exclude(pk=user.pk).exists():
+            user.username = clean_base
+        user.first_name = submitted_username
+        user.save(update_fields=["username", "first_name"])
+
+    return user, is_new_user, "", 200
 
 
 def get_client_ip(request) -> str | None:

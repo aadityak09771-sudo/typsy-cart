@@ -6,8 +6,9 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.csrf import csrf_exempt
@@ -18,11 +19,21 @@ from rest_framework.decorators import (
     authentication_classes,
     permission_classes,
 )
-from rest_framework.authentication import TokenAuthentication
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.permissions import AllowAny, IsAuthenticated
 
 from delivery.models import DeliveryAssignment, OrderStatusHistory
-from products.models import Product, Category, Subcategory, ProductVariant, ProductColour, ProductSize, ColorMaster
+from products.models import (
+    Product,
+    Category,
+    Subcategory,
+    ProductVariant,
+    ProductColour,
+    ProductSize,
+    ColorMaster,
+    optimize_image_url,
+    _resolve_media_or_url,
+)
 
 from .models import Cart, CartItem, Order, OrderItem, Coupon
 from .services import (
@@ -32,6 +43,7 @@ from .services import (
     parse_single_coupon_code,
     record_coupon_abuse_attempt,
     record_coupon_redemption,
+    sqlite_checkout_lock,
     sync_coupon_redemption_for_order_status,
     validate_and_calculate_coupon,
 )
@@ -178,160 +190,389 @@ def validate_mobile_order_items(raw_items):
 
 
 
+def _prefetched_colour_primary_image_url(colour, fallback_cover_url):
+    """Resolve primary colour image from prefetched `colour.images` without triggering SQL."""
+    imgs = sorted(
+        list(colour.images.all()),
+        key=lambda img: (not bool(img.is_primary), img.display_order or 0, img.id),
+    )
+    for img in imgs:
+        url = _resolve_media_or_url(img.image, img.image_url)
+        if url:
+            return url
+    return fallback_cover_url
+
+
+def _prefetched_variant_image_urls(variant, colour_img_map, cover_image_url):
+    """Build ordered variant gallery URLs from prefetched `variant.images` and fields without SQL."""
+    urls = []
+    seen = set()
+    has_primary = False
+
+    if getattr(variant, "pk", None):
+        raw_imgs = sorted(
+            list(variant.images.all()),
+            key=lambda item: (not bool(item.is_primary), item.display_order or 0, item.id),
+        )
+        for vimg in raw_imgs:
+            url = _resolve_media_or_url(vimg.image, vimg.image_url)
+            if url and url not in seen:
+                urls.append(url)
+                seen.add(url)
+                if vimg.is_primary:
+                    has_primary = True
+
+    own_url = _resolve_media_or_url(variant.image, variant.image_url)
+    if own_url and own_url not in seen:
+        if not has_primary:
+            urls.insert(0, own_url)
+        else:
+            urls.append(own_url)
+        seen.add(own_url)
+
+    if urls:
+        primary_url = urls[0]
+    elif variant.colour_id:
+        c_url = colour_img_map.get(variant.colour_id)
+        if c_url is None and variant.colour:
+            c_url = _prefetched_colour_primary_image_url(variant.colour, cover_image_url)
+            colour_img_map[variant.colour_id] = c_url
+        primary_url = optimize_image_url(c_url) if c_url else cover_image_url
+    else:
+        primary_url = cover_image_url
+
+    return primary_url, urls
+
+
+def _prefetched_product_gallery_urls(product, cover_url):
+    """Build ordered product gallery URLs from prefetched `product.gallery_images` without SQL."""
+    urls = []
+    seen = set()
+    has_primary = False
+
+    gallery = sorted(
+        list(product.gallery_images.all()),
+        key=lambda img: (not bool(img.is_primary), img.display_order or 0, img.id),
+    )
+    for gimg in gallery:
+        url = _resolve_media_or_url(gimg.image, gimg.image_url)
+        if url and url not in seen:
+            urls.append(url)
+            seen.add(url)
+            if gimg.is_primary:
+                has_primary = True
+
+    optimized_cover = optimize_image_url(cover_url) if cover_url else ""
+    if optimized_cover and optimized_cover not in seen:
+        if not has_primary:
+            urls.insert(0, optimized_cover)
+        else:
+            urls.append(optimized_cover)
+
+    if not urls:
+        urls.append("/static/home/images/tipsycart-logo.png")
+
+    return urls
+
+
+def _serialize_product_json(product):
+    """Serialize a Product using only prefetched relations (no per-product N+1 queries)."""
+    is_var = product.is_variable
+    cover_image_url = product.get_image_url()
+    base_price = product.price if product.price is not None else Decimal("0.00")
+    base_orig_price = product.original_price if product.original_price is not None else base_price
+    base_stock = int(product.stock or 0)
+
+    prefetched_sizes = getattr(product, "prefetched_active_sizes", None)
+    prefetched_colours = getattr(product, "prefetched_active_colours", None)
+    prefetched_variants = getattr(product, "prefetched_active_variants", None)
+
+    active_sizes = (
+        list(prefetched_sizes)
+        if prefetched_sizes is not None
+        else [s for s in product.sizes.all() if s.is_active]
+    ) if is_var else []
+    active_colours = (
+        list(prefetched_colours)
+        if prefetched_colours is not None
+        else [c for c in product.colours.all() if c.is_active]
+    ) if is_var else []
+    active_variants = (
+        list(prefetched_variants)
+        if prefetched_variants is not None
+        else [v for v in product.variants.all() if v.is_active]
+    ) if is_var else []
+
+    prod_sizes = [{"id": s.id, "name": s.name} for s in active_sizes]
+
+    # If variable product has active variants but no separate size objects,
+    # synthesize option choices from variant_name / title
+    if is_var and not prod_sizes and active_variants:
+        seen_opt_names = set()
+        for v in active_variants:
+            opt_title = v.variant_name or v.get_title()
+            if opt_title and opt_title not in seen_opt_names:
+                seen_opt_names.add(opt_title)
+                prod_sizes.append({
+                    "id": v.size_id or v.id,
+                    "name": opt_title,
+                })
+
+    colour_img_map = {}
+    colours_payload = []
+    for c in active_colours:
+        c_img_url = _prefetched_colour_primary_image_url(c, cover_image_url)
+        colour_img_map[c.id] = c_img_url
+        colours_payload.append({
+            "id": c.id,
+            "name": c.name,
+            "color_code": c.color_code or "#000000",
+            "image_url": c_img_url,
+        })
+
+    if is_var and active_variants:
+        var_prices = [v.price for v in active_variants if v.price is not None]
+        if var_prices:
+            min_price = min(var_prices)
+            max_price = max(var_prices)
+        else:
+            min_price = base_price
+            max_price = base_price
+        total_stock = sum(int(v.stock or 0) for v in active_variants)
+        price_range_display = (
+            f"₹{min_price}" if min_price == max_price else f"₹{min_price} – ₹{max_price}"
+        )
+    else:
+        min_price = base_price
+        max_price = base_price
+        total_stock = base_stock
+        price_range_display = f"₹{base_price}"
+
+    variants_payload = []
+    for v in active_variants:
+        v_img_url, v_images = _prefetched_variant_image_urls(
+            v, colour_img_map, cover_image_url
+        )
+        v_price = v.price if v.price is not None else base_price
+        v_orig = v.original_price if v.original_price is not None else v_price
+        v_stock = int(v.stock or 0)
+        v_disc_pct = v.discount_percentage if (v.price is not None and v.original_price) else 0
+        v_savings = v.savings_amount if (v.price is not None and v.original_price) else Decimal("0.00")
+
+        variants_payload.append({
+            "id": v.id,
+            "colour_id": v.colour_id,
+            "size_id": v.size_id or v.id,
+            "colour_name": v.colour.name if v.colour else "",
+            "size_name": v.size.name if v.size else (v.variant_name or v.get_title()),
+            "variant_name": v.variant_name or "",
+            "unit": v.unit or product.unit or "",
+            "unit_value": (
+                str(v.unit_value)
+                if v.unit_value is not None
+                else (str(product.unit_value) if product.unit_value is not None else "")
+            ),
+            "title": v.get_title(),
+            "sku": v.sku or "",
+            "price": str(v_price),
+            "original_price": str(v_orig),
+            "discount_percentage": v_disc_pct,
+            "savings_amount": str(v_savings),
+            "stock": v_stock,
+            "is_available": bool(v.is_active and v_stock > 0),
+            "image_url": v_img_url,
+            "images": v_images,
+        })
+
+    prod_disc_pct = product.discount_percentage if product.price is not None else 0
+    prod_savings = product.savings_amount if product.price is not None else Decimal("0.00")
+
+    return {
+        "id": product.id,
+        "product_number": product.product_number or "",
+        "product_type": product.product_type,
+        "is_variable": is_var,
+        "name": product.name,
+        "description": product.description or "",
+        "category": product.category or "",
+        "subcategory": product.subcategory or "",
+        "category_id": product.category_ref_id,
+        "category_slug": product.category_ref.slug if product.category_ref else "",
+        "subcategory_id": product.subcategory_ref_id,
+        "subcategory_slug": product.subcategory_ref.slug if product.subcategory_ref else "",
+        "brand": product.brand or "",
+        "image_url": cover_image_url,
+        "gallery_images": _prefetched_product_gallery_urls(product, cover_image_url),
+        "unit_type": product.unit_type,
+        "unit": product.unit or "",
+        "unit_value": str(product.unit_value) if product.unit_value is not None else "",
+        "pack_size": product.display_pack_label,
+        "pieces_count": product.pieces_count,
+        "unit_selector_label": product.unit_selector_label,
+        "price": str(min_price if is_var else base_price),
+        "original_price": str(base_orig_price),
+        "min_price": str(min_price),
+        "max_price": str(max_price),
+        "price_range_display": price_range_display,
+        "discount_enabled": bool(
+            product.discount_enabled or (base_orig_price and base_orig_price > base_price)
+        ),
+        "discount_type": product.discount_type or "percentage",
+        "discount_value": str(product.discount_value if product.discount_value is not None else Decimal("0.00")),
+        "discount_percentage": prod_disc_pct,
+        "savings_amount": str(prod_savings),
+        "is_featured": product.is_featured,
+        "is_available": total_stock > 0 and product.is_available if is_var else (product.is_available and base_stock > 0),
+        "stock": total_stock if is_var else base_stock,
+        "colours": colours_payload,
+        "sizes": prod_sizes,
+        "variants": variants_payload,
+    }
+
+
 # PUBLIC API: Active products for the mobile app.
 @require_GET
 def products_json(request):
+    items = []
+    pagination_meta = None
+
     try:
-        if not Product.objects.exists():
-            from django.core.management import call_command
+        base_qs = (
+            Product.objects.filter(
+                is_active=True,
+                approval_status="approved",
+            )
+            .select_related("category_ref", "subcategory_ref")
+            .prefetch_related(
+                "gallery_images",
+                Prefetch(
+                    "colours",
+                    queryset=ProductColour.objects.filter(is_active=True).prefetch_related("images"),
+                    to_attr="prefetched_active_colours",
+                ),
+                Prefetch(
+                    "sizes",
+                    queryset=ProductSize.objects.filter(is_active=True),
+                    to_attr="prefetched_active_sizes",
+                ),
+                Prefetch(
+                    "variants",
+                    queryset=ProductVariant.objects.filter(is_active=True)
+                    .select_related("colour", "size")
+                    .prefetch_related("images", "colour__images"),
+                    to_attr="prefetched_active_variants",
+                ),
+            )
+            .order_by("id")
+        )
+
+        page_param = request.GET.get("page")
+        limit_param = request.GET.get("limit")
+
+        if page_param is not None or limit_param is not None:
             try:
-                call_command("loaddata", "initial_products.json", verbosity=0)
-            except Exception as se:
-                logger.warning("Could not auto-seed initial products: %s", se)
-
-        if not Category.objects.filter(is_active=True).exists():
+                page_num = max(1, int(page_param or 1))
+            except (TypeError, ValueError):
+                page_num = 1
             try:
-                from sync_initial_data import run_sync
-                run_sync()
-            except Exception as se:
-                logger.warning("Could not sync categories: %s", se)
+                limit_num = min(200, max(1, int(limit_param or 20)))
+            except (TypeError, ValueError):
+                limit_num = 20
 
-        products = Product.objects.filter(
-            is_active=True,
-            approval_status="approved",
-        ).select_related("category_ref", "subcategory_ref").prefetch_related(
-            "gallery_images",
-            "colours",
-            "colours__images",
-            "sizes",
-            "variants",
-            "variants__colour",
-            "variants__size",
-            "variants__images",
-        ).order_by("id")
+            paginator = Paginator(base_qs, limit_num)
+            if paginator.count == 0:
+                _ensure_initial_catalog_seeded()
+                paginator = Paginator(base_qs, limit_num)
 
-        items = []
-        for product in products:
-            is_var = product.is_variable
+            if page_num <= paginator.num_pages:
+                page_obj = paginator.page(page_num)
+                products = list(page_obj.object_list)
+                has_next = page_obj.has_next()
+                has_previous = page_obj.has_previous()
+            else:
+                products = []
+                has_next = False
+                has_previous = paginator.num_pages > 0 and page_num > 1
 
-            prod_sizes = [
-                {
-                    "id": s.id,
-                    "name": s.name,
-                }
-                for s in product.sizes.all() if s.is_active
-            ] if is_var else []
-
-            active_variants = [v for v in product.variants.all() if v.is_active] if is_var else []
-
-            # If variable product has active variants but no separate size objects,
-            # synthesize option choices from variant_name / title
-            if is_var and not prod_sizes and active_variants:
-                seen_opt_names = set()
-                for v in active_variants:
-                    opt_title = v.variant_name or v.get_title()
-                    if opt_title and opt_title not in seen_opt_names:
-                        seen_opt_names.add(opt_title)
-                        prod_sizes.append({
-                            "id": v.size_id or v.id,
-                            "name": opt_title,
-                        })
-
-            p_data = {
-                "id": product.id,
-                "product_number": product.product_number or "",
-                "product_type": product.product_type,
-                "is_variable": is_var,
-                "name": product.name,
-                "description": product.description,
-                "category": product.category,
-                "subcategory": product.subcategory,
-                "category_id": product.category_ref_id,
-                "category_slug": product.category_ref.slug if product.category_ref else "",
-                "subcategory_id": product.subcategory_ref_id,
-                "subcategory_slug": product.subcategory_ref.slug if product.subcategory_ref else "",
-                "brand": product.brand,
-                "image_url": product.get_image_url(),
-                "gallery_images": [img["url"] for img in product.get_all_images()],
-                "unit_type": product.unit_type,
-                "unit": product.unit or "",
-                "unit_value": str(product.unit_value) if product.unit_value is not None else "",
-                "pack_size": product.display_pack_label,
-                "pieces_count": product.pieces_count,
-                "unit_selector_label": product.unit_selector_label,
-                "price": str(product.min_price if is_var else product.price),
-                "original_price": str(product.original_price or product.price),
-                "min_price": str(product.min_price),
-                "max_price": str(product.max_price),
-                "price_range_display": product.price_range_display,
-                "discount_enabled": bool(product.discount_enabled or (product.original_price and product.original_price > product.price)),
-                "discount_type": product.discount_type,
-                "discount_value": str(product.discount_value),
-                "discount_percentage": product.discount_percentage,
-                "savings_amount": str(product.savings_amount),
-                "is_featured": product.is_featured,
-                "is_available": product.total_stock > 0 and product.is_available if is_var else (product.is_available and product.stock > 0),
-                "stock": product.total_stock if is_var else product.stock,
-                "colours": [
-                    {
-                        "id": c.id,
-                        "name": c.name,
-                        "color_code": c.color_code,
-                        "image_url": c.get_primary_image_url(),
-                    }
-                    for c in product.colours.all() if c.is_active
-                ] if is_var else [],
-                "sizes": prod_sizes,
-                "variants": [
-                    {
-                        "id": v.id,
-                        "colour_id": v.colour_id,
-                        "size_id": v.size_id or v.id,
-                        "colour_name": v.colour.name if v.colour else "",
-                        "size_name": v.size.name if v.size else (v.variant_name or v.get_title()),
-                        "variant_name": v.variant_name or "",
-                        "unit": v.unit or product.unit or "",
-                        "unit_value": str(v.unit_value) if v.unit_value is not None else (str(product.unit_value) if product.unit_value is not None else ""),
-                        "title": v.get_title(),
-                        "sku": v.sku,
-                        "price": str(v.price),
-                        "original_price": str(v.original_price or v.price),
-                        "discount_percentage": v.discount_percentage,
-                        "savings_amount": str(v.savings_amount),
-                        "stock": v.stock,
-                        "is_available": v.is_in_stock,
-                        "image_url": v.get_image_url(),
-                        "images": [img["url"] for img in v.get_all_images()],
-                    }
-                    for v in active_variants
-                ] if is_var else [],
+            pagination_meta = {
+                "page": page_num,
+                "limit": limit_num,
+                "total": paginator.count,
+                "total_pages": paginator.num_pages,
+                "has_next": has_next,
+                "has_previous": has_previous,
             }
-            items.append(p_data)
+        else:
+            products = list(base_qs)
+            if not products:
+                if _ensure_initial_catalog_seeded():
+                    products = list(base_qs)
+
+        for product in products:
+            try:
+                items.append(_serialize_product_json(product))
+            except Exception as pe:
+                logger.exception(
+                    "Error serializing product id=%s in products_json: %s",
+                    getattr(product, "id", None),
+                    pe,
+                )
     except Exception as e:
         logger.exception("Error in products_json: %s", e)
         items = []
 
-    return JsonResponse({
-        "products": items
-    })
+    payload = {"products": items}
+    if pagination_meta is not None:
+        payload.update(pagination_meta)
+
+    return JsonResponse(payload)
+
+
+def _ensure_initial_catalog_seeded():
+    """Seed initial products/categories only when the database tables are empty."""
+    seeded = False
+    if not Product.objects.exists():
+        from django.core.management import call_command
+        try:
+            call_command("loaddata", "initial_products.json", verbosity=0)
+            seeded = True
+        except Exception as se:
+            logger.warning("Could not auto-seed initial products: %s", se)
+
+    if not Category.objects.exists():
+        try:
+            from sync_initial_data import run_sync
+            run_sync()
+            seeded = True
+        except Exception as se:
+            logger.warning("Could not sync categories: %s", se)
+    return seeded
 
 
 # PUBLIC API: Active categories & subcategories
 @require_GET
 def categories_json(request):
     try:
-        if not Category.objects.filter(is_active=True).exists():
+        cat_qs = (
+            Category.objects.filter(is_active=True)
+            .prefetch_related(
+                Prefetch(
+                    "subcategories",
+                    queryset=Subcategory.objects.filter(is_active=True).order_by("display_order", "name"),
+                    to_attr="active_subcategories",
+                )
+            )
+            .order_by("display_order", "name")
+        )
+        categories = list(cat_qs)
+        if not categories and not Category.objects.exists():
             try:
                 from sync_initial_data import run_sync
                 run_sync()
+                categories = list(cat_qs)
             except Exception as se:
                 logger.warning("Could not sync categories: %s", se)
 
-        categories = (
-            Category.objects.filter(is_active=True)
-            .prefetch_related("subcategories")
-            .order_by("display_order", "name")
-        )
         data = [
             {
                 "id": cat.id,
@@ -349,7 +590,7 @@ def categories_json(request):
                         "image_url": sub.get_image_url(),
                         "display_order": sub.display_order,
                     }
-                    for sub in cat.subcategories.filter(is_active=True).order_by("display_order", "name")
+                    for sub in getattr(cat, "active_subcategories", ())
                 ],
             }
             for cat in categories
@@ -361,9 +602,10 @@ def categories_json(request):
 
 
 
-# LOGIN REQUIRED: Customer's server-side cart.
-@login_required
-@require_GET
+# LOGIN REQUIRED: Customer's server-side cart (supports both Token and Session auth).
+@api_view(["GET"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
 def cart_json(request):
     cart = Cart.objects.filter(user=request.user).first()
     items = []
@@ -414,10 +656,11 @@ def cart_json(request):
     })
 
 
-@login_required
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
 def add_to_cart(request):
-    data = read_json_object(request)
+    data = request.data if isinstance(request.data, dict) else None
 
     if data is None:
         return JsonResponse(
@@ -461,7 +704,7 @@ def add_to_cart(request):
                         status=400,
                     )
                 try:
-                    variant = ProductVariant.objects.select_for_update().get(
+                    variant = ProductVariant.objects.order_by().select_for_update().get(
                         id=variant_id,
                         product=product,
                         is_active=True,
@@ -521,10 +764,11 @@ def add_to_cart(request):
     })
 
 
-@login_required
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
 def remove_from_cart(request):
-    data = read_json_object(request)
+    data = request.data if isinstance(request.data, dict) else None
 
     if data is None:
         return JsonResponse(
@@ -561,6 +805,7 @@ def remove_from_cart(request):
             user=request.user
         ).first()
 
+        rem_qty = 0
         if not cart:
             cart_count = 0
         else:
@@ -573,7 +818,6 @@ def remove_from_cart(request):
                 if not item:
                     item = cart.items.filter(product_id=product_id).first()
 
-            rem_qty = 0
             if item:
                 if item.quantity > 1:
                     item.quantity -= 1
@@ -595,8 +839,9 @@ def remove_from_cart(request):
     })
 
 
-@login_required
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
 def clear_cart(request):
     with transaction.atomic():
         cart = Cart.objects.select_for_update().filter(
@@ -614,13 +859,15 @@ def clear_cart(request):
 
 
 # PUBLIC / LOGGED-IN: Validate and apply coupon code (server-side price calculation)
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def apply_coupon(request):
     allowed, rl_error = check_coupon_rate_limit(request, user=request.user)
     if not allowed:
         return JsonResponse({"error": rl_error}, status=429)
 
-    data = read_json_object(request)
+    data = request.data if isinstance(request.data, dict) else None
     if data is None:
         return JsonResponse({"error": "Invalid JSON request."}, status=400)
 
@@ -771,7 +1018,7 @@ def place_order(request):
             return JsonResponse({"error": rl_error}, status=429)
 
     try:
-        with transaction.atomic():
+        with sqlite_checkout_lock(), transaction.atomic():
             cart = Cart.objects.select_for_update().filter(
                 user=request.user
             ).first()
@@ -1039,7 +1286,7 @@ def mobile_place_order(request):
             return JsonResponse({"error": rl_error}, status=429)
 
     try:
-        with transaction.atomic():
+        with sqlite_checkout_lock(), transaction.atomic():
             product_ids = sorted({item["product_id"] for item in requested_items})
             variant_ids = sorted({item["variant_id"] for item in requested_items if item["variant_id"]})
 
@@ -1154,6 +1401,23 @@ def mobile_place_order(request):
                     product.stock -= quantity
                     product.save(update_fields=["stock"])
 
+            OrderStatusHistory.objects.create(
+                order=order,
+                previous_status="",
+                new_status=order.status,
+                changed_by=request.user,
+                remarks="Order placed successfully by customer via mobile checkout.",
+            )
+
+            from orders.notifications import notify_low_stock_for_order, notify_order_placed
+
+            transaction.on_commit(
+                lambda o_id=order.pk: (
+                    notify_order_placed(Order.objects.prefetch_related("items").get(pk=o_id)),
+                    notify_low_stock_for_order(Order.objects.prefetch_related("items").get(pk=o_id)),
+                )
+            )
+
         return JsonResponse({
             "success": True,
             "message": "Your order has been received.",
@@ -1256,7 +1520,7 @@ def guest_place_order(request):
             return JsonResponse({"error": rl_error}, status=429)
 
     try:
-        with transaction.atomic():
+        with sqlite_checkout_lock(), transaction.atomic():
             product_ids = sorted({item["product_id"] for item in requested_items})
             variant_ids = sorted({item["variant_id"] for item in requested_items if item["variant_id"]})
 
@@ -1427,6 +1691,71 @@ def guest_place_order(request):
         )
 
 
+def _execute_customer_order_cancel(order, user):
+    """
+    Shared atomic customer order cancellation helper used by both web and mobile APIs.
+    Returns `(success, message, status_code)`.
+    """
+    if order.status not in ["Pending", "Confirmed"]:
+        return False, "Sorry! This order can no longer be cancelled.", 400
+
+    assignment = (
+        DeliveryAssignment.objects.select_for_update()
+        .filter(order=order)
+        .first()
+    )
+
+    if assignment and assignment.status in [
+        "Out for Delivery",
+        "Delivered",
+    ]:
+        return False, "This order is already out for delivery.", 400
+
+    old_status = order.status
+    order.status = "Cancelled"
+    order.save(update_fields=["status"])
+    sync_coupon_redemption_for_order_status(order, "Cancelled", previous_status=old_status)
+    OrderStatusHistory.objects.create(
+        order=order,
+        previous_status=old_status,
+        new_status="Cancelled",
+        changed_by=user,
+        remarks="Order cancelled by customer.",
+    )
+
+    from orders.notifications import notify_order_status_change
+
+    transaction.on_commit(
+        lambda o_id=order.pk, actor=order.full_name: notify_order_status_change(
+            Order.objects.get(pk=o_id),
+            "Cancelled",
+            actor_name=actor,
+        )
+    )
+
+    for item in order.items.all():
+        if item.variant_id:
+            ProductVariant.objects.filter(id=item.variant_id).update(
+                stock=F("stock") + item.quantity
+            )
+        else:
+            Product.objects.filter(
+                id=item.product_id
+            ).update(
+                stock=F("stock") + item.quantity
+            )
+
+    if assignment:
+        assignment.status = "Cancelled"
+        assignment.save(
+            update_fields=["status", "updated_at"]
+        )
+        from delivery.tracking_service import stop_location_sharing_if_idle
+        stop_location_sharing_if_idle(assignment.partner, clear_terminal_assignment=assignment)
+
+    return True, f"Order #{order.id} cancelled successfully. Stock restored.", 200
+
+
 @login_required
 @require_POST
 def cancel_order(request, order_id):
@@ -1436,78 +1765,42 @@ def cancel_order(request, order_id):
             id=order_id,
             user=request.user,
         )
+        ok, msg, _ = _execute_customer_order_cancel(order, request.user)
 
-        if order.status not in ["Pending", "Confirmed"]:
-            messages.error(
-                request,
-                "Sorry! This order can no longer be cancelled."
-            )
-            return redirect("dashboard")
-
-        assignment = (
-            DeliveryAssignment.objects.select_for_update()
-            .filter(order=order)
-            .first()
-        )
-
-        if assignment and assignment.status in [
-            "Out for Delivery",
-            "Delivered",
-        ]:
-            messages.error(
-                request,
-                "This order is already out for delivery."
-            )
-            return redirect("dashboard")
-
-        old_status = order.status
-        order.status = "Cancelled"
-        order.save(update_fields=["status"])
-        sync_coupon_redemption_for_order_status(order, "Cancelled", previous_status=old_status)
-        OrderStatusHistory.objects.create(
-            order=order,
-            previous_status=old_status,
-            new_status="Cancelled",
-            changed_by=request.user,
-            remarks="Order cancelled by customer.",
-        )
-
-        from orders.notifications import notify_order_status_change
-
-        transaction.on_commit(
-            lambda o_id=order.pk, actor=order.full_name: notify_order_status_change(
-                Order.objects.get(pk=o_id),
-                "Cancelled",
-                actor_name=actor,
-            )
-        )
-
-        for item in order.items.all():
-            if item.variant_id:
-                ProductVariant.objects.filter(id=item.variant_id).update(
-                    stock=F("stock") + item.quantity
-                )
-            else:
-                Product.objects.filter(
-                    id=item.product_id
-                ).update(
-                    stock=F("stock") + item.quantity
-                )
-
-        if assignment:
-            assignment.status = "Cancelled"
-            assignment.save(
-                update_fields=["status", "updated_at"]
-            )
-            from delivery.tracking_service import stop_location_sharing_if_idle
-            stop_location_sharing_if_idle(assignment.partner, clear_terminal_assignment=assignment)
-
-    messages.success(
-        request,
-        f"Order #{order.id} cancelled successfully. Stock restored."
-    )
+    if ok:
+        messages.success(request, msg)
+    else:
+        messages.error(request, msg)
 
     return redirect("dashboard")
+
+
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def cancel_order_api(request, order_id):
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .filter(id=order_id, user=request.user)
+            .first()
+        )
+        if not order:
+            return JsonResponse({"success": False, "error": "Order not found."}, status=404)
+
+        ok, msg, status_code = _execute_customer_order_cancel(order, request.user)
+        if not ok:
+            return JsonResponse({"success": False, "error": msg}, status=status_code)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "message": msg,
+            "order_id": order.id,
+            "status": order.status,
+        },
+        status=200,
+    )
 
 
 @require_GET
@@ -1533,7 +1826,20 @@ def search_autocomplete(request):
         results = []
         for p in products:
             is_var = p.is_variable
-            p_price = p.min_price if is_var else p.price
+            active_variants = [v for v in p.variants.all() if v.is_active] if is_var else []
+            if is_var and active_variants:
+                var_prices = [v.price for v in active_variants if v.price is not None]
+                min_price = min(var_prices) if var_prices else (p.price or Decimal("0.00"))
+                max_price = max(var_prices) if var_prices else (p.price or Decimal("0.00"))
+                p_price = min_price
+                price_range_display = (
+                    f"₹{min_price}" if min_price == max_price else f"₹{min_price} – ₹{max_price}"
+                )
+                total_stock = sum(int(v.stock or 0) for v in active_variants)
+            else:
+                p_price = p.price if p.price is not None else Decimal("0.00")
+                price_range_display = f"₹{p_price}"
+                total_stock = int(p.stock or 0)
 
             # Detect if query matched a specific colour
             matched_colour = None
@@ -1547,8 +1853,13 @@ def search_autocomplete(request):
                         matched_colour = c
                         break
 
+            cover_url = p.get_image_url()
             item_url = f"/product/{p.id}/?colour={quote(matched_colour.name)}" if matched_colour else f"/product/{p.id}/"
-            item_img = matched_colour.get_primary_image_url() if matched_colour else p.get_image_url()
+            item_img = (
+                _prefetched_colour_primary_image_url(matched_colour, cover_url)
+                if matched_colour
+                else cover_url
+            )
 
             results.append({
                 "id": p.id,
@@ -1559,14 +1870,14 @@ def search_autocomplete(request):
                 "pack_size": p.display_pack_label,
                 "price": str(p_price),
                 "original_price": str(p.original_price or p.price),
-                "price_range_display": p.price_range_display,
+                "price_range_display": price_range_display,
                 "discount_percentage": p.discount_percentage,
                 "is_variable": is_var,
                 "matched_colour_name": matched_colour.name if matched_colour else "",
-                "stock": p.total_stock if is_var else p.stock,
-                "is_available": p.is_available and (p.total_stock > 0 if is_var else p.stock > 0),
+                "stock": total_stock,
+                "is_available": p.is_available and total_stock > 0,
                 "image_url": item_img,
-                "gallery_images": [img["url"] for img in p.get_all_images()],
+                "gallery_images": _prefetched_product_gallery_urls(p, cover_url),
                 "unit_type": p.unit_type,
                 "unit": p.unit or "",
                 "unit_value": str(p.unit_value) if p.unit_value is not None else "",
