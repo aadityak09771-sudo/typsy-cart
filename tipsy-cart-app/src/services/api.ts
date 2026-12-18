@@ -228,6 +228,28 @@ export async function fetchCustomerProfile(
   return response.data;
 }
 
+export async function updateCustomerProfile(
+  payload: {
+    first_name?: string;
+    last_name?: string;
+    username?: string;
+  },
+  tokenOverride?: string
+): Promise<ProfileResponse> {
+  const response = await apiClient.patch<ProfileResponse>(
+    '/accounts/api/profile/',
+    payload,
+    tokenOverride
+      ? {
+          headers: {
+            Authorization: `Token ${tokenOverride}`,
+          },
+        }
+      : undefined
+  );
+  return response.data;
+}
+
 export async function logoutCustomer(tokenOverride?: string): Promise<void> {
   await apiClient.post(
     '/accounts/api/logout/',

@@ -110,10 +110,25 @@ export type HomepageDealProduct = {
   is_variable: boolean;
   selected_variant_id: number | '' | null;
   selected_variant_title: string;
+  colours: {
+    id: number;
+    name: string;
+    color_code: string;
+    image_url: string;
+  }[];
+  extra_colours_count: number;
   in_stock: boolean;
   image_url: string;
   gallery_images: string[];
   detail_url: string;
+};
+
+export type TopCategoryTabData = {
+  id: number;
+  name: string;
+  slug: string;
+  image_url: string;
+  products: HomepageDealProduct[];
 };
 
 export type TodaysDealsData = {
@@ -142,6 +157,7 @@ export type HomepagePayload = {
   store_setting: StoreSettingData | null;
   first_order_offer: FirstOrderOfferData | null;
   todays_deals: TodaysDealsData;
+  top_categories_tabs: TopCategoryTabData[];
 };
 
 type HomepageApiResponse = {
@@ -168,6 +184,7 @@ type HomepageApiResponse = {
     is_expired?: unknown;
     items?: unknown[];
   } | null;
+  top_categories_tabs?: unknown[];
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -278,6 +295,17 @@ function normalizeDealProduct(raw: unknown): HomepageDealProduct | null {
         .filter((url: string): url is string => Boolean(url))
     : [];
 
+  const colours = Array.isArray(raw.colours)
+    ? raw.colours
+        .filter((c: unknown): c is Record<string, unknown> => isRecord(c) && typeof c.name === 'string')
+        .map((c) => ({
+          id: Number(c.id) || 0,
+          name: String(c.name ?? ''),
+          color_code: String(c.color_code ?? '#000000'),
+          image_url: resolveMediaUrl(asMediaString(c.image_url)),
+        }))
+    : [];
+
   return {
     id,
     name: raw.name,
@@ -309,10 +337,34 @@ function normalizeDealProduct(raw: unknown): HomepageDealProduct | null {
         ? Number(raw.selected_variant_id)
         : null,
     selected_variant_title: String(raw.selected_variant_title ?? ''),
+    colours,
+    extra_colours_count: Math.max(0, Number(raw.extra_colours_count) || 0),
     in_stock: Boolean(raw.in_stock),
     image_url: resolveMediaUrl(asMediaString(raw.image_url)),
     gallery_images: gallery,
     detail_url: String(raw.detail_url ?? `/product/${id}/`),
+  };
+}
+
+function normalizeTopCategoryTab(raw: unknown): TopCategoryTabData | null {
+  if (!isRecord(raw) || typeof raw.name !== 'string') {
+    return null;
+  }
+  const id = Number(raw.id) || 0;
+  const products = Array.isArray(raw.products)
+    ? raw.products
+        .map((item: unknown) => normalizeDealProduct(item))
+        .filter((x: HomepageDealProduct | null): x is HomepageDealProduct => x !== null)
+    : [];
+  if (products.length === 0) {
+    return null;
+  }
+  return {
+    id,
+    name: raw.name,
+    slug: String(raw.slug ?? ''),
+    image_url: resolveMediaUrl(asMediaString(raw.image_url)),
+    products,
   };
 }
 
@@ -419,6 +471,13 @@ export async function fetchHomepageData(): Promise<HomepagePayload> {
             )
         : [],
     },
+    top_categories_tabs: Array.isArray(data.top_categories_tabs)
+      ? data.top_categories_tabs
+          .map((item: unknown) => normalizeTopCategoryTab(item))
+          .filter(
+            (x: TopCategoryTabData | null): x is TopCategoryTabData => x !== null
+          )
+      : [],
   };
 }
 

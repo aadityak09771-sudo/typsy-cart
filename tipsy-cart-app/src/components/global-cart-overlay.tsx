@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -136,6 +136,99 @@ export function GlobalCartOverlay() {
   const [couponInput, setCouponInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [selectedAddressId, setSelectedAddressId] = useState<number | null>(null);
+  const wasCheckoutOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!checkoutVisible) {
+      wasCheckoutOpenRef.current = false;
+      return;
+    }
+    if (wasCheckoutOpenRef.current) {
+      return;
+    }
+    wasCheckoutOpenRef.current = true;
+
+    const timer = setTimeout(() => {
+      if (selectedLocation) {
+        if (selectedLocation.address_id != null) {
+          const matched = addresses.find((item) => item.id === selectedLocation.address_id);
+          if (matched) {
+            setSelectedAddressId(matched.id);
+            const combined = matched.landmark
+              ? `${matched.address_line}, ${matched.landmark}`
+              : matched.address_line;
+            setForm({
+              full_name: matched.full_name,
+              phone: matched.phone.replace(/\D/g, '').slice(0, 10),
+              address: combined.slice(0, 255),
+              city: matched.city,
+              state: matched.state,
+              pincode: matched.pincode,
+            });
+            setCheckoutCoords({
+              latitude: matched.latitude ?? '',
+              longitude: matched.longitude ?? '',
+            });
+          } else {
+            setSelectedAddressId(selectedLocation.address_id);
+            setForm((current) => ({
+              full_name: selectedLocation.full_name || current.full_name,
+              phone: selectedLocation.phone
+                ? selectedLocation.phone.replace(/\D/g, '').slice(0, 10)
+                : current.phone,
+              address: selectedLocation.address_line || current.address,
+              city: selectedLocation.city || current.city || 'Kanpur',
+              state: selectedLocation.state || current.state || 'Uttar Pradesh',
+              pincode: selectedLocation.pincode || current.pincode,
+            }));
+            setCheckoutCoords({
+              latitude: selectedLocation.latitude || '',
+              longitude: selectedLocation.longitude || '',
+            });
+          }
+        } else {
+          setSelectedAddressId(null);
+          setForm((current) => ({
+            full_name: selectedLocation.full_name || current.full_name,
+            phone: selectedLocation.phone
+              ? selectedLocation.phone.replace(/\D/g, '').slice(0, 10)
+              : current.phone,
+            address: selectedLocation.address_line || current.address,
+            city: selectedLocation.city || current.city || 'Kanpur',
+            state: selectedLocation.state || current.state || 'Uttar Pradesh',
+            pincode: selectedLocation.pincode || current.pincode,
+          }));
+          setCheckoutCoords({
+            latitude: selectedLocation.latitude || '',
+            longitude: selectedLocation.longitude || '',
+          });
+        }
+      } else if (addresses.length > 0) {
+        const defaultAddress = addresses.find((item) => item.is_default) ?? addresses[0];
+        if (defaultAddress) {
+          setSelectedAddressId(defaultAddress.id);
+          const combined = defaultAddress.landmark
+            ? `${defaultAddress.address_line}, ${defaultAddress.landmark}`
+            : defaultAddress.address_line;
+          setForm({
+            full_name: defaultAddress.full_name,
+            phone: defaultAddress.phone.replace(/\D/g, '').slice(0, 10),
+            address: combined.slice(0, 255),
+            city: defaultAddress.city,
+            state: defaultAddress.state,
+            pincode: defaultAddress.pincode,
+          });
+          setCheckoutCoords({
+            latitude: defaultAddress.latitude ?? '',
+            longitude: defaultAddress.longitude ?? '',
+          });
+        }
+      }
+      void refreshAddresses();
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [checkoutVisible, selectedLocation, addresses, refreshAddresses]);
 
   function updateForm(field: keyof CheckoutForm, value: string) {
     setForm((current) => ({ ...current, [field]: value }));

@@ -304,6 +304,35 @@ export async function reverseGeocodeLocation(
   return response.data;
 }
 
+export const STORE_COORDS = {
+  latitude: 26.483057,
+  longitude: 80.288212,
+  name: 'TipsyCart Store (Geeta Nagar)',
+  radiusKm: 10.0,
+} as const;
+
+export function calculateDistanceKmToStore(
+  latitude?: string | number | null,
+  longitude?: string | number | null
+): number | null {
+  if (!hasValidCoords(latitude, longitude)) {
+    return null;
+  }
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat - STORE_COORDS.latitude);
+  const dLng = toRad(lng - STORE_COORDS.longitude);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(STORE_COORDS.latitude)) *
+      Math.cos(toRad(lat)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const distKm = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(distKm * 100) / 100;
+}
+
 export function formatCoordFixed(value: unknown): string {
   if (value === null || value === undefined || value === '') {
     return '';
@@ -350,6 +379,7 @@ export async function tryGetCurrentCoordinates(): Promise<{
   latitude: string;
   longitude: string;
   accuracyMeters: number | null;
+  isLowAccuracy: boolean;
 }> {
   let explicitError: Error | null = null;
 
@@ -357,7 +387,7 @@ export async function tryGetCurrentCoordinates(): Promise<{
     const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
     if (!servicesEnabled) {
       explicitError = new Error(
-        'Device GPS / Location services off hain. Please turn on Location or select a Kanpur area below.'
+        'Device Location / GPS services are off. Turn on High-Accuracy Location in Android Settings or adjust the map pin below.'
       );
       throw explicitError;
     }
@@ -366,37 +396,42 @@ export async function tryGetCurrentCoordinates(): Promise<{
     if (permission.status !== 'granted') {
       explicitError = new Error(
         permission.canAskAgain
-          ? 'Location permission denied. GPS ke liye allow karein ya Kanpur area select karein.'
-          : 'Location permission Settings se disabled hai. Allow karein ya manually Kanpur area choose karein.'
+          ? 'Location permission denied. Please allow Precise Location access or select your pin on the map.'
+          : 'Location permission is disabled in App Settings. Enable Precise Location in Android Settings or choose your pin manually.'
       );
       throw explicitError;
     }
 
-    let position: Location.LocationObject | null = null;
-    try {
-      position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-        mayShowUserSettingsDialog: true,
-      });
-    } catch (primaryErr) {
-      position = await Location.getLastKnownPositionAsync({
-        maxAge: 120000,
-        requiredAccuracy: 500,
-      }).catch(() => null);
+    const gpsPromise = Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Highest,
+      mayShowUserSettingsDialog: true,
+    });
 
-      if (!position) {
-        throw primaryErr;
-      }
-    }
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(
+        () =>
+          reject(
+            new Error(
+              'GPS lock timed out. Move near a window or open sky, or pin your location directly on the map below.'
+            )
+          ),
+        18000
+      )
+    );
+
+    const position = await Promise.race([gpsPromise, timeoutPromise]);
+
+    const accuracyMeters =
+      typeof position.coords.accuracy === 'number' &&
+      Number.isFinite(position.coords.accuracy)
+        ? Math.round(position.coords.accuracy)
+        : null;
 
     return {
       latitude: position.coords.latitude.toFixed(6),
       longitude: position.coords.longitude.toFixed(6),
-      accuracyMeters:
-        typeof position.coords.accuracy === 'number' &&
-        Number.isFinite(position.coords.accuracy)
-          ? Math.round(position.coords.accuracy)
-          : null,
+      accuracyMeters,
+      isLowAccuracy: accuracyMeters !== null && accuracyMeters > 150,
     };
   } catch (expoErr) {
     if (explicitError) {
@@ -409,31 +444,33 @@ export async function tryGetCurrentCoordinates(): Promise<{
       return new Promise((resolve, reject) => {
         geo.getCurrentPosition!(
           (pos) => {
+            const accuracyMeters =
+              typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
+                ? Math.round(pos.coords.accuracy)
+                : null;
             resolve({
               latitude: pos.coords.latitude.toFixed(6),
               longitude: pos.coords.longitude.toFixed(6),
-              accuracyMeters:
-                typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
-                  ? Math.round(pos.coords.accuracy)
-                  : null,
+              accuracyMeters,
+              isLowAccuracy: accuracyMeters !== null && accuracyMeters > 150,
             });
           },
           (err) => {
             if (err?.code === 1) {
-              reject(new Error('Location permission denied. Area select karein ya coordinates enter karein.'));
+              reject(new Error('Location permission denied. Allow location access or pin your location on the map.'));
               return;
             }
             if (err?.code === 2) {
-              reject(new Error('Device location unavailable hai. Kanpur area select karein.'));
+              reject(new Error('Device location is unavailable right now. Use the map pin or select a Kanpur area.'));
               return;
             }
             if (err?.code === 3) {
-              reject(new Error('GPS request timed out. Dobara try karein ya Kanpur area choose karein.'));
+              reject(new Error('GPS request timed out. Move to an open area or pin your location on the map.'));
               return;
             }
-            reject(new Error(err?.message || 'GPS location detect nahi ho payi.'));
+            reject(new Error(err?.message || 'Could not detect GPS location.'));
           },
-          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
         );
       });
     }
@@ -442,7 +479,50 @@ export async function tryGetCurrentCoordinates(): Promise<{
       throw expoErr;
     }
     throw new Error(
-      'GPS location detect nahi ho payi. Neeche Kanpur area select karein ya coordinates enter karein.'
+      'Unable to detect device GPS location. Adjust your pin on the map or choose a Kanpur area below.'
     );
+  }
+}
+
+/**
+ * On-device fallback reverse geocoder used ONLY when server reverse geocoding is unreachable.
+ * Never fabricates a PIN code if the OS geocoder does not return one.
+ */
+export async function tryDeviceReverseGeocode(
+  latitude: number | string,
+  longitude: number | string
+): Promise<ReverseGeocodeAddress | null> {
+  try {
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return null;
+    }
+    const results = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+    if (!results || results.length === 0) {
+      return null;
+    }
+    const r = results[0];
+    const streetParts = [r.streetNumber, r.street, r.name, r.district]
+      .map((s) => (s ? String(s).trim() : ''))
+      .filter((s, i, arr) => Boolean(s) && arr.indexOf(s) === i);
+    const locality = (r.district || r.subregion || r.street || '').trim();
+    const city = (r.city || r.subregion || '').trim();
+    const state = (r.region || '').trim();
+    const cleanPin = (r.postalCode || '').replace(/\D/g, '');
+    const pincode = cleanPin.length === 6 ? cleanPin : '';
+    const summaryParts = [locality, city, state]
+      .filter((s, i, arr) => Boolean(s) && arr.indexOf(s) === i);
+    const summary = summaryParts.join(', ') + (pincode ? ` - ${pincode}` : '');
+    return {
+      display_name: summary || streetParts.join(', '),
+      address_line: streetParts.join(', ').slice(0, 220),
+      locality,
+      city,
+      state,
+      pincode,
+    };
+  } catch {
+    return null;
   }
 }

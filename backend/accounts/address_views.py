@@ -15,6 +15,22 @@ from rest_framework.views import APIView
 from accounts.models import CustomerAddress, validate_lat_lng_pair
 
 
+def _format_location_display(address_line: str, city: str, pincode: str) -> str:
+    clean_city = (city or "Kanpur").strip()
+    clean_pin = (pincode or "").strip()
+    first_seg = ""
+    for raw_part in (address_line or "").split(","):
+        candidate = raw_part.strip()
+        if candidate and candidate.lower() != clean_city.lower():
+            first_seg = candidate[:28]
+            break
+    if first_seg and clean_pin:
+        return f"{first_seg}, {clean_pin}"
+    if first_seg:
+        return f"{first_seg}, {clean_city}"
+    return f"{clean_city} {clean_pin}".strip() if clean_pin else clean_city
+
+
 def serialize_address(addr: CustomerAddress) -> dict:
     return {
         "id": addr.id,
@@ -200,7 +216,7 @@ def select_delivery_location(request):
             "latitude": str(addr.latitude) if addr.latitude is not None else "",
             "longitude": str(addr.longitude) if addr.longitude is not None else "",
             "distance_km": dist_km,
-            "display": f"{addr.city} {addr.pincode}".strip(),
+            "display": _format_location_display(addr.address_line, addr.city, addr.pincode),
         }
         raw_request.session["tipsycart_delivery_location"] = loc_payload
         return JsonResponse({"success": True, "serviceable": True, "distance_km": dist_km, "location": loc_payload})
@@ -237,7 +253,11 @@ def select_delivery_location(request):
         "latitude": str(lat) if lat is not None else "",
         "longitude": str(lng) if lng is not None else "",
         "distance_km": dist_km,
-        "display": f"{city} {pincode}".strip() if pincode else city,
+        "display": _format_location_display(
+            str(data.get("address_line") or "").strip(),
+            city,
+            pincode,
+        ),
     }
     raw_request.session["tipsycart_delivery_location"] = loc_payload
     return JsonResponse({"success": True, "serviceable": True, "distance_km": dist_km, "location": loc_payload})
@@ -264,7 +284,7 @@ def reverse_geocode_location(request):
     if lat is None or lng is None:
         return JsonResponse({"success": False, "error": "Both lat and lng are required."}, status=400)
 
-    cache_key = f"tc_revgeo_{round(float(lat), 4)}_{round(float(lng), 4)}"
+    cache_key = f"tc_revgeo_v2_{round(float(lat), 5)}_{round(float(lng), 5)}"
     cached = cache.get(cache_key)
     if cached is not None:
         return JsonResponse(cached)
@@ -314,15 +334,15 @@ def reverse_geocode_location(request):
         else:
             resp = requests.get(
                 "https://nominatim.openstreetmap.org/reverse",
-                params={"lat": str(lat), "lon": str(lng), "format": "jsonv2", "addressdetails": 1},
+                params={"lat": str(lat), "lon": str(lng), "format": "jsonv2", "addressdetails": 1, "zoom": 18},
                 headers={"User-Agent": user_agent, "Accept-Language": "en"},
-                timeout=4,
+                timeout=5,
             )
             if resp.ok:
                 j = resp.json()
                 addr = j.get("address") or {}
                 parsed = _extract_geo_fields(j.get("display_name", ""), addr)
-                available = True
+                available = bool(parsed.get("city") or parsed.get("locality") or parsed.get("address_line") or parsed.get("pincode"))
     except Exception:
         available = False
 
@@ -332,7 +352,8 @@ def reverse_geocode_location(request):
         "provider": provider,
         "address": parsed,
     }
-    cache.set(cache_key, payload, timeout=86400 if available else 300)
+    if available:
+        cache.set(cache_key, payload, timeout=86400)
     return JsonResponse(payload)
 
 
@@ -342,26 +363,28 @@ def _extract_geo_fields(display_name: str, addr: dict) -> dict:
         or addr.get("suburb")
         or addr.get("residential")
         or addr.get("quarter")
+        or addr.get("hamlet")
         or addr.get("road")
         or ""
     )
-    area = (
+    raw_area = (
         addr.get("suburb")
-        or addr.get("city_district")
-        or addr.get("county")
         or addr.get("town")
+        or addr.get("city_district")
         or ""
     )
-    if area and area.lower() == locality.lower():
-        area = ""
+    city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district") or ""
+    area = ""
+    if raw_area and raw_area.lower() != locality.lower() and raw_area.lower() != city.lower():
+        if "district" not in raw_area.lower():
+            area = raw_area
     road = addr.get("road") or ""
     house = addr.get("house_number") or ""
     parts = [p for p in (house, road, locality, area) if p]
     dedup_parts = list(dict.fromkeys(parts))
-    city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district") or ""
     state = addr.get("state") or ""
     raw_pin = re.sub(r"\D", "", str(addr.get("postcode") or ""))
-    pincode = raw_pin[:6] if len(raw_pin) >= 6 else ""
+    pincode = raw_pin if len(raw_pin) == 6 else ""
     readable_parts = list(dict.fromkeys(p for p in (locality, area, city, state) if p))
     readable = ", ".join(readable_parts)
     if pincode and readable:

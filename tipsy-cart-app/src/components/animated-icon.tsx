@@ -33,7 +33,15 @@ export function AnimatedSplashOverlay() {
     },
   });
 
-  const image = <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />;
+  const image = (
+    <View style={styles.brandSplashBox}>
+      <Image
+        style={styles.image}
+        source={require('@/assets/images/tipsycart-logo.png')}
+        contentFit="contain"
+      />
+    </View>
+  );
 
   return animate ? (
     <Animated.View
@@ -104,7 +112,11 @@ export function AnimatedIcon() {
 
       <Animated.View entering={keyframe.duration(DURATION)} style={styles.background} />
       <Animated.View style={styles.imageContainer} entering={logoKeyframe.duration(DURATION)}>
-        <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />
+        <Image
+          style={styles.image}
+          source={require('@/assets/images/tipsycart-logo.png')}
+          contentFit="contain"
+        />
       </Animated.View>
     </View>
   );
@@ -127,20 +139,34 @@ const styles = StyleSheet.create({
     height: 128,
     zIndex: 100,
   },
+  brandSplashBox: {
+    width: 112,
+    height: 112,
+    borderRadius: 28,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#FBCFE8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#BE185D',
+    shadowOpacity: 0.14,
+    shadowRadius: 16,
+    elevation: 4,
+  },
   image: {
-    width: 76,
-    height: 71,
+    width: 84,
+    height: 84,
   },
   background: {
     borderRadius: 40,
-    experimental_backgroundImage: `linear-gradient(180deg, #3C9FFE, #0274DF)`,
+    experimental_backgroundImage: `linear-gradient(180deg, #FDF2F8, #FBCFE8)`,
     width: 128,
     height: 128,
     position: 'absolute',
   },
   splashOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#208AEF',
+    backgroundColor: '#FFF7FA',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1000,

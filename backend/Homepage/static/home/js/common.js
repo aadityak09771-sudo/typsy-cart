@@ -1276,6 +1276,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const locResolvedText = document.getElementById("tc-loc-resolved-text");
     const locConfirmBox = document.getElementById("tc-loc-confirm-box");
     const locConfirmSummary = document.getElementById("tc-loc-confirm-summary");
+    const locConfirmCityInput = document.getElementById("tc-loc-confirm-city");
+    const locConfirmPinInput = document.getElementById("tc-loc-confirm-pincode");
+    const locConfirmAddrInput = document.getElementById("tc-loc-confirm-address");
     const locConfirmBack = document.getElementById("tc-loc-confirm-back");
     const locConfirmSave = document.getElementById("tc-loc-confirm-save");
     const locFormActions = document.getElementById("tc-loc-form-actions");
@@ -1285,6 +1288,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const STORE_KANPUR_LAT = 26.483057;
     const STORE_KANPUR_LNG = 80.288212;
+    const DELIVERY_RADIUS_KM = 10.0;
+
+    function calcDistanceKmToStore(lat, lng) {
+        const numLat = Number(lat);
+        const numLng = Number(lng);
+        if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return null;
+        const toRad = (deg) => (deg * Math.PI) / 180;
+        const dLat = toRad(numLat - STORE_KANPUR_LAT);
+        const dLng = toRad(numLng - STORE_KANPUR_LNG);
+        const a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(STORE_KANPUR_LAT)) *
+                Math.cos(toRad(numLat)) *
+                Math.sin(dLng / 2) *
+                Math.sin(dLng / 2);
+        return Math.round(6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 100) / 100;
+    }
     let locMap = null;
     let storeMarker = null;
     let locMarker = null;
@@ -1351,7 +1371,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 readable += ` - ${addr.pincode}`;
             }
             const finalText = readable || addr.display_name || "";
-            if (data.available && (finalText || addr.address_line)) {
+            if (data.available && (finalText || addr.address_line || addr.pincode)) {
                 if (locResolvedBox && locResolvedText) {
                     locResolvedText.textContent = finalText || addr.address_line;
                     locResolvedBox.style.display = "block";
@@ -1359,15 +1379,20 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (locCityInput && addr.city && (overwriteFields || !locCityInput.value.trim())) {
                     locCityInput.value = addr.city;
                 }
-                if (locPinInput && addr.pincode && (overwriteFields || !locPinInput.value.trim())) {
-                    locPinInput.value = addr.pincode;
+                if (locPinInput && (overwriteFields || !locPinInput.value.trim())) {
+                    locPinInput.value = addr.pincode || "";
                 }
-                if (locAddrInput && addr.address_line && (overwriteFields || !locAddrInput.value.trim())) {
-                    locAddrInput.value = addr.address_line;
+                if (locAddrInput && (overwriteFields || !locAddrInput.value.trim())) {
+                    locAddrInput.value = addr.address_line || "";
                 }
-            } else if (locResolvedBox && locResolvedText) {
-                locResolvedText.textContent = "Coordinates pinned — address details unavailable, please fill in below.";
-                locResolvedBox.style.display = "block";
+            } else {
+                if (overwriteFields && locPinInput) {
+                    locPinInput.value = "";
+                }
+                if (locResolvedBox && locResolvedText) {
+                    locResolvedText.textContent = "Coordinates pinned — address/PIN unavailable, please enter below.";
+                    locResolvedBox.style.display = "block";
+                }
             }
         } catch (err) {
             console.warn("Reverse geocode fallback:", err);
@@ -1585,33 +1610,63 @@ document.addEventListener("DOMContentLoaded", () => {
             const skipPaths = ["/accounts/", "/admin/", "/delivery/", "/staff/"];
             if (skipPaths.some(prefix => path.startsWith(prefix))) return;
 
-            const hasServerPin = Boolean(window.TIPSYCART_SELECTED_LOCATION && window.TIPSYCART_SELECTED_LOCATION.pincode);
+            const serverLoc = window.TIPSYCART_SELECTED_LOCATION || {};
+            const hasServerCoords = Boolean(
+                serverLoc.latitude &&
+                serverLoc.longitude &&
+                Number.isFinite(Number(serverLoc.latitude)) &&
+                Number.isFinite(Number(serverLoc.longitude))
+            );
             const savedLoc = getSavedLocalLocation();
-            if (savedLoc && !hasServerPin) {
-                if (locLabelSpan && savedLoc.display) {
-                    locLabelSpan.textContent = savedLoc.display;
-                }
-                if (locLatInput && savedLoc.latitude) locLatInput.value = String(savedLoc.latitude);
-                if (locLngInput && savedLoc.longitude) locLngInput.value = String(savedLoc.longitude);
-                if (locCityInput && savedLoc.city) locCityInput.value = savedLoc.city;
-                if (locPinInput && savedLoc.pincode) locPinInput.value = savedLoc.pincode;
-                if (locAddrInput && savedLoc.address_line) locAddrInput.value = savedLoc.address_line;
-                fetch("/api/location/select/", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-CSRFToken": getCookieValue("csrftoken"),
-                    },
-                    body: JSON.stringify({
-                        city: savedLoc.city || "Kanpur",
-                        state: savedLoc.state || "Uttar Pradesh",
-                        pincode: savedLoc.pincode || "",
-                        address_line: savedLoc.address_line || "",
-                        latitude: savedLoc.latitude,
-                        longitude: savedLoc.longitude,
-                    }),
-                }).catch(() => {});
+
+            if (hasServerCoords) {
+                markLocationSelectedLocally(serverLoc);
                 return;
+            }
+
+            if (savedLoc) {
+                const distKm = calcDistanceKmToStore(savedLoc.latitude, savedLoc.longitude);
+                if (distKm !== null && distKm > DELIVERY_RADIUS_KM) {
+                    try { localStorage.removeItem(FIRST_VISIT_LOC_KEY); } catch (e) {}
+                } else {
+                    if (locLabelSpan && savedLoc.display) {
+                        locLabelSpan.textContent = savedLoc.display;
+                    }
+                    if (locLatInput && savedLoc.latitude) locLatInput.value = String(savedLoc.latitude);
+                    if (locLngInput && savedLoc.longitude) locLngInput.value = String(savedLoc.longitude);
+                    if (locCityInput && savedLoc.city) locCityInput.value = savedLoc.city;
+                    if (locPinInput && savedLoc.pincode) locPinInput.value = savedLoc.pincode;
+                    if (locAddrInput && savedLoc.address_line) locAddrInput.value = savedLoc.address_line;
+                    fetch("/api/location/select/", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "X-CSRFToken": getCookieValue("csrftoken"),
+                        },
+                        body: JSON.stringify({
+                            city: savedLoc.city || "Kanpur",
+                            state: savedLoc.state || "Uttar Pradesh",
+                            pincode: savedLoc.pincode || "",
+                            address_line: savedLoc.address_line || "",
+                            latitude: savedLoc.latitude,
+                            longitude: savedLoc.longitude,
+                        }),
+                    })
+                        .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+                        .then(({ ok, data }) => {
+                            if (ok && data && data.success && data.location) {
+                                markLocationSelectedLocally(data.location);
+                                if (locLabelSpan && data.location.display) {
+                                    locLabelSpan.textContent = data.location.display;
+                                }
+                            } else if (data && data.serviceable === false) {
+                                try { localStorage.removeItem(FIRST_VISIT_LOC_KEY); } catch (e) {}
+                                if (locLabelSpan) locLabelSpan.textContent = "Kanpur, UP";
+                            }
+                        })
+                        .catch(() => {});
+                    return;
+                }
             }
 
             let dismissedSession = false;
@@ -1619,7 +1674,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 dismissedSession = sessionStorage.getItem(SESSION_DISMISS_LOC_KEY) === "1";
             } catch (e) {}
 
-            if (!hasServerPin && !savedLoc && !dismissedSession) {
+            if (!dismissedSession) {
                 openLocationModal();
             }
         })();
@@ -1658,8 +1713,16 @@ document.addEventListener("DOMContentLoaded", () => {
                         locGpsBtn.textContent = "🎯 Use Current Location";
                         const accMeters = Number.isFinite(pos?.coords?.accuracy) ? Math.round(pos.coords.accuracy) : null;
                         setModalCoordinates(pos.coords.latitude, pos.coords.longitude, true, true);
+                        const distKm = calcDistanceKmToStore(pos.coords.latitude, pos.coords.longitude);
+                        const distPart = distKm !== null ? ` • ${distKm} km from Geeta Nagar store` : "";
                         const accText = accMeters !== null ? ` (±${accMeters} m accuracy)` : "";
-                        setLocStatus(`📍 GPS detected${accText}! Adjust pin or address if needed, then confirm.`, "active");
+                        if (distKm !== null && distKm > DELIVERY_RADIUS_KM) {
+                            showRestrictionBox(`Your GPS pin is ${distKm} km from Geeta Nagar store (outside ${DELIVERY_RADIUS_KM} km delivery radius).`);
+                            setLocStatus(`📍 GPS detected${accText}${distPart}. Outside 10 km radius.`, "warn");
+                        } else {
+                            hideRestrictionBox();
+                            setLocStatus(`📍 GPS detected${accText}${distPart}. Adjust pin or confirm below.`, "active");
+                        }
                     },
                     (err) => {
                         locGpsBtn.disabled = false;
@@ -1781,37 +1844,63 @@ document.addEventListener("DOMContentLoaded", () => {
                         return;
                     }
                 }
-                const hasPin = Boolean((locLatInput?.value || "").trim() && (locLngInput?.value || "").trim());
+                const latVal = (locLatInput?.value || "").trim();
+                const lngVal = (locLngInput?.value || "").trim();
+                const hasPin = Boolean(latVal && lngVal);
                 if (!hasPin) {
                     setLocStatus("Please click Use Current Location or tap/drag the pin on the map to verify 10 km Kanpur delivery eligibility.", "error");
                     return;
                 }
+                const distKm = calcDistanceKmToStore(latVal, lngVal);
+                if (distKm !== null && distKm > DELIVERY_RADIUS_KM) {
+                    showRestrictionBox(`Selected pin is ${distKm} km from Geeta Nagar store (limit: ${DELIVERY_RADIUS_KM} km). Please adjust your pin inside Kanpur.`);
+                    setLocStatus(`Delivery unavailable at ${distKm} km from Geeta Nagar store.`, "error");
+                    return;
+                }
+                hideRestrictionBox();
                 const nearText = landmarkVal ? (/^near\s+/i.test(landmarkVal) ? landmarkVal : `Near ${landmarkVal}`) : "";
+                if (locConfirmCityInput) locConfirmCityInput.value = cityVal;
+                if (locConfirmPinInput) locConfirmPinInput.value = pincodeVal;
+                if (locConfirmAddrInput) {
+                    locConfirmAddrInput.value = nearText ? `${addrVal}${addrVal ? ", " : ""}${nearText}` : addrVal;
+                }
                 if (locConfirmSummary) {
+                    const distMsg = distKm !== null ? `📍 ${distKm} km from Geeta Nagar store (Serviceable)` : "📍 Delivery pin attached";
                     locConfirmSummary.innerHTML =
-                        `<div><strong>${escapeHtml(addrVal || "Selected Area")}</strong>${nearText ? ` (${escapeHtml(nearText)})` : ""}</div>` +
-                        `<div>${escapeHtml(cityVal)}, Uttar Pradesh — <strong>${escapeHtml(pincodeVal)}</strong></div>` +
-                        `<div style="font-size:11px;color:#0f766e;margin-top:3px;">${hasPin ? "📍 Map/GPS delivery pin attached" : "Manual address (no GPS pin)"}</div>`;
+                        `<div style="font-size:12px;color:#0f766e;font-weight:700;">${distMsg}</div>` +
+                        `<div style="font-size:11px;color:#475569;margin-top:2px;">Coords: ${escapeHtml(latVal)}, ${escapeHtml(lngVal)} — edit address or PIN below if needed.</div>`;
                 }
                 showConfirmStep(true);
             });
         }
 
         if (locConfirmBack) {
-            locConfirmBack.addEventListener("click", () => showConfirmStep(false));
+            locConfirmBack.addEventListener("click", () => {
+                if (locConfirmCityInput && locCityInput) locCityInput.value = locConfirmCityInput.value.trim() || "Kanpur";
+                if (locConfirmPinInput && locPinInput) locPinInput.value = locConfirmPinInput.value.trim();
+                if (locConfirmAddrInput && locAddrInput) locAddrInput.value = locConfirmAddrInput.value.trim();
+                showConfirmStep(false);
+            });
         }
 
         if (locConfirmSave) {
             locConfirmSave.addEventListener("click", async () => {
-                const cityVal = (locCityInput?.value || "Kanpur").trim();
-                const pincodeVal = (locPinInput?.value || "").trim();
-                const addrVal = (locAddrInput?.value || "").trim();
-                const landmarkVal = (locLandmarkInput?.value || "").trim();
+                const cityVal = (locConfirmCityInput?.value || locCityInput?.value || "Kanpur").trim();
+                const pincodeVal = (locConfirmPinInput?.value || locPinInput?.value || "").trim();
+                const addrVal = (locConfirmAddrInput?.value || locAddrInput?.value || "").trim();
                 const latVal = (locLatInput?.value || "").trim();
                 const lngVal = (locLngInput?.value || "").trim();
                 const editId = (locEditIdInput?.value || "").trim();
 
-                const nearText = landmarkVal ? (/^near\s+/i.test(landmarkVal) ? landmarkVal : `Near ${landmarkVal}`) : "";
+                if (!/^[0-9]{6}$/.test(pincodeVal)) {
+                    setLocStatus("Please enter a valid 6-digit PIN code.", "error");
+                    if (locConfirmPinInput) locConfirmPinInput.focus();
+                    return;
+                }
+                if (locCityInput) locCityInput.value = cityVal;
+                if (locPinInput) locPinInput.value = pincodeVal;
+                if (locAddrInput) locAddrInput.value = addrVal;
+
                 try {
                     let savedAddrId = null;
                     if (window.TIPSYCART_IS_AUTHENTICATED && locSaveAccountChk && locSaveAccountChk.checked) {
@@ -1822,7 +1911,7 @@ document.addEventListener("DOMContentLoaded", () => {
                             full_name: accName,
                             phone: accPhone,
                             address_line: addrVal,
-                            landmark: landmarkVal,
+                            landmark: (locLandmarkInput?.value || "").trim(),
                             city: cityVal,
                             state: "Uttar Pradesh",
                             pincode: pincodeVal,
@@ -1861,7 +1950,7 @@ document.addEventListener("DOMContentLoaded", () => {
                                       city: cityVal,
                                       state: "Uttar Pradesh",
                                       pincode: pincodeVal,
-                                      address_line: nearText ? `${addrVal}${addrVal ? ", " : ""}${nearText}` : addrVal,
+                                      address_line: addrVal,
                                       latitude: latVal || null,
                                       longitude: lngVal || null,
                                   }

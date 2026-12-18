@@ -148,11 +148,12 @@ export default function AddressesScreen() {
       ...current,
       city: resolved.city || current.city,
       state: resolved.state || current.state,
-      pincode: resolved.pincode || current.pincode,
-      address_line:
-        resolved.address_line && !current.address_line.trim()
-          ? resolved.address_line
-          : resolved.address_line || current.address_line,
+      pincode: resolved.overwriteEmptyFields
+        ? resolved.pincode ?? ''
+        : resolved.pincode || current.pincode,
+      address_line: resolved.overwriteEmptyFields
+        ? resolved.address_line ?? ''
+        : resolved.address_line || current.address_line,
     }));
   }
 

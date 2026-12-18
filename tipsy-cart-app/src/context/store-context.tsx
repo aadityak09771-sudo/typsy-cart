@@ -43,16 +43,19 @@ import {
   HomepagePayload,
 } from '@/services/homepage';
 import {
+  calculateDistanceKmToStore,
   createCustomerAddress,
   CustomerAddressPayload,
   CustomerAddressRecord,
   deleteCustomerAddress,
   fetchCustomerAddresses,
+  hasValidCoords,
   LocationSelectPayload,
   LocationSelectResponse,
   selectDeliveryLocation,
   SelectedDeliveryLocation,
   setDefaultCustomerAddress,
+  STORE_COORDS,
   updateCustomerAddress,
 } from '@/services/location';
 
@@ -378,6 +381,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [checkoutVisible, setCheckoutVisible] = useState(false);
   const [locationPickerVisible, setLocationPickerVisible] = useState(false);
   const [reopenCheckoutAfterLocation, setReopenCheckoutAfterLocation] = useState(false);
+  const firstVisitLocationPromptedRef = useRef(false);
 
   const openCart = useCallback(() => {
     setCheckoutVisible(false);
@@ -400,6 +404,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openLocationPicker = useCallback((opts?: { returnToCheckout?: boolean }) => {
+    firstVisitLocationPromptedRef.current = true;
     const returnToCheckout = Boolean(opts?.returnToCheckout);
     setReopenCheckoutAfterLocation(returnToCheckout);
     if (returnToCheckout) {
@@ -409,6 +414,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const closeLocationPicker = useCallback(() => {
+    firstVisitLocationPromptedRef.current = true;
     setLocationPickerVisible(false);
   }, []);
 
@@ -745,6 +751,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             void persistSelectedLocation(null);
             return null;
           }
+          const distKm = calculateDistanceKmToStore(matched.latitude, matched.longitude);
+          const cleanAddr = matched.address_line?.trim() || '';
+          const firstSeg = cleanAddr
+            .split(',')
+            .map((p) => p.trim())
+            .find((p) => p && p.toLowerCase() !== matched.city.trim().toLowerCase());
           const updatedLoc: SelectedDeliveryLocation = {
             ...current,
             label: matched.label,
@@ -756,7 +768,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             pincode: matched.pincode,
             latitude: matched.latitude ?? '',
             longitude: matched.longitude ?? '',
-            display: `${matched.city} ${matched.pincode}`.trim(),
+            distance_km: distKm,
+            display: firstSeg
+              ? `${firstSeg.slice(0, 28)}, ${matched.pincode || matched.city}`.trim()
+              : `${matched.city} ${matched.pincode}`.trim(),
           };
           void persistSelectedLocation(updatedLoc);
           return updatedLoc;
@@ -966,6 +981,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let firstVisitTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function restoreCart() {
       try {
@@ -1064,6 +1080,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
 
     async function restoreSelectedLocation() {
+      let hasValidLocation = false;
       try {
         const saved = await AsyncStorage.getItem(SELECTED_LOCATION_STORAGE_KEY);
         if (saved && active) {
@@ -1076,18 +1093,41 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             typeof (parsed as { display?: unknown }).display === 'string'
           ) {
             const loc = parsed as SelectedDeliveryLocation;
-            if (loc.address_id != null) {
+            const coordsValid = hasValidCoords(loc.latitude, loc.longitude);
+            const distKm = coordsValid
+              ? calculateDistanceKmToStore(loc.latitude, loc.longitude)
+              : null;
+            const withinRadius =
+              coordsValid &&
+              (distKm === null || distKm <= STORE_COORDS.radiusKm);
+
+            if (!withinRadius) {
+              await AsyncStorage.removeItem(SELECTED_LOCATION_STORAGE_KEY).catch(() => {});
+            } else if (loc.address_id != null) {
               const token = await getAuthToken();
               if (!token) {
                 await AsyncStorage.removeItem(SELECTED_LOCATION_STORAGE_KEY).catch(() => {});
-                return;
+              } else {
+                setSelectedLocation({ ...loc, distance_km: distKm });
+                hasValidLocation = true;
               }
+            } else {
+              setSelectedLocation({ ...loc, distance_km: distKm });
+              hasValidLocation = true;
             }
-            setSelectedLocation(loc);
           }
         }
       } catch (error) {
         console.warn('Could not restore selected location:', error);
+      }
+
+      if (active && !hasValidLocation && !firstVisitLocationPromptedRef.current) {
+        firstVisitTimer = setTimeout(() => {
+          if (active && !firstVisitLocationPromptedRef.current) {
+            firstVisitLocationPromptedRef.current = true;
+            setLocationPickerVisible(true);
+          }
+        }, 650);
       }
     }
 
@@ -1189,6 +1229,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
+      if (firstVisitTimer) {
+        clearTimeout(firstVisitTimer);
+      }
     };
   }, [
     clearAddressesLocal,

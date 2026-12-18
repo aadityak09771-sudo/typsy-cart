@@ -10,14 +10,13 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useStore } from "@/context/store-context";
 import { HomepageSections } from "@/components/homepage-sections";
-import { NewsletterCard } from "@/components/newsletter-card";
+import { StoreHeader } from "@/components/store-header";
 import {
   CatalogProduct,
   fetchSearchSuggestions,
@@ -62,18 +61,12 @@ export default function HomeScreen() {
     homepageError,
     refreshHomepage,
     cartLoaded,
-    cartCount,
     refreshCart,
     addToCart,
     getProductInCartQty,
-    wishlistCount,
     wishlistTogglingIds,
     isWishlisted,
     toggleWishlist,
-    unreadNotificationCount,
-    selectedLocation,
-    openCart,
-    openLocationPicker,
   } = useStore();
 
   const [search, setSearch] = useState("");
@@ -481,18 +474,43 @@ export default function HomeScreen() {
           ) : null}
         </View>
 
-        <Text
-          style={[
-            styles.stockText,
-            !inStock && styles.outOfStockLabel,
-          ]}
-        >
-          {inStock
-            ? item.stock <= 5
-              ? `Only ${item.stock} left`
-              : `${item.stock} available`
-            : "Out of stock"}
-        </Text>
+        {item.colours?.length ? (
+          <View style={styles.swatchRow}>
+            {item.colours.slice(0, 6).map((c) => (
+              <View
+                key={`${item.id}-clr-${c.id}`}
+                style={[
+                  styles.swatchDot,
+                  { backgroundColor: c.color_code || "#CBD5E1" },
+                ]}
+              />
+            ))}
+            {item.colours.length > 6 ? (
+              <Text style={styles.swatchMore}>+{item.colours.length - 6}</Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={styles.stockRow}>
+          <View
+            style={[
+              styles.stockPill,
+              inStock ? styles.stockPillIn : styles.stockPillOut,
+            ]}
+          >
+            <Text
+              style={[
+                styles.stockPillText,
+                inStock ? styles.stockPillTextIn : styles.stockPillTextOut,
+              ]}
+            >
+              {inStock ? "IN STOCK" : "OUT OF STOCK"}
+            </Text>
+          </View>
+          {inStock && item.stock <= 5 ? (
+            <Text style={styles.stockText}>Only {item.stock} left</Text>
+          ) : null}
+        </View>
 
         {item.is_variable ? (
           <Pressable
@@ -521,7 +539,7 @@ export default function HomeScreen() {
             onPress={() => addToCart(item, null)}
           >
             <Text style={styles.addButtonText}>
-              {qtyInCart > 0 ? `Add more (${qtyInCart})` : "+ Add to Cart"}
+              {qtyInCart > 0 ? `Add more (${qtyInCart})` : "Add to Cart 🛒"}
             </Text>
           </Pressable>
         )}
@@ -529,81 +547,52 @@ export default function HomeScreen() {
     );
   }
 
+  const isCatalogFiltered = Boolean(
+    trimmedSearch ||
+      selectedCategorySlug !== "all" ||
+      selectedSubcategory ||
+      sortMode !== "default" ||
+      maxPriceFilter !== null
+  );
+
   return (
     <View
       style={[
         styles.safeArea,
         {
-          paddingTop: insets.top + 8,
-          paddingBottom: insets.bottom,
+          paddingTop: insets.top,
         },
       ]}
     >
       <StatusBar barStyle="dark-content" />
 
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.brandName}>
-            {homepage?.store_setting?.store_name || "Tipsy Cart"}
-          </Text>
-          <Text style={styles.brandTagline}>
-            {homepage?.store_setting?.tagline || "Care • Comfort • Confidence"}
-          </Text>
-        </View>
-
-        <View style={styles.headerActions}>
-          <Pressable
-            style={styles.notifHeaderBtn}
-            onPress={() => router.push("/notifications")}
-          >
-            <Text style={styles.notifHeaderIcon}>🔔</Text>
-            {unreadNotificationCount > 0 ? (
-              <View style={styles.notifBadge}>
-                <Text style={styles.notifBadgeText}>
-                  {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-
-          <Pressable
-            style={styles.wishlistHeaderBtn}
-            onPress={() => router.push("/wishlist")}
-          >
-            <Text style={styles.wishlistHeaderText}>
-              ♥{wishlistCount > 0 ? ` ${wishlistCount}` : ""}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.cartButton}
-            onPress={openCart}
-          >
-            <Text style={styles.cartButtonText}>
-              🛒 ({cartCount})
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <Pressable
-        style={styles.locationBar}
-        onPress={() => openLocationPicker({ returnToCheckout: false })}
-      >
-        <View style={styles.locationBarLeft}>
-          <Text style={styles.locationBarPin}>📍</Text>
-          <View style={styles.locationBarTextWrap}>
-            <Text style={styles.locationBarLabel}>DELIVER TO</Text>
-            <Text style={styles.locationBarValue} numberOfLines={1}>
-              {selectedLocation?.display || "Select Kanpur Delivery Location"}
-              {typeof selectedLocation?.distance_km === "number"
-                ? ` • ${selectedLocation.distance_km} km`
-                : ""}
-            </Text>
-          </View>
-        </View>
-        <Text style={styles.locationBarAction}>Change ›</Text>
-      </Pressable>
+      <StoreHeader
+        searchValue={search}
+        onChangeSearch={setSearch}
+        onSubmitSearch={() => undefined}
+        suggestions={suggestions}
+        remoteSearch={remoteSearch}
+        suggestionsLoading={suggestionsLoading || remoteSearchLoading}
+        onSelectCategory={(catNameOrSlug) => {
+          const match = categories.find(
+            (cat) =>
+              cat.slug.toLowerCase() === catNameOrSlug.toLowerCase() ||
+              cat.name.toLowerCase() === catNameOrSlug.toLowerCase()
+          );
+          handleSelectCategory(match ? match.slug : catNameOrSlug);
+          setSearch("");
+        }}
+        onSelectProduct={(productId) =>
+          router.push({
+            pathname: "/product/[id]",
+            params: {
+              id: String(productId),
+              ...(trimmedSearch ? { q: trimmedSearch } : {}),
+            },
+          })
+        }
+        onPressLogo={resetAllFilters}
+      />
 
       <FlatList
         data={paginatedProducts}
@@ -629,114 +618,13 @@ export default function HomeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            colors={["#D63384"]}
-            tintColor="#D63384"
+            colors={["#BE185D"]}
+            tintColor="#BE185D"
           />
         }
         ListHeaderComponent={
           <View>
-            <View style={styles.searchWrapper}>
-              <TextInput
-                style={[styles.searchInput, styles.searchInputFlex]}
-                placeholder="Search products, brands, flavours, colours..."
-                placeholderTextColor="#A18B96"
-                value={search}
-                onChangeText={setSearch}
-                autoCorrect={false}
-                returnKeyType="search"
-              />
-              {search.length > 0 ? (
-                <Pressable
-                  style={styles.clearSearchBtn}
-                  onPress={() => setSearch("")}
-                >
-                  <Text style={styles.clearSearchBtnText}>✕</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {trimmedSearch.length >= 2 && (suggestionsLoading || remoteSearchLoading || suggestions) ? (
-              <View style={styles.liveSuggestionBox}>
-                {suggestionsLoading || remoteSearchLoading ? (
-                  <View style={styles.liveSuggestionRow}>
-                    <ActivityIndicator size="small" color="#D63384" />
-                    <Text style={styles.liveSuggestionMeta}>
-                      Searching catalog...
-                    </Text>
-                  </View>
-                ) : null}
-
-                {(remoteSearch?.did_you_mean || suggestions?.did_you_mean) ? (
-                  <Pressable
-                    onPress={() =>
-                      setSearch(
-                        remoteSearch?.did_you_mean ||
-                          suggestions?.did_you_mean ||
-                          ""
-                      )
-                    }
-                  >
-                    <Text style={styles.didYouMeanInline}>
-                      Did you mean:{" "}
-                      {remoteSearch?.did_you_mean || suggestions?.did_you_mean}?
-                    </Text>
-                  </Pressable>
-                ) : null}
-
-                {suggestions?.categories?.length ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.suggestionChipScroll}
-                  >
-                    {suggestions.categories.map((c, idx) => (
-                      <Pressable
-                        key={`${c.name}-${idx}`}
-                        style={styles.suggestionMiniChip}
-                        onPress={() => {
-                          const match = categories.find(
-                            (cat) =>
-                              cat.name.toLowerCase() === c.name.toLowerCase()
-                          );
-                          handleSelectCategory(match ? match.slug : c.name);
-                          setSearch("");
-                        }}
-                      >
-                        <Text style={styles.suggestionMiniChipText}>
-                          Category: {c.name}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                ) : null}
-
-                {suggestions?.helpful_suggestions?.length ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.suggestionChipScroll}
-                  >
-                    {suggestions.helpful_suggestions.map((term) => (
-                      <Pressable
-                        key={term}
-                        style={styles.suggestionMiniChip}
-                        onPress={() => setSearch(term)}
-                      >
-                        <Text style={styles.suggestionMiniChipText}>
-                          Try: {term}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                ) : null}
-              </View>
-            ) : null}
-
-            {!trimmedSearch &&
-            selectedCategorySlug === "all" &&
-            !selectedSubcategory &&
-            sortMode === "default" &&
-            maxPriceFilter === null ? (
+            {!isCatalogFiltered ? (
               <HomepageSections
                 homepage={homepage}
                 homepageLoading={homepageLoading}
@@ -749,6 +637,7 @@ export default function HomeScreen() {
                 onSelectCategory={handleSelectCategory}
                 onViewAllCategories={() => router.push("/(tabs)/explore")}
                 onNavigateTarget={handleNavigateTarget}
+                onOpenInfoRoute={(route) => router.push(route)}
                 onOpenProduct={(id, variantId) =>
                   router.push({
                     pathname: "/product/[id]",
@@ -799,73 +688,77 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
-            <View style={styles.categoryHeaderRow}>
-              <Text style={styles.sectionTitle}>Shop by category</Text>
-              {categoriesLoading ? (
-                <ActivityIndicator size="small" color="#D63384" />
-              ) : (
-                <Pressable onPress={() => router.push("/(tabs)/explore")}>
-                  <Text style={styles.seeAllCatsLink}>See all ›</Text>
-                </Pressable>
-              )}
-            </View>
+            {isCatalogFiltered ? (
+              <View>
+                <View style={styles.categoryHeaderRow}>
+                  <Text style={styles.sectionTitle}>Shop by category</Text>
+                  {categoriesLoading ? (
+                    <ActivityIndicator size="small" color="#BE185D" />
+                  ) : (
+                    <Pressable onPress={() => router.push("/(tabs)/explore")}>
+                      <Text style={styles.seeAllCatsLink}>See all ›</Text>
+                    </Pressable>
+                  )}
+                </View>
 
-            {categoriesError && categories.length === 0 ? (
-              <View style={styles.catErrorBanner}>
-                <Text style={styles.catErrorText}>{categoriesError}</Text>
-                <Pressable onPress={() => void refreshCategories()}>
-                  <Text style={styles.catRetryText}>Retry</Text>
-                </Pressable>
-              </View>
-            ) : null}
+                {categoriesError && categories.length === 0 ? (
+                  <View style={styles.catErrorBanner}>
+                    <Text style={styles.catErrorText}>{categoriesError}</Text>
+                    <Pressable onPress={() => void refreshCategories()}>
+                      <Text style={styles.catRetryText}>Retry</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.categoryRow}
-            >
-              <Pressable
-                onPress={() => handleSelectCategory("all")}
-                style={[
-                  styles.categoryChip,
-                  selectedCategorySlug === "all" && styles.categoryChipActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.categoryText,
-                    selectedCategorySlug === "all" && styles.categoryTextActive,
-                  ]}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.categoryRow}
                 >
-                  All
-                </Text>
-              </Pressable>
-
-              {categories.map((cat) => {
-                const isActive =
-                  selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase() ||
-                  selectedCategorySlug.toLowerCase() === cat.name.toLowerCase();
-                return (
                   <Pressable
-                    key={cat.id}
-                    onPress={() => handleSelectCategory(cat.slug)}
+                    onPress={() => handleSelectCategory("all")}
                     style={[
                       styles.categoryChip,
-                      isActive && styles.categoryChipActive,
+                      selectedCategorySlug === "all" && styles.categoryChipActive,
                     ]}
                   >
                     <Text
                       style={[
                         styles.categoryText,
-                        isActive && styles.categoryTextActive,
+                        selectedCategorySlug === "all" && styles.categoryTextActive,
                       ]}
                     >
-                      {cat.name}
+                      All
                     </Text>
                   </Pressable>
-                );
-              })}
-            </ScrollView>
+
+                  {categories.map((cat) => {
+                    const isActive =
+                      selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase() ||
+                      selectedCategorySlug.toLowerCase() === cat.name.toLowerCase();
+                    return (
+                      <Pressable
+                        key={cat.id}
+                        onPress={() => handleSelectCategory(cat.slug)}
+                        style={[
+                          styles.categoryChip,
+                          isActive && styles.categoryChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.categoryText,
+                            isActive && styles.categoryTextActive,
+                          ]}
+                        >
+                          {cat.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
 
             {selectedCategoryObj && selectedCategoryObj.subcategories.length > 0 ? (
               <ScrollView
@@ -982,61 +875,24 @@ export default function HomeScreen() {
           ) : undefined
         }
         ListFooterComponent={
-          <View>
-            {hasMoreProducts ? (
-              <Pressable
-                style={styles.loadMoreBtn}
-                onPress={() =>
-                  setPaginationState((prev) => ({
-                    filterKey: paginationFilterKey,
-                    visibleCount:
-                      (prev.filterKey === paginationFilterKey
-                        ? prev.visibleCount
-                        : PAGE_SIZE) + PAGE_SIZE,
-                  }))
-                }
-              >
-                <Text style={styles.loadMoreBtnText}>
-                  Load More ({filteredProducts.length - paginatedProducts.length} remaining)
-                </Text>
-              </Pressable>
-            ) : null}
-            <View style={styles.footer}>
-              <View style={styles.footerNewsletterWrap}>
-                <NewsletterCard />
-              </View>
-
-              <View style={styles.footerLinksRow}>
-                {[
-                  { label: "Track Order", route: "/track-order" as const },
-                  { label: "Help", route: "/help" as const },
-                  { label: "Contact", route: "/contact" as const },
-                  { label: "FAQs", route: "/faqs" as const },
-                  { label: "About", route: "/about" as const },
-                  { label: "Shipping", route: "/shipping" as const },
-                  { label: "Returns", route: "/returns" as const },
-                  { label: "Privacy", route: "/privacy" as const },
-                  { label: "Terms", route: "/terms" as const },
-                ].map((link) => (
-                  <Pressable
-                    key={link.route}
-                    style={styles.footerLinkPill}
-                    onPress={() => router.push(link.route)}
-                  >
-                    <Text style={styles.footerLinkText}>{link.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              <Text style={styles.footerTitle}>Tipsy Cart</Text>
-              <Text style={styles.footerText}>
-                Thoughtful essentials for everyday life.
+          hasMoreProducts ? (
+            <Pressable
+              style={styles.loadMoreBtn}
+              onPress={() =>
+                setPaginationState((prev) => ({
+                  filterKey: paginationFilterKey,
+                  visibleCount:
+                    (prev.filterKey === paginationFilterKey
+                      ? prev.visibleCount
+                      : PAGE_SIZE) + PAGE_SIZE,
+                }))
+              }
+            >
+              <Text style={styles.loadMoreBtnText}>
+                Load More ({filteredProducts.length - paginatedProducts.length} remaining)
               </Text>
-              <Text style={styles.footerSmall}>
-                Your comfort and privacy matter to us.
-              </Text>
-            </View>
-          </View>
+            </Pressable>
+          ) : undefined
         }
       />
     </View>
@@ -1048,7 +904,7 @@ const styles = StyleSheet.create({
 
   safeArea: {
     flex: 1,
-    backgroundColor: "#FFF8FA",
+    backgroundColor: "#FFFAFD",
   },
 
   modalSafeArea: {
@@ -1095,8 +951,9 @@ const styles = StyleSheet.create({
   },
 
   listContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 35,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 28,
   },
 
   sectionSwitch: {
@@ -1363,20 +1220,77 @@ const styles = StyleSheet.create({
   },
 
   productPrice: {
-    color: "#B71F68",
-    fontSize: 17,
+    color: "#BE185D",
+    fontSize: 16,
     fontWeight: "900",
-    marginTop: 9,
+  },
+
+  swatchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 6,
+  },
+
+  swatchDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+
+  swatchMore: {
+    fontSize: 9.5,
+    fontWeight: "700",
+    color: "#64748B",
+    marginLeft: 2,
+  },
+
+  stockRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 6,
+    flexWrap: "wrap",
+  },
+
+  stockPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+
+  stockPillIn: {
+    backgroundColor: "#DCFCE7",
+  },
+
+  stockPillOut: {
+    backgroundColor: "#FEE2E2",
+  },
+
+  stockPillText: {
+    fontSize: 8.5,
+    fontWeight: "900",
+    letterSpacing: 0.4,
+  },
+
+  stockPillTextIn: {
+    color: "#15803D",
+  },
+
+  stockPillTextOut: {
+    color: "#B91C1C",
   },
 
   stockText: {
-    color: "#8C7C85",
-    fontSize: 10,
-    marginTop: 4,
+    color: "#9D174D",
+    fontSize: 9.5,
+    fontWeight: "700",
   },
 
   addButton: {
-    backgroundColor: "#D63384",
+    backgroundColor: "#BE185D",
     borderRadius: 12,
     paddingVertical: 11,
     paddingHorizontal: 5,
@@ -1443,6 +1357,65 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: "#F1E1E9",
     marginTop: 14,
+  },
+
+  footerTrustGrid: {
+    width: "100%",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 14,
+  },
+
+  footerTrustCard: {
+    width: "48.5%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#F3DFE9",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+
+  footerTrustIcon: {
+    fontSize: 14,
+  },
+
+  footerTrustLabel: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#334155",
+    flexShrink: 1,
+  },
+
+  footerBrandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 2,
+  },
+
+  footerLogo: {
+    width: 26,
+    height: 26,
+    borderRadius: 6,
+  },
+
+  footerWordmark: {
+    fontSize: 18,
+    fontWeight: "900",
+  },
+
+  footerTipsy: {
+    color: "#1E3A8A",
+  },
+
+  footerCart: {
+    color: "#F59E0B",
   },
 
   footerNewsletterWrap: {
@@ -2067,7 +2040,7 @@ const styles = StyleSheet.create({
   },
 
   optionsButton: {
-    backgroundColor: "#0F5132",
+    backgroundColor: "#9D174D",
   },
 
   emptyFilterBox: {

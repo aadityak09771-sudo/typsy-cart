@@ -4,20 +4,23 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
-  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { StoreHeader } from '@/components/store-header';
 import { useStore } from '@/context/store-context';
-import { NewsletterCard } from '@/components/newsletter-card';
 import {
   fetchCustomerProfile,
   logoutCustomer,
   parseApiError,
   setApiAuthToken,
+  updateCustomerProfile,
 } from '@/services/api';
 import {
   AuthUser,
@@ -55,12 +58,10 @@ const MenuItem = ({
 );
 
 export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const {
     wishlistCount,
-    cartCount,
-    cartSubtotal,
-    openCart,
     refreshCart,
     clearCartLocal,
     refreshWishlist,
@@ -78,6 +79,14 @@ export default function ProfileScreen() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [editFirstName, setEditFirstName] = useState('');
+  const [editLastName, setEditLastName] = useState('');
+  const [editUsername, setEditUsername] = useState('');
+  const [profileEditError, setProfileEditError] = useState('');
 
   const loadProfile = useCallback(async () => {
     try {
@@ -198,42 +207,177 @@ export default function ProfileScreen() {
     router.push('/wishlist');
   };
 
+  function openProfileEditor() {
+    if (!user) {
+      return;
+    }
+    setProfileEditError('');
+    setEditFirstName(user.first_name || '');
+    setEditLastName(user.last_name || '');
+    setEditUsername(user.username || '');
+    setEditingProfile(true);
+  }
+
+  async function handleSaveProfile() {
+    const cleanUsername = editUsername.trim();
+    if (!cleanUsername) {
+      setProfileEditError('Username cannot be empty.');
+      return;
+    }
+    try {
+      setSavingProfile(true);
+      setProfileEditError('');
+      const savedToken = await getAuthToken();
+      const res = await updateCustomerProfile(
+        {
+          first_name: editFirstName.trim(),
+          last_name: editLastName.trim(),
+          username: cleanUsername,
+        },
+        savedToken ?? undefined
+      );
+      if (!res.success || !res.user) {
+        throw new Error(res.error || res.message || 'Profile update failed.');
+      }
+      setUser(res.user);
+      await setStoredUser(res.user);
+      setEditingProfile(false);
+      Alert.alert('Profile Updated', 'Aapka profile safely save ho gaya hai.');
+    } catch (error) {
+      const parsed = parseApiError(error, 'Could not update profile.');
+      setProfileEditError(parsed.message);
+    } finally {
+      setSavingProfile(false);
+    }
+  }
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#D63384" />
-        <Text style={styles.loadingText}>Loading account...</Text>
-      </SafeAreaView>
+      <View style={[styles.safeArea, { paddingTop: insets.top }]}>
+        <StatusBar barStyle="dark-content" />
+        <StoreHeader
+          searchValue={searchQuery}
+          onChangeSearch={setSearchQuery}
+          onSubmitSearch={() => {
+            const q = searchQuery.trim();
+            if (q) {
+              router.push({ pathname: '/(tabs)', params: { q } });
+            }
+          }}
+        />
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color="#BE185D" />
+          <Text style={styles.loadingText}>Loading account...</Text>
+        </View>
+      </View>
     );
   }
 
+  const displayName = user
+    ? [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username
+    : '';
+
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      <StatusBar barStyle="dark-content" />
+      <StoreHeader
+        searchValue={searchQuery}
+        onChangeSearch={setSearchQuery}
+        onSubmitSearch={() => {
+          const q = searchQuery.trim();
+          if (q) {
+            router.push({ pathname: '/(tabs)', params: { q } });
+          }
+        }}
+      />
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.header}>
-          <Text style={styles.brand}>Tipsy Cart</Text>
-          <Text style={styles.tagline}>
-            CARE • COMFORT • CONFIDENCE
-          </Text>
-        </View>
-
         <View style={styles.profileCard}>
-          <Text style={styles.heading}>My Account</Text>
+          <View style={styles.profileCardHead}>
+            <Text style={styles.heading}>My Profile</Text>
+            {token && user && !editingProfile ? (
+              <Pressable style={styles.editPillBtn} onPress={openProfileEditor}>
+                <Text style={styles.editPillText}>✎ Edit Profile</Text>
+              </Pressable>
+            ) : null}
+          </View>
 
           {token && user ? (
             <>
               <View style={styles.avatar}>
                 <Text style={styles.avatarText}>
-                  {user.username?.charAt(0)?.toUpperCase() || 'U'}
+                  {(displayName || user.username || 'U').charAt(0).toUpperCase()}
                 </Text>
               </View>
 
-              <Text style={styles.username}>{user.username}</Text>
+              <Text style={styles.username}>{displayName}</Text>
+              <Text style={styles.handleText}>@{user.username}</Text>
               <Text style={styles.email}>{user.email}</Text>
+
+              {editingProfile ? (
+                <View style={styles.editFormCard}>
+                  <View style={styles.editRow}>
+                    <View style={styles.editCol}>
+                      <Text style={styles.editLabel}>First Name</Text>
+                      <TextInput
+                        style={styles.editInput}
+                        value={editFirstName}
+                        onChangeText={setEditFirstName}
+                        placeholder="First name"
+                        editable={!savingProfile}
+                      />
+                    </View>
+                    <View style={styles.editCol}>
+                      <Text style={styles.editLabel}>Last Name</Text>
+                      <TextInput
+                        style={styles.editInput}
+                        value={editLastName}
+                        onChangeText={setEditLastName}
+                        placeholder="Last name"
+                        editable={!savingProfile}
+                      />
+                    </View>
+                  </View>
+
+                  <Text style={styles.editLabel}>Username *</Text>
+                  <TextInput
+                    style={styles.editInput}
+                    value={editUsername}
+                    onChangeText={setEditUsername}
+                    placeholder="Username"
+                    autoCapitalize="none"
+                    editable={!savingProfile}
+                  />
+
+                  {profileEditError ? (
+                    <Text style={styles.editErrorText}>{profileEditError}</Text>
+                  ) : null}
+
+                  <View style={styles.editActionsRow}>
+                    <Pressable
+                      style={styles.editCancelBtn}
+                      disabled={savingProfile}
+                      onPress={() => setEditingProfile(false)}
+                    >
+                      <Text style={styles.editCancelText}>Cancel</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.editSaveBtn}
+                      disabled={savingProfile}
+                      onPress={() => void handleSaveProfile()}
+                    >
+                      {savingProfile ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.editSaveText}>Save Profile</Text>
+                      )}
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
 
               <Pressable style={styles.primaryButton} onPress={goToOrders}>
                 <Text style={styles.primaryButtonText}>📦  My Orders</Text>
@@ -257,7 +401,7 @@ export default function ProfileScreen() {
               <Text style={styles.welcome}>Welcome to Tipsy Cart!</Text>
 
               <Text style={styles.description}>
-                Login ya register karke apne orders aur account ko manage karein.
+                Login ya register karke apne orders, wishlist, aur saved delivery addresses ko manage karein.
               </Text>
 
               <Pressable
@@ -279,33 +423,51 @@ export default function ProfileScreen() {
           )}
         </View>
 
-        <Text style={styles.sectionTitle}>Your Services</Text>
+        <Text style={styles.sectionTitle}>My Account &amp; Orders</Text>
 
         <View style={styles.menuCard}>
           <MenuItem
-            emoji="🛒"
-            title="Shopping Cart"
-            subtitle={
-              cartCount > 0
-                ? `${cartCount} item${cartCount === 1 ? '' : 's'} • ₹${cartSubtotal.toFixed(0)}`
-                : 'View cart & checkout'
-            }
-            onPress={openCart}
+            emoji="📦"
+            title="My Orders"
+            subtitle="View all past orders &amp; live delivery tracking"
+            onPress={goToOrders}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="🔍"
+            title="Track Order"
+            subtitle="Check order status using your Order ID"
+            onPress={() => router.push('/track-order')}
           />
 
           <View style={styles.separator} />
 
           <MenuItem
             emoji="📍"
-            title="Saved Addresses"
+            title="My Addresses"
             subtitle={
               selectedLocation
-                ? `Delivering to ${selectedLocation.display}`
+                ? `Active: ${selectedLocation.display}`
                 : addresses.length > 0
                   ? `${addresses.length} saved ${addresses.length === 1 ? 'address' : 'addresses'}`
-                  : 'Manage your delivery addresses'
+                  : 'Manage saved delivery addresses & pins'
             }
             onPress={goToAddresses}
+          />
+
+          <View style={styles.separator} />
+
+          <MenuItem
+            emoji="❤️"
+            title="My Wishlist"
+            subtitle={
+              wishlistCount > 0
+                ? `${wishlistCount} saved ${wishlistCount === 1 ? 'product' : 'products'}`
+                : 'Your saved favourite products'
+            }
+            onPress={goToWishlist}
           />
 
           <View style={styles.separator} />
@@ -324,40 +486,20 @@ export default function ProfileScreen() {
           <View style={styles.separator} />
 
           <MenuItem
-            emoji="❤️"
-            title="Wishlist"
-            subtitle={
-              wishlistCount > 0
-                ? `${wishlistCount} saved ${wishlistCount === 1 ? 'product' : 'products'}`
-                : 'Your favourite products'
-            }
-            onPress={goToWishlist}
-          />
-
-          <View style={styles.separator} />
-
-          <MenuItem
-            emoji="🔍"
-            title="Track Any Order"
-            subtitle="Check order status using your Order ID"
-            onPress={() => router.push('/track-order')}
-          />
-
-          <View style={styles.separator} />
-
-          <MenuItem
             emoji="🔑"
             title="Reset Password"
             subtitle="Set or update your password via email OTP"
             onPress={() => router.push('/forgot-password')}
           />
+        </View>
 
-          <View style={styles.separator} />
+        <Text style={styles.sectionTitle}>Help &amp; Information</Text>
 
+        <View style={styles.menuCard}>
           <MenuItem
             emoji="🎧"
             title="Help Center"
-            subtitle="Support, orders, policies & quick answers"
+            subtitle="Support, orders, policies &amp; quick answers"
             onPress={() => router.push('/help')}
           />
 
@@ -366,7 +508,7 @@ export default function ProfileScreen() {
           <MenuItem
             emoji="✉️"
             title="Contact Us"
-            subtitle="Send an enquiry to our Kanpur support team"
+            subtitle="Reach our Kanpur support team"
             onPress={() => router.push('/contact')}
           />
 
@@ -375,7 +517,7 @@ export default function ProfileScreen() {
           <MenuItem
             emoji="❓"
             title="FAQs"
-            subtitle="Common questions & answers"
+            subtitle="Common questions &amp; answers"
             onPress={() => router.push('/faqs')}
           />
 
@@ -383,19 +525,19 @@ export default function ProfileScreen() {
 
           <MenuItem
             emoji="ℹ️"
-            title="About Tipsy Cart"
-            subtitle="Know more about our platform & values"
+            title="About Us"
+            subtitle="Know more about TipsyCart Kanpur"
             onPress={() => router.push('/about')}
           />
         </View>
 
-        <Text style={styles.sectionTitle}>Policies & Legal</Text>
+        <Text style={styles.sectionTitle}>Policies &amp; Legal</Text>
 
         <View style={styles.menuCard}>
           <MenuItem
             emoji="🚚"
-            title="Shipping & Delivery"
-            subtitle="Kanpur service area, packaging & tracking"
+            title="Shipping & Delivery Policy"
+            subtitle="Kanpur 10 km service area, packaging &amp; tracking"
             onPress={() => router.push('/shipping')}
           />
 
@@ -403,8 +545,8 @@ export default function ProfileScreen() {
 
           <MenuItem
             emoji="↩️"
-            title="Returns & Refunds"
-            subtitle="Replacement, hygiene & refund guidelines"
+            title="Return & Refund Policy"
+            subtitle="Replacement, hygiene &amp; refund guidelines"
             onPress={() => router.push('/returns')}
           />
 
@@ -413,7 +555,7 @@ export default function ProfileScreen() {
           <MenuItem
             emoji="🔒"
             title="Privacy Policy"
-            subtitle="How we protect your personal & payment data"
+            subtitle="How we protect your personal &amp; payment data"
             onPress={() => router.push('/privacy')}
           />
 
@@ -422,12 +564,12 @@ export default function ProfileScreen() {
           <MenuItem
             emoji="📜"
             title="Terms & Conditions"
-            subtitle="Platform guidelines & governing law"
+            subtitle="Platform guidelines &amp; governing law"
             onPress={() => router.push('/terms')}
           />
         </View>
 
-        {token && user && (
+        {token && user ? (
           <Pressable
             style={styles.logoutButton}
             onPress={handleLogout}
@@ -437,22 +579,22 @@ export default function ProfileScreen() {
               {loggingOut ? 'Logging out...' : '🚪  Logout'}
             </Text>
           </Pressable>
-        )}
-
-        <View style={{ marginTop: 18 }}>
-          <NewsletterCard />
-        </View>
+        ) : null}
 
         <Text style={styles.footer}>
           Shopping that cares for you. ❤️
         </Text>
-        <Text style={styles.version}>Tipsy Cart • Version 1.0.0</Text>
+        <Text style={styles.version}>TipsyCart • Version 1.0.0</Text>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#FFFAFD',
+  },
   container: {
     flex: 1,
     backgroundColor: '#FFF7FA',
@@ -468,31 +610,109 @@ const styles = StyleSheet.create({
     color: '#777',
   },
   content: {
-    padding: 20,
-    paddingBottom: 35,
+    padding: 16,
+    paddingBottom: 32,
     flexGrow: 1,
   },
-  header: {
+  profileCardHead: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 18,
-    marginBottom: 25,
+    justifyContent: 'space-between',
+    marginBottom: 16,
   },
-  brand: {
-    fontSize: 31,
-    fontWeight: '900',
-    color: '#D63384',
+  editPillBtn: {
+    backgroundColor: '#FFF0F6',
+    borderWidth: 1,
+    borderColor: '#BE185D',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
   },
-  tagline: {
-    fontSize: 11,
+  editPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#BE185D',
+  },
+  handleText: {
+    fontSize: 13,
     fontWeight: '700',
-    letterSpacing: 1.5,
-    color: '#9B7186',
+    color: '#9D174D',
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  editFormCard: {
+    backgroundColor: '#FFF8FB',
+    borderWidth: 1,
+    borderColor: '#FBCFE8',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+  },
+  editRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  editCol: {
+    flex: 1,
+  },
+  editLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#513347',
     marginTop: 6,
+    marginBottom: 4,
+  },
+  editInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E9D4E0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: '#0F172A',
+  },
+  editErrorText: {
+    color: '#B91C1C',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 6,
+  },
+  editActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  editCancelBtn: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  editCancelText: {
+    color: '#334155',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  editSaveBtn: {
+    flex: 1.4,
+    backgroundColor: '#BE185D',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  editSaveText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
   profileCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 22,
-    padding: 23,
+    padding: 20,
     borderWidth: 1,
     borderColor: '#F3DFE9',
     elevation: 3,
@@ -501,11 +721,9 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
   },
   heading: {
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: '900',
     color: '#29202A',
-    textAlign: 'center',
-    marginBottom: 22,
   },
   avatar: {
     width: 82,

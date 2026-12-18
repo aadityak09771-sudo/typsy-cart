@@ -578,3 +578,75 @@ class MobileForgotPasswordApiTests(TestCase):
         self.assertTrue(ok_res.json()["success"])
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("NewUltraStrong!2026"))
+
+
+class ProfileEditAndReverseGeocodeAccuracyTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.User = get_user_model()
+        self.user = self.User.objects.create_user(
+            username="profile_tester",
+            email="profile@tipsycart.in",
+            password="StrongPass!123",
+        )
+        self.other = self.User.objects.create_user(
+            username="taken_name",
+            email="taken@tipsycart.in",
+            password="StrongPass!123",
+        )
+
+    def test_profile_get_and_patch_updates_name_and_validates_username(self):
+        from rest_framework.authtoken.models import Token
+        from rest_framework.test import APIClient
+
+        token = Token.objects.create(user=self.user)
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+        get_res = api.get("/accounts/api/profile/")
+        self.assertEqual(get_res.status_code, 200)
+        self.assertEqual(get_res.json()["user"]["username"], "profile_tester")
+        self.assertEqual(get_res.json()["user"]["first_name"], "")
+
+        dup_res = api.patch(
+            "/accounts/api/profile/",
+            {"username": "taken_name"},
+            format="json",
+        )
+        self.assertEqual(dup_res.status_code, 400)
+
+        patch_res = api.patch(
+            "/accounts/api/profile/",
+            {"first_name": "Aarav", "last_name": "Verma", "username": "aarav_kanpur"},
+            format="json",
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertTrue(patch_res.json()["success"])
+        self.assertEqual(patch_res.json()["user"]["first_name"], "Aarav")
+        self.assertEqual(patch_res.json()["user"]["last_name"], "Verma")
+        self.assertEqual(patch_res.json()["user"]["username"], "aarav_kanpur")
+
+    def test_reverse_geocode_never_assumes_missing_pincode(self):
+        from unittest.mock import Mock, patch
+
+        c = Client()
+        fake_resp = Mock()
+        fake_resp.ok = True
+        fake_resp.json.return_value = {
+            "display_name": "Geeta Nagar, Kanpur, Uttar Pradesh, India",
+            "address": {
+                "neighbourhood": "Geeta Nagar",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+            },
+        }
+        with patch("requests.get", return_value=fake_resp) as mock_get:
+            ok = c.get("/api/location/reverse-geocode/?lat=26.483057&lng=80.288212")
+
+        self.assertEqual(ok.status_code, 200)
+        data = ok.json()
+        self.assertTrue(data["available"])
+        self.assertEqual(data["address"]["locality"], "Geeta Nagar")
+        self.assertEqual(data["address"]["pincode"], "")
+        self.assertEqual(mock_get.call_args.kwargs["params"]["zoom"], 18)

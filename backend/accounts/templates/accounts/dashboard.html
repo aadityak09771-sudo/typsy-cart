@@ -792,19 +792,24 @@ Manage your Tipsy Cart account and view your orders.
     <div class="dashboard-grid">
 
         <section class="dashboard-card profile-card">
-            <div class="card-heading">
-                <span class="card-icon">👤</span>
-                <h2>My Profile</h2>
+            <div class="card-heading" style="justify-content: space-between; width: 100%;">
+                <div style="display:flex;align-items:center;gap:10px;">
+                    <span class="card-icon">👤</span>
+                    <h2>My Profile</h2>
+                </div>
+                <button type="button" id="tc-edit-profile-toggle" style="border:1px solid #be185d;background:#fff0f6;color:#be185d;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer;">
+                    ✎ Edit Profile
+                </button>
             </div>
 
             <div class="profile-detail">
                 <span>Name</span>
-                <strong>{{ user.first_name|default:user.username }}</strong>
+                <strong id="tc-prof-fullname">{% if user.first_name or user.last_name %}{{ user.first_name }} {{ user.last_name }}{% else %}{{ user.username }}{% endif %}</strong>
             </div>
 
             <div class="profile-detail">
                 <span>Username</span>
-                <strong>{{ user.username }}</strong>
+                <strong id="tc-prof-username">{{ user.username }}</strong>
             </div>
 
             <div class="profile-detail">
@@ -818,6 +823,85 @@ Manage your Tipsy Cart account and view your orders.
                 <span>Member Since</span>
                 <strong>{{ user.date_joined|date:"d M Y" }}</strong>
             </div>
+
+            <form id="tc-edit-profile-form" style="display:none;margin-top:14px;padding:12px;background:#fdf8fa;border:1px solid #f5dbe5;border-radius:12px;">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+                    <div>
+                        <label for="tc-ep-first" style="font-size:11px;font-weight:700;color:#475569;display:block;margin-bottom:3px;">First Name</label>
+                        <input id="tc-ep-first" type="text" value="{{ user.first_name|default:'' }}" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+                    </div>
+                    <div>
+                        <label for="tc-ep-last" style="font-size:11px;font-weight:700;color:#475569;display:block;margin-bottom:3px;">Last Name</label>
+                        <input id="tc-ep-last" type="text" value="{{ user.last_name|default:'' }}" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+                    </div>
+                </div>
+                <div style="margin-bottom:8px;">
+                    <label for="tc-ep-user" style="font-size:11px;font-weight:700;color:#475569;display:block;margin-bottom:3px;">Username *</label>
+                    <input id="tc-ep-user" type="text" value="{{ user.username }}" required style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+                </div>
+                <div id="tc-ep-status" style="font-size:12px;margin-bottom:8px;"></div>
+                <div style="display:flex;gap:8px;justify-content:flex-end;">
+                    <button type="button" id="tc-ep-cancel" style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;font-size:12px;cursor:pointer;">Cancel</button>
+                    <button type="submit" style="padding:7px 14px;border-radius:8px;border:none;background:#be185d;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Save Profile</button>
+                </div>
+            </form>
+            <script>
+                (function () {
+                    var toggleBtn = document.getElementById('tc-edit-profile-toggle');
+                    var form = document.getElementById('tc-edit-profile-form');
+                    var cancelBtn = document.getElementById('tc-ep-cancel');
+                    var statusEl = document.getElementById('tc-ep-status');
+                    if (!toggleBtn || !form) return;
+                    toggleBtn.addEventListener('click', function () {
+                        form.style.display = form.style.display === 'none' ? 'block' : 'none';
+                    });
+                    if (cancelBtn) {
+                        cancelBtn.addEventListener('click', function () {
+                            form.style.display = 'none';
+                        });
+                    }
+                    form.addEventListener('submit', async function (e) {
+                        e.preventDefault();
+                        statusEl.textContent = 'Saving...';
+                        statusEl.style.color = '#475569';
+                        var csrfMatch = document.cookie.match(/csrftoken=([^;]+)/);
+                        var csrf = csrfMatch ? decodeURIComponent(csrfMatch[1]) : '';
+                        try {
+                            var res = await fetch('/accounts/api/profile/', {
+                                method: 'PATCH',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'X-CSRFToken': csrf
+                                },
+                                credentials: 'same-origin',
+                                body: JSON.stringify({
+                                    first_name: document.getElementById('tc-ep-first').value,
+                                    last_name: document.getElementById('tc-ep-last').value,
+                                    username: document.getElementById('tc-ep-user').value
+                                })
+                            });
+                            var data = await res.json();
+                            if (!res.ok || !data.success) {
+                                statusEl.textContent = (data && (data.error || data.message)) || 'Could not update profile.';
+                                statusEl.style.color = '#b91c1c';
+                                return;
+                            }
+                            var u = data.user || {};
+                            var full = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username;
+                            var nameEl = document.getElementById('tc-prof-fullname');
+                            var userEl = document.getElementById('tc-prof-username');
+                            if (nameEl) nameEl.textContent = full;
+                            if (userEl) userEl.textContent = u.username || '';
+                            statusEl.textContent = 'Profile updated.';
+                            statusEl.style.color = '#15803d';
+                            setTimeout(function () { form.style.display = 'none'; }, 700);
+                        } catch (err) {
+                            statusEl.textContent = 'Network error while saving profile.';
+                            statusEl.style.color = '#b91c1c';
+                        }
+                    });
+                })();
+            </script>
         </section>
 
         <section class="dashboard-card shopping-card">

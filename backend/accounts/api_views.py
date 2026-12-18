@@ -7,7 +7,7 @@ from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.authentication import TokenAuthentication
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.authtoken.models import Token
 
 from orders.models import Order
@@ -183,20 +183,68 @@ class LogoutAPIView(APIView):
 
 
 class ProfileAPIView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [TokenAuthentication, SessionAuthentication]
     permission_classes = [IsAuthenticated]
 
+    def _serialize_user(self, user):
+        return {
+            "id": user.id,
+            "username": user.username,
+            "email": user.email,
+            "first_name": user.first_name or "",
+            "last_name": user.last_name or "",
+            "date_joined": user.date_joined.isoformat() if user.date_joined else "",
+        }
+
     def get(self, request):
+        return Response(
+            {
+                "success": True,
+                "user": self._serialize_user(request.user),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request):
         user = request.user
+        data = request.data if isinstance(request.data, dict) else {}
+
+        first_name = (
+            str(data.get("first_name")).strip()[:150]
+            if "first_name" in data and data.get("first_name") is not None
+            else user.first_name
+        )
+        last_name = (
+            str(data.get("last_name")).strip()[:150]
+            if "last_name" in data and data.get("last_name") is not None
+            else user.last_name
+        )
+
+        new_username = user.username
+        if "username" in data and data.get("username") is not None:
+            candidate = str(data.get("username")).strip()
+            if not candidate or len(candidate) > 150:
+                return Response(
+                    {"success": False, "error": "Username must be between 1 and 150 characters."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if User.objects.filter(username__iexact=candidate).exclude(pk=user.pk).exists():
+                return Response(
+                    {"success": False, "error": "Username already exists."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            new_username = candidate
+
+        user.first_name = first_name
+        user.last_name = last_name
+        user.username = new_username
+        user.save(update_fields=["first_name", "last_name", "username"])
 
         return Response(
             {
                 "success": True,
-                "user": {
-                    "id": user.id,
-                    "username": user.username,
-                    "email": user.email,
-                },
+                "message": "Profile updated successfully.",
+                "user": self._serialize_user(user),
             },
             status=status.HTTP_200_OK,
         )

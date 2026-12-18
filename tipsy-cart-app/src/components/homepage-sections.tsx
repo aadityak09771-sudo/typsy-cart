@@ -17,6 +17,7 @@ import {
   HomepageDealProduct,
   HomepagePayload,
   PromoBannerCardData,
+  TopCategoryTabData,
 } from '@/services/homepage';
 
 type HomepageSectionsProps = {
@@ -37,6 +38,9 @@ type HomepageSectionsProps = {
   isWishlisted: (productId: number) => boolean;
   wishlistTogglingIds: Record<number, boolean>;
   storeProducts: CatalogProduct[];
+  onOpenInfoRoute: (
+    route: '/about' | '/contact' | '/faqs' | '/help' | '/track-order'
+  ) => void;
 };
 
 const FEATURE_ICON_MAP: Record<string, string> = {
@@ -49,10 +53,12 @@ const FEATURE_ICON_MAP: Record<string, string> = {
 };
 
 const PROMO_CARD_THEMES: Record<string, { bg: string; border: string }> = {
-  mint: { bg: '#ECFDF5', border: '#BBF7D0' },
+  mint: { bg: '#ECFDF5', border: '#A7F3D0' },
   pink: { bg: '#FDF2F8', border: '#FBCFE8' },
   blue: { bg: '#EFF6FF', border: '#BFDBFE' },
   amber: { bg: '#FEFCE8', border: '#FDE68A' },
+  orange: { bg: '#FFF7ED', border: '#FED7AA' },
+  lavender: { bg: '#FAF5FF', border: '#E9D5FF' },
 };
 
 const BADGE_TONES: Record<string, string> = {
@@ -79,6 +85,15 @@ const SPOTLIGHT_THEMES: Record<string, { bg: string; border: string }> = {
   mint: { bg: '#ECFDF5', border: '#A7F3D0' },
   sky: { bg: '#EFF6FF', border: '#BFDBFE' },
 };
+
+const EXPLORE_PANEL_THEMES: { bg: string; border: string }[] = [
+  { bg: '#FFF5F9', border: '#FBCFE8' },
+  { bg: '#FFFAF3', border: '#FED7AA' },
+  { bg: '#F3FCF6', border: '#BBF7D0' },
+  { bg: '#F2FAFF', border: '#BAE6FD' },
+  { bg: '#FBF7FF', border: '#E9D5FF' },
+  { bg: '#FEFDF2', border: '#FDE047' },
+];
 
 function computeCountdownLabel(
   timerMode: string,
@@ -127,6 +142,7 @@ export function HomepageSections({
   onToggleDealWishlist,
   isWishlisted,
   wishlistTogglingIds,
+  onOpenInfoRoute,
 }: HomepageSectionsProps) {
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -164,6 +180,8 @@ export function HomepageSections({
 
   const daywiseOffers: DayWiseOfferData[] = homepage?.daywise_offers ?? [];
   const promoBanners: PromoBannerCardData[] = homepage?.promo_banner_cards ?? [];
+  const topCategoryTabs: TopCategoryTabData[] =
+    homepage?.top_categories_tabs ?? [];
   const storeSetting = homepage?.store_setting ?? null;
   const firstOrderOffer = homepage?.first_order_offer ?? null;
   const todaysDeals = homepage?.todays_deals;
@@ -171,6 +189,155 @@ export function HomepageSections({
     Boolean(todaysDeals) &&
     !todaysDeals?.is_expired &&
     (todaysDeals?.items?.length ?? 0) > 0;
+
+  const renderHomepageProductCard = (deal: HomepageDealProduct) => {
+    const wishlisted = isWishlisted(deal.id);
+    const busyWishlist = Boolean(wishlistTogglingIds[deal.id]);
+    const variantIdNum =
+      typeof deal.selected_variant_id === 'number'
+        ? deal.selected_variant_id
+        : null;
+
+    return (
+      <Pressable
+        key={deal.id}
+        style={styles.dealCard}
+        onPress={() => onOpenProduct(deal.id, variantIdNum)}
+      >
+        <View style={styles.dealImgBox}>
+          {deal.image_url ? (
+            <Image
+              source={{ uri: deal.image_url }}
+              style={styles.dealImg}
+              resizeMode="contain"
+            />
+          ) : (
+            <Text style={styles.dealEmoji}>🛍️</Text>
+          )}
+
+          {deal.has_discount && deal.discount_percentage > 0 ? (
+            <View style={styles.dealDiscountBadge}>
+              <Text style={styles.dealDiscountText}>
+                {Math.round(deal.discount_percentage)}% OFF
+              </Text>
+            </View>
+          ) : null}
+
+          <Pressable
+            style={[
+              styles.dealWishlistBtn,
+              wishlisted && styles.dealWishlistBtnActive,
+            ]}
+            disabled={busyWishlist}
+            hitSlop={8}
+            onPress={(e) => {
+              e.stopPropagation();
+              onToggleDealWishlist(deal);
+            }}
+          >
+            <Text
+              style={[
+                styles.dealWishlistIcon,
+                wishlisted && styles.dealWishlistIconActive,
+              ]}
+            >
+              {wishlisted ? '♥' : '♡'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.dealBody}>
+          {deal.brand ? (
+            <Text style={styles.dealBrand} numberOfLines={1}>
+              {deal.brand}
+            </Text>
+          ) : null}
+          <Text style={styles.dealName} numberOfLines={2}>
+            {deal.name}
+          </Text>
+          {deal.pack_size ? (
+            <View style={styles.dealUnitPill}>
+              <Text style={styles.dealUnit} numberOfLines={1}>
+                {deal.pack_size}
+              </Text>
+            </View>
+          ) : null}
+
+          {deal.is_variable && deal.colours.length > 0 ? (
+            <View style={styles.swatchRow}>
+              {deal.colours.slice(0, 6).map((c) => (
+                <View
+                  key={c.id}
+                  style={[
+                    styles.swatchDot,
+                    { backgroundColor: c.color_code || '#000000' },
+                  ]}
+                />
+              ))}
+              {deal.extra_colours_count > 0 || deal.colours.length > 6 ? (
+                <Text style={styles.swatchMore}>
+                  +{deal.extra_colours_count || deal.colours.length - 6}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View
+            style={[
+              styles.stockBadge,
+              deal.in_stock ? styles.stockBadgeIn : styles.stockBadgeOut,
+            ]}
+          >
+            <Text
+              style={[
+                styles.stockBadgeText,
+                deal.in_stock
+                  ? styles.stockBadgeTextIn
+                  : styles.stockBadgeTextOut,
+              ]}
+            >
+              {deal.in_stock ? 'IN STOCK' : 'OUT OF STOCK'}
+            </Text>
+          </View>
+
+          <View style={styles.dealPriceRow}>
+            <Text style={styles.dealPrice}>
+              {deal.has_price_range
+                ? `₹${deal.min_price}–₹${deal.max_price}`
+                : `₹${deal.price}`}
+            </Text>
+            {deal.has_discount ? (
+              <Text style={styles.dealOrigPrice}>₹{deal.original_price}</Text>
+            ) : null}
+          </View>
+
+          <Pressable
+            style={[
+              styles.dealAddBtn,
+              !deal.in_stock && styles.dealAddBtnDisabled,
+            ]}
+            disabled={!deal.in_stock}
+            onPress={(e) => {
+              e.stopPropagation();
+              if (deal.is_variable) {
+                onOpenProduct(deal.id, variantIdNum);
+              } else {
+                onQuickAddDeal(deal);
+              }
+            }}
+          >
+            <Text style={styles.dealAddText}>
+              {!deal.in_stock
+                ? 'Out of Stock'
+                : deal.is_variable
+                  ? 'Select Options'
+                  : 'Add to Cart 🛒'}
+            </Text>
+          </Pressable>
+        </View>
+      </Pressable>
+    );
+  };
 
   const handleFirstOrderCodePress = (code: string) => {
     setCopiedCode(true);
@@ -229,8 +396,8 @@ export function HomepageSections({
         </View>
       ) : null}
 
-      {/* 1. Dynamic HeroBanner */}
-      {activeBanner ? (
+      {/* 1. Dynamic HeroBanner (shown cleanly when mobile promo cards are absent) */}
+      {activeBanner && heroPromoCards.length === 0 ? (
         <View style={styles.heroCard}>
           <View style={styles.heroCopyCol}>
             {activeBanner.badge_text ? (
@@ -308,7 +475,7 @@ export function HomepageSections({
                 {item.title}
               </Text>
               {item.subtitle ? (
-                <Text style={styles.featureSub} numberOfLines={2}>
+                <Text style={styles.featureSub} numberOfLines={1}>
                   {item.subtitle}
                 </Text>
               ) : null}
@@ -380,7 +547,7 @@ export function HomepageSections({
         </View>
       ) : null}
 
-      {/* 4. All Categories Visual Strip (matching Website All Categories) */}
+      {/* 4. All Categories 4-Column Visual Grid (matching Website Mobile All Categories) */}
       <View style={styles.sectionBlock}>
         <View style={styles.sectionHeaderRow}>
           <View style={styles.sectionTitleAccentWrap}>
@@ -399,11 +566,7 @@ export function HomepageSections({
         {categoriesError && categories.length === 0 ? (
           <Text style={styles.emptyNoticeText}>{categoriesError}</Text>
         ) : categories.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.catVisualRail}
-          >
+          <View style={styles.catVisualGrid}>
             {categories.map((cat) => {
               const active =
                 selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase();
@@ -439,7 +602,7 @@ export function HomepageSections({
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </View>
         ) : null}
       </View>
 
@@ -600,117 +763,7 @@ export function HomepageSections({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.dealsRail}
           >
-            {todaysDeals.items.map((deal) => {
-              const wishlisted = isWishlisted(deal.id);
-              const busyWishlist = Boolean(wishlistTogglingIds[deal.id]);
-              const variantIdNum =
-                typeof deal.selected_variant_id === 'number'
-                  ? deal.selected_variant_id
-                  : null;
-
-              return (
-                <Pressable
-                  key={deal.id}
-                  style={styles.dealCard}
-                  onPress={() => onOpenProduct(deal.id, variantIdNum)}
-                >
-                  <View style={styles.dealImgBox}>
-                    {deal.image_url ? (
-                      <Image
-                        source={{ uri: deal.image_url }}
-                        style={styles.dealImg}
-                        resizeMode="contain"
-                      />
-                    ) : (
-                      <Text style={styles.dealEmoji}>🛍️</Text>
-                    )}
-
-                    {deal.has_discount && deal.discount_percentage > 0 ? (
-                      <View style={styles.dealDiscountBadge}>
-                        <Text style={styles.dealDiscountText}>
-                          {Math.round(deal.discount_percentage)}% OFF
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    <Pressable
-                      style={[
-                        styles.dealWishlistBtn,
-                        wishlisted && styles.dealWishlistBtnActive,
-                      ]}
-                      disabled={busyWishlist}
-                      hitSlop={8}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        onToggleDealWishlist(deal);
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.dealWishlistIcon,
-                          wishlisted && styles.dealWishlistIconActive,
-                        ]}
-                      >
-                        {wishlisted ? '♥' : '♡'}
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={styles.dealBody}>
-                    {deal.brand ? (
-                      <Text style={styles.dealBrand} numberOfLines={1}>
-                        {deal.brand}
-                      </Text>
-                    ) : null}
-                    <Text style={styles.dealName} numberOfLines={2}>
-                      {deal.name}
-                    </Text>
-                    {deal.pack_size ? (
-                      <Text style={styles.dealUnit} numberOfLines={1}>
-                        {deal.pack_size}
-                      </Text>
-                    ) : null}
-
-                    <View style={styles.dealPriceRow}>
-                      <Text style={styles.dealPrice}>
-                        {deal.has_price_range
-                          ? `₹${deal.min_price}–₹${deal.max_price}`
-                          : `₹${deal.price}`}
-                      </Text>
-                      {deal.has_discount ? (
-                        <Text style={styles.dealOrigPrice}>
-                          ₹{deal.original_price}
-                        </Text>
-                      ) : null}
-                    </View>
-
-                    <Pressable
-                      style={[
-                        styles.dealAddBtn,
-                        !deal.in_stock && styles.dealAddBtnDisabled,
-                      ]}
-                      disabled={!deal.in_stock}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        if (deal.is_variable) {
-                          onOpenProduct(deal.id, variantIdNum);
-                        } else {
-                          onQuickAddDeal(deal);
-                        }
-                      }}
-                    >
-                      <Text style={styles.dealAddText}>
-                        {!deal.in_stock
-                          ? 'Out of Stock'
-                          : deal.is_variable
-                            ? 'Options'
-                            : '+ Add'}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </Pressable>
-              );
-            })}
+            {todaysDeals.items.map(renderHomepageProductCard)}
           </ScrollView>
         </View>
       ) : null}
@@ -764,14 +817,123 @@ export function HomepageSections({
           })}
         </View>
       ) : null}
+
+      {/* 8. Explore Our Top Categories (matching Website Category-Wise Product Panels) */}
+      {topCategoryTabs.length > 0 ? (
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleAccentWrap}>
+              <View style={styles.sectionAccentBar} />
+              <Text style={styles.sectionHeadingText}>
+                Explore Our Top Categories
+              </Text>
+            </View>
+            <Pressable onPress={onViewAllCategories}>
+              <Text style={styles.viewAllLink}>View All →</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.exploreRowsList}>
+            {topCategoryTabs.map((tab, idx) => {
+              const panelTheme =
+                EXPLORE_PANEL_THEMES[idx % EXPLORE_PANEL_THEMES.length];
+              return (
+                <View key={tab.id || tab.slug} style={styles.explorePanel}>
+                  <Pressable
+                    style={[
+                      styles.exploreBannerRow,
+                      {
+                        backgroundColor: panelTheme.bg,
+                        borderColor: panelTheme.border,
+                      },
+                    ]}
+                    onPress={() => onSelectCategory(tab.slug)}
+                  >
+                    <View style={styles.exploreCatVisual}>
+                      {tab.image_url ? (
+                        <Image
+                          source={{ uri: tab.image_url }}
+                          style={styles.exploreCatImg}
+                          resizeMode="contain"
+                        />
+                      ) : (
+                        <Text style={styles.catVisualEmoji}>🛍️</Text>
+                      )}
+                    </View>
+                    <View style={styles.exploreCatMeta}>
+                      <Text style={styles.exploreCatName} numberOfLines={2}>
+                        {tab.name}
+                      </Text>
+                      <View style={styles.exploreViewAllPill}>
+                        <Text style={styles.exploreViewAllPillText}>
+                          View All →
+                        </Text>
+                      </View>
+                    </View>
+                  </Pressable>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.dealsRail}
+                  >
+                    {tab.products.map(renderHomepageProductCard)}
+                  </ScrollView>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
+      {/* 9. Website Kanpur Overview & Quick Answers Card */}
+      <View style={styles.geoAeoCard}>
+        <Text style={styles.geoAeoTitle}>
+          TipsyCart Online Shopping in Kanpur, Uttar Pradesh
+        </Text>
+        <Text style={styles.geoAeoDesc}>
+          Explore and order groceries, fresh cuts, daily essentials, personal
+          care, beauty, fashion, and household products across Kanpur.
+        </Text>
+        <View style={styles.geoMiniGrid}>
+          <View style={styles.geoMiniCard}>
+            <Text style={styles.geoMiniHeading}>Where does TipsyCart serve?</Text>
+            <Text style={styles.geoMiniText}>
+              Serving Kanpur, Uttar Pradesh. Pin your delivery location to
+              verify availability within 10 km.
+            </Text>
+          </View>
+          <View style={styles.geoMiniCard}>
+            <Text style={styles.geoMiniHeading}>How do I place an order?</Text>
+            <Text style={styles.geoMiniText}>
+              Browse categories, add items to your cart, and place your order
+              with Cash on Delivery or online UPI payment.
+            </Text>
+          </View>
+        </View>
+        <View style={styles.geoLinksRow}>
+          <Pressable onPress={onViewAllCategories}>
+            <Text style={styles.geoLinkText}>Browse Categories →</Text>
+          </Pressable>
+          <Pressable onPress={() => onOpenInfoRoute('/about')}>
+            <Text style={styles.geoLinkText}>About Us</Text>
+          </Pressable>
+          <Pressable onPress={() => onOpenInfoRoute('/contact')}>
+            <Text style={styles.geoLinkText}>Contact Support</Text>
+          </Pressable>
+          <Pressable onPress={() => onOpenInfoRoute('/faqs')}>
+            <Text style={styles.geoLinkText}>FAQs</Text>
+          </Pressable>
+        </View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    gap: 14,
-    marginBottom: 14,
+    gap: 10,
+    marginBottom: 8,
   },
   announcementBar: {
     backgroundColor: '#FFF0F6',
@@ -916,28 +1078,28 @@ const styles = StyleSheet.create({
   },
   featureStrip: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     backgroundColor: '#FFF6F9',
     borderWidth: 1,
     borderColor: '#F5DCE8',
-    borderRadius: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 4,
+    borderRadius: 13,
+    paddingVertical: 6,
+    paddingHorizontal: 2,
   },
   featureCell: {
     flex: 1,
     alignItems: 'center',
-    paddingHorizontal: 4,
-    gap: 4,
+    paddingHorizontal: 3,
+    gap: 2,
   },
   featureCellDivider: {
     borderRightWidth: 1,
     borderRightColor: '#F5DCE8',
   },
   featureIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 7,
     backgroundColor: '#FFF0F6',
     borderWidth: 1,
     borderColor: '#FBCFE8',
@@ -945,90 +1107,95 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   featureIconImg: {
-    width: 18,
-    height: 18,
+    width: 15,
+    height: 15,
   },
   featureIconGlyph: {
-    fontSize: 14,
+    fontSize: 12,
   },
   featureTitle: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
     color: '#0F172A',
     textAlign: 'center',
-    lineHeight: 13,
+    lineHeight: 11.5,
   },
   featureSub: {
-    fontSize: 9,
+    fontSize: 8.5,
     fontWeight: '500',
     color: '#64748B',
     textAlign: 'center',
-    lineHeight: 12,
+    lineHeight: 10.5,
   },
   promoStripList: {
-    gap: 10,
+    gap: 8,
   },
   mobilePromoCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 16,
+    gap: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 14,
     borderWidth: 1.5,
-    minHeight: 92,
+    minHeight: 74,
   },
   mobilePromoCopy: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'flex-start',
-    gap: 4,
+    gap: 2.5,
   },
   mobilePromoBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
     borderRadius: 999,
   },
   mobilePromoBadgeText: {
-    fontSize: 9.5,
+    fontSize: 9,
     fontWeight: '800',
     color: '#FFFFFF',
+    lineHeight: 11,
   },
   mobilePromoTitle: {
-    fontSize: 15,
-    fontWeight: '900',
+    fontSize: 13.5,
+    fontWeight: '800',
     color: '#0F172A',
-    lineHeight: 19,
+    lineHeight: 17,
   },
   mobilePromoSub: {
-    fontSize: 11.5,
+    fontSize: 10.5,
     color: '#475569',
-    lineHeight: 15,
+    lineHeight: 13.5,
     fontWeight: '500',
   },
   mobilePromoRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
   mobilePromoMedia: {
-    width: 96,
-    height: 72,
-    borderRadius: 12,
+    width: 78,
+    height: 58,
+    borderRadius: 10,
     backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.06)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    padding: 4,
+    padding: 3,
   },
   mobilePromoImg: {
     width: '100%',
     height: '100%',
   },
   mobilePromoArrowCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#F1DCE6',
@@ -1036,8 +1203,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   mobilePromoArrowText: {
-    fontSize: 13,
-    fontWeight: '900',
+    fontSize: 12,
+    fontWeight: '800',
     color: '#BE185D',
   },
   sectionBlock: {
@@ -1074,19 +1241,25 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#64748B',
   },
-  catVisualRail: {
-    gap: 10,
-    paddingVertical: 2,
+  catVisualGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
   },
   catVisualCard: {
-    width: 102,
+    width: '23.4%',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#F1E6EE',
     borderRadius: 14,
-    padding: 7,
+    padding: 6,
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1,
   },
   catVisualCardActive: {
     borderColor: '#BE185D',
@@ -1094,10 +1267,10 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   catVisualImgBox: {
-    width: 84,
-    height: 68,
+    width: '100%',
+    aspectRatio: 1,
     borderRadius: 10,
-    backgroundColor: '#FAFBFD',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#F1F5F9',
     alignItems: 'center',
@@ -1454,10 +1627,66 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     minHeight: 32,
   },
+  dealUnitPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    marginTop: 1,
+  },
   dealUnit: {
-    fontSize: 10,
+    fontSize: 9.5,
+    color: '#475569',
+    fontWeight: '700',
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 3,
+    marginBottom: 1,
+  },
+  swatchDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.2)',
+  },
+  swatchMore: {
+    fontSize: 9.5,
+    fontWeight: '800',
     color: '#64748B',
-    fontWeight: '600',
+  },
+  stockBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginTop: 3,
+  },
+  stockBadgeIn: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#BBF7D0',
+  },
+  stockBadgeOut: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FECACA',
+  },
+  stockBadgeText: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  stockBadgeTextIn: {
+    color: '#15803D',
+  },
+  stockBadgeTextOut: {
+    color: '#B91C1C',
   },
   dealPriceRow: {
     flexDirection: 'row',
@@ -1550,5 +1779,122 @@ const styles = StyleSheet.create({
     width: 96,
     height: 96,
     borderRadius: 14,
+  },
+  exploreRowsList: {
+    gap: 14,
+  },
+  explorePanel: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#F1E6EE',
+    borderRadius: 16,
+    padding: 10,
+    gap: 10,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  exploreBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  exploreCatVisual: {
+    width: 104,
+    height: 68,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(190, 24, 93, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 4,
+    overflow: 'hidden',
+  },
+  exploreCatImg: {
+    width: '100%',
+    height: '100%',
+  },
+  exploreCatMeta: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 6,
+  },
+  exploreCatName: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: '#0F172A',
+    textAlign: 'center',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  exploreViewAllPill: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.25,
+    borderColor: '#BE185D',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+  },
+  exploreViewAllPillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#BE185D',
+  },
+  geoAeoCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#F1DCE6',
+    borderRadius: 16,
+    padding: 16,
+    gap: 10,
+  },
+  geoAeoTitle: {
+    fontSize: 15.5,
+    fontWeight: '900',
+    color: '#0F172A',
+    lineHeight: 21,
+  },
+  geoAeoDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: '#475569',
+  },
+  geoMiniGrid: {
+    gap: 8,
+  },
+  geoMiniCard: {
+    backgroundColor: '#FDF8FA',
+    borderWidth: 1,
+    borderColor: '#F5E6EE',
+    borderRadius: 10,
+    padding: 10,
+    gap: 3,
+  },
+  geoMiniHeading: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#9D174D',
+  },
+  geoMiniText: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: '#475569',
+  },
+  geoLinksRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 14,
+    paddingTop: 4,
+  },
+  geoLinkText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#A52D55',
   },
 });

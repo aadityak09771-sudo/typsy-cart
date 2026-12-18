@@ -593,8 +593,22 @@
                     <div id="tc-loc-confirm-box" class="tc-loc-confirm-box" style="display:none;">
                         <div class="tc-loc-confirm-title">Confirm Delivery Location</div>
                         <div id="tc-loc-confirm-summary" class="tc-loc-confirm-summary"></div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+                            <div>
+                                <label for="tc-loc-confirm-city">City *</label>
+                                <input id="tc-loc-confirm-city" type="text" required>
+                            </div>
+                            <div>
+                                <label for="tc-loc-confirm-pincode">PIN Code *</label>
+                                <input id="tc-loc-confirm-pincode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit PIN">
+                            </div>
+                        </div>
+                        <div style="margin-top:6px;">
+                            <label for="tc-loc-confirm-address">House No. / Street / Area *</label>
+                            <input id="tc-loc-confirm-address" type="text" placeholder="House no, building, street, locality">
+                        </div>
                         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
-                            <button type="button" id="tc-loc-confirm-back" class="tc-loc-sec-btn">Edit</button>
+                            <button type="button" id="tc-loc-confirm-back" class="tc-loc-sec-btn">Edit Pin</button>
                             <button type="button" id="tc-loc-confirm-save" class="tc-loc-apply-btn">Confirm &amp; Save</button>
                         </div>
                     </div>
@@ -658,8 +672,14 @@
         window.TIPSYCART_MAP_TILE_URL = "{{ map_tile_url|escapejs }}";
         window.TIPSYCART_MAP_ATTRIBUTION = "{{ map_attribution|escapejs }}";
         window.TIPSYCART_SELECTED_LOCATION = {
+            address_id: {{ selected_location.address_id|default:"null" }},
             pincode: "{{ selected_location.pincode|default:''|escapejs }}",
             city: "{{ selected_location.city|default:''|escapejs }}",
+            state: "{{ selected_location.state|default:''|escapejs }}",
+            address_line: "{{ selected_location.address_line|default:''|escapejs }}",
+            latitude: "{{ selected_location.latitude|default:''|escapejs }}",
+            longitude: "{{ selected_location.longitude|default:''|escapejs }}",
+            distance_km: {{ selected_location.distance_km|default:"null" }},
             display: "{{ selected_location.display|default:''|escapejs }}"
         };
     </script>
