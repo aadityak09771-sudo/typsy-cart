@@ -139,6 +139,23 @@ export type TodaysDealsData = {
   items: HomepageDealProduct[];
 };
 
+export type MobileWelcomeCardData = {
+  visible: boolean;
+  badge_text: string;
+  title: string;
+  subtitle: string;
+  cta_text: string;
+  cta_link: string;
+  image_url: string;
+  bg_color: string;
+  accent_color: string;
+};
+
+export type MobileSectionsConfig = {
+  order: string[];
+  visibility: Record<string, boolean>;
+};
+
 export type HomepagePayload = {
   hero_banner: {
     desktop: HeroBannerData | null;
@@ -155,6 +172,8 @@ export type HomepagePayload = {
   daywise_offers: DayWiseOfferData[];
   promo_banner_cards: PromoBannerCardData[];
   store_setting: StoreSettingData | null;
+  mobile_welcome_card: MobileWelcomeCardData;
+  mobile_sections: MobileSectionsConfig;
   first_order_offer: FirstOrderOfferData | null;
   todays_deals: TodaysDealsData;
   top_categories_tabs: TopCategoryTabData[];
@@ -176,6 +195,11 @@ type HomepageApiResponse = {
   daywise_offers?: unknown[];
   promo_banner_cards?: unknown[];
   store_setting?: Record<string, unknown> | null;
+  mobile_welcome_card?: Record<string, unknown> | null;
+  mobile_sections?: {
+    order?: unknown[];
+    visibility?: Record<string, unknown>;
+  } | null;
   first_order_offer?: Record<string, unknown> | null;
   todays_deals?: {
     title?: unknown;
@@ -448,6 +472,61 @@ export async function fetchHomepageData(): Promise<HomepagePayload> {
           is_deals_expired: Boolean(rawStoreSetting.is_deals_expired),
         }
       : null,
+    mobile_welcome_card: (() => {
+      const rawWc = data.mobile_welcome_card;
+      const storeName = rawStoreSetting?.store_name
+        ? String(rawStoreSetting.store_name)
+        : 'TipsyCart';
+      return {
+        visible:
+          rawWc && typeof rawWc.visible === 'boolean' ? rawWc.visible : true,
+        badge_text:
+          rawWc && rawWc.badge_text
+            ? String(rawWc.badge_text)
+            : "KANPUR'S HYPERLOCAL STORE",
+        title:
+          rawWc && rawWc.title
+            ? String(rawWc.title)
+            : `Welcome to ${storeName}`,
+        subtitle:
+          rawWc && rawWc.subtitle
+            ? String(rawWc.subtitle)
+            : 'Everything you need delivered with ease.',
+        cta_text:
+          rawWc && rawWc.cta_text != null ? String(rawWc.cta_text) : 'Shop Now',
+        cta_link:
+          rawWc && rawWc.cta_link ? String(rawWc.cta_link) : '/categories/',
+        image_url:
+          rawWc && rawWc.image_url
+            ? resolveMediaUrl(String(rawWc.image_url))
+            : '',
+        bg_color:
+          rawWc && rawWc.bg_color ? String(rawWc.bg_color) : '#0F2544',
+        accent_color:
+          rawWc && rawWc.accent_color ? String(rawWc.accent_color) : '#F59E0B',
+      };
+    })(),
+    mobile_sections: (() => {
+      const defaultOrder = [
+        'welcome',
+        'shop_by_category',
+        'todays_deals',
+        'promo_cards',
+        'explore_categories',
+        'category_sections',
+      ];
+      const rawSec = data.mobile_sections;
+      const order =
+        rawSec && Array.isArray(rawSec.order) && rawSec.order.length > 0
+          ? rawSec.order.map(String)
+          : defaultOrder;
+      const rawVis = rawSec?.visibility ?? {};
+      const visibility: Record<string, boolean> = {};
+      for (const k of defaultOrder) {
+        visibility[k] = typeof rawVis[k] === 'boolean' ? rawVis[k] : true;
+      }
+      return { order, visibility };
+    })(),
     first_order_offer: rawFirstOrderOffer
       ? {
           code: String(rawFirstOrderOffer.code ?? ''),

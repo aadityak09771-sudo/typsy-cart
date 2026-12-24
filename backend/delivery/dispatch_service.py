@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import logging
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -14,6 +16,7 @@ from delivery.tracking_service import (
     ACTIVE_DELIVERY_STATUSES,
     LOCATION_STALE_SECONDS,
     TERMINAL_DELIVERY_STATUSES,
+    get_partner_standby_location,
     haversine_km,
 )
 from orders.models import Order, PortalNotification
@@ -54,28 +57,52 @@ def _partner_has_active_assignment(partner: DeliveryPartner) -> bool:
     )
 
 
-def get_eligible_nearby_partners(order: Order) -> list[tuple[DeliveryPartner, float]]:
+def get_order_handover_pin(order: Order) -> str:
+    """Return a deterministic 4-digit store-to-driver pickup verification code for an order."""
+    if not order or not order.pk:
+        return ""
+    seed = f"pickup:{order.pk}:{order.created_at.isoformat() if order.created_at else ''}".encode("utf-8")
+    digest = hmac.new(settings.SECRET_KEY.encode("utf-8"), seed, hashlib.sha256).hexdigest()
+    code = (int(digest[:8], 16) % 9000) + 1000
+    return str(code)
+
+
+def get_order_delivery_otp(order: Order) -> str:
+    """Return a deterministic 4-digit customer handover OTP for an order."""
+    if not order or not order.pk:
+        return ""
+    seed = f"deliver:{order.pk}:{order.created_at.isoformat() if order.created_at else ''}".encode("utf-8")
+    digest = hmac.new(settings.SECRET_KEY.encode("utf-8"), seed, hashlib.sha256).hexdigest()
+    code = (int(digest[:8], 16) % 9000) + 1000
+    return str(code)
+
+
+def get_eligible_nearby_partners(
+    order: Order,
+    *,
+    max_radius_km: float | None = None,
+    exclude_partner_ids: set[int] | None = None,
+) -> list[tuple[DeliveryPartner, float]]:
     """
-    Find active, available ('available'), non-stale-GPS drivers within DRIVER_DISPATCH_RADIUS_KM
-    of the configured Store location. Sorted nearest-first.
+    Find active, available ('available'), non-stale-GPS (live OR standby check-in) drivers
+    within radius_km of the configured Store location. Sorted nearest-first.
     """
     store_loc = get_configured_store_location()
     if not store_loc:
         return []
 
     store_lat, store_lng = store_loc
-    radius_km = float(getattr(settings, "DRIVER_DISPATCH_RADIUS_KM", 5.0))
+    radius_km = float(
+        max_radius_km if max_radius_km is not None else getattr(settings, "DRIVER_DISPATCH_RADIUS_KM", 5.0)
+    )
     stale_cutoff = timezone.now() - timedelta(seconds=LOCATION_STALE_SECONDS)
+    excluded = exclude_partner_ids or set()
 
     candidates = (
         DeliveryPartner.objects.filter(
             is_active=True,
             availability_status="available",
             user__is_active=True,
-            current_latitude__isnull=False,
-            current_longitude__isnull=False,
-            location_updated_at__isnull=False,
-            location_updated_at__gte=stale_cutoff,
         )
         .select_related("user")
         .order_by("id")
@@ -83,14 +110,29 @@ def get_eligible_nearby_partners(order: Order) -> list[tuple[DeliveryPartner, fl
 
     eligible: list[tuple[DeliveryPartner, float]] = []
     for partner in candidates:
-        if _partner_has_active_assignment(partner):
+        if partner.pk in excluded or _partner_has_active_assignment(partner):
             continue
-        dist_km = haversine_km(
-            store_lat,
-            store_lng,
-            partner.current_latitude,
-            partner.current_longitude,
-        )
+
+        lat = None
+        lng = None
+        if (
+            partner.current_latitude is not None
+            and partner.current_longitude is not None
+            and partner.location_updated_at is not None
+            and partner.location_updated_at >= stale_cutoff
+        ):
+            lat = partner.current_latitude
+            lng = partner.current_longitude
+        else:
+            standby = get_partner_standby_location(partner)
+            if standby:
+                lat = standby["lat"]
+                lng = standby["lng"]
+
+        if lat is None or lng is None:
+            continue
+
+        dist_km = haversine_km(store_lat, store_lng, lat, lng)
         if dist_km <= radius_km:
             eligible.append((partner, dist_km))
 
@@ -113,7 +155,13 @@ def _notify_admin_dispatch_fallback(order: Order, event_type: str, title: str, m
         )
 
 
-def dispatch_nearby_drivers(order: Order) -> dict:
+def dispatch_nearby_drivers(
+    order: Order,
+    *,
+    radius_km: float | None = None,
+    round_stage: int = 1,
+    exclude_partner_ids: set[int] | None = None,
+) -> dict:
     """
     Start automatic nearby driver discovery ONLY when order.status == 'Packed'
     and no active assignment or active offer already exists.
@@ -127,7 +175,8 @@ def dispatch_nearby_drivers(order: Order) -> dict:
     if existing_active:
         return {"status": "already_assigned", "offered_count": 0}
 
-    check_and_handle_expired_offers(order)
+    if round_stage == 1:
+        check_and_handle_expired_offers(order)
 
     already_pending = PortalNotification.objects.filter(
         order=order,
@@ -148,20 +197,25 @@ def dispatch_nearby_drivers(order: Order) -> dict:
         )
         return {"status": "store_unconfigured", "offered_count": 0}
 
-    eligible = get_eligible_nearby_partners(order)
+    eligible = get_eligible_nearby_partners(
+        order,
+        max_radius_km=radius_km,
+        exclude_partner_ids=exclude_partner_ids,
+    )
     if not eligible:
-        OrderStatusHistory.objects.create(
-            order=order,
-            previous_status=order.status,
-            new_status=order.status,
-            remarks="[DISPATCH_NO_DRIVER] No eligible nearby online drivers with fresh GPS found.",
-        )
-        _notify_admin_dispatch_fallback(
-            order,
-            "dispatch_no_driver",
-            "No Nearby Drivers Available — Manual Assignment Needed",
-            f"Order #{order.pk} is Packed, but no online nearby drivers with fresh GPS were found. Please assign manually.",
-        )
+        if round_stage == 1:
+            OrderStatusHistory.objects.create(
+                order=order,
+                previous_status=order.status,
+                new_status=order.status,
+                remarks="[DISPATCH_NO_DRIVER] No eligible nearby online drivers with fresh GPS found.",
+            )
+            _notify_admin_dispatch_fallback(
+                order,
+                "dispatch_no_driver",
+                "No Nearby Drivers Available — Manual Assignment Needed",
+                f"Order #{order.pk} is Packed, but no online nearby drivers with fresh GPS were found. Please assign manually.",
+            )
         return {"status": "no_nearby_drivers", "offered_count": 0}
 
     now = timezone.now()
@@ -180,7 +234,7 @@ def dispatch_nearby_drivers(order: Order) -> dict:
             event_type="delivery_offer",
             event_key=f"driver:u{partner.user_id}:order:{order.pk}:offer:{dispatch_round}",
             order=order,
-            title="New Nearby Order Offer!",
+            title="New Nearby Order Offer!" if round_stage == 1 else "Expanded Radius Order Offer!",
             message=f"Order #{order.pk} • {area} • ~{dist_str} km from store • {item_count} item(s)",
             action_url="/delivery/dashboard/",
             metadata={
@@ -193,6 +247,7 @@ def dispatch_nearby_drivers(order: Order) -> dict:
                 "offer_status": "pending",
                 "expires_at": expires_at.isoformat(),
                 "dispatch_round": dispatch_round,
+                "round_stage": round_stage,
             },
         )
         offered_names.append(f"{partner.get_display_name()} ({dist_str} km)")
@@ -201,10 +256,11 @@ def dispatch_nearby_drivers(order: Order) -> dict:
         order=order,
         previous_status=order.status,
         new_status=order.status,
-        remarks=f"[DISPATCH_OFFERED] Sent offer to {len(offered_names)} nearby driver(s): {', '.join(offered_names)}.",
+        remarks=f"[DISPATCH_OFFERED] Round {round_stage}: sent offer to {len(offered_names)} nearby driver(s): {', '.join(offered_names)}.",
     )
     return {
         "status": "offered",
+        "round_stage": round_stage,
         "offered_count": len(offered_names),
         "expires_at": expires_at.isoformat(),
     }
@@ -272,6 +328,34 @@ def check_and_handle_expired_offers(order: Order | None = None) -> int:
             metadata__offer_status="pending",
         ).exists()
         if not still_pending:
+            prior_offers = list(
+                PortalNotification.objects.filter(
+                    order=target_order,
+                    role="driver",
+                    event_type="delivery_offer",
+                ).values_list("metadata", flat=True)
+            )
+            max_stage = max(
+                [int((m or {}).get("round_stage") or 1) for m in prior_offers],
+                default=1,
+            )
+            seen_partner_ids = {
+                int((m or {}).get("partner_id"))
+                for m in prior_offers
+                if (m or {}).get("partner_id") is not None
+            }
+            base_radius = float(getattr(settings, "DRIVER_DISPATCH_RADIUS_KM", 5.0))
+            expanded_radius = float(getattr(settings, "DRIVER_DISPATCH_EXPANDED_RADIUS_KM", max(base_radius * 2.0, 10.0)))
+            if max_stage < 2 and expanded_radius > base_radius:
+                round2 = dispatch_nearby_drivers(
+                    target_order,
+                    radius_km=expanded_radius,
+                    round_stage=2,
+                    exclude_partner_ids=seen_partner_ids,
+                )
+                if round2.get("offered_count", 0) > 0:
+                    continue
+
             _notify_admin_dispatch_fallback(
                 target_order,
                 "dispatch_timeout",
@@ -400,6 +484,9 @@ def respond_to_delivery_offer(
 
             order.status = "Accepted"
             order.save(update_fields=["status"])
+            from orders.services import attribute_order_tip_to_partner
+
+            attribute_order_tip_to_partner(order, partner)
 
             OrderStatusHistory.objects.create(
                 order=order,

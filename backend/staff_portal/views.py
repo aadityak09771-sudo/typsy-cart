@@ -42,9 +42,16 @@ from .permissions import (
 from .services import (
     ALLOWED_STAFF_ORDER_STATUSES,
     StaffServiceError,
+    auto_assign_free_picker,
+    claim_order_for_picker,
     create_staff_category,
     create_staff_product,
     create_staff_subcategory,
+    get_online_pickers_summary,
+    get_order_claims_map,
+    get_picker_shift_status,
+    release_order_picker_claim,
+    set_picker_shift_status,
     update_staff_order_status,
     update_staff_packing_status,
     report_staff_packing_issue,
@@ -198,11 +205,13 @@ def staff_dashboard_view(request):
 
 @staff_required("can_view_products", "can_manage_inventory")
 def staff_products_view(request):
+    from products.services.admin_search import normalize_admin_search_query, search_products_queryset
+
     profile = request.staff_profile
-    q = request.GET.get("q", "").strip()
-    qs = Product.objects.select_related("category_ref", "vendor__shop").order_by("-created_at")
+    q = normalize_admin_search_query(request.GET.get("q", ""))
+    qs = Product.objects.select_related("category_ref", "subcategory_ref", "vendor__shop").order_by("-created_at")
     if q:
-        qs = qs.filter(Q(name__icontains=q) | Q(product_number__icontains=q) | Q(brand__icontains=q))
+        qs = search_products_queryset(qs, q)
     paginator = Paginator(qs, 20)
     page_obj = paginator.get_page(request.GET.get("page"))
 
@@ -445,8 +454,19 @@ def staff_packing_queue_view(request):
     paginator = Paginator(qs, 20)
     page_obj = paginator.get_page(request.GET.get("page"))
 
+    from delivery.dispatch_service import get_order_handover_pin
+
+    order_ids = [o.id for o in page_obj]
+    claims_map = get_order_claims_map(order_ids)
+    only_mine = request.GET.get("mine") == "1"
+
     packing_orders = []
     for order in page_obj:
+        claim = claims_map.get(order.id)
+        claimed_by_me = bool(claim and claim.get("staff_id") == profile.pk)
+        if only_mine and not claimed_by_me:
+            continue
+
         next_status = PACKING_TRANSITIONS.get(order.status)
         next_label = ""
         if next_status == "Processing":
@@ -486,6 +506,10 @@ def staff_packing_queue_view(request):
             "created_at": order.created_at,
             "items": items,
             "packing_instructions": "Verify product names, variants/SKUs, and quantities before sealing.",
+            "claim": claim,
+            "claimed_by_me": claimed_by_me,
+            "claimed_by_other": bool(claim and not claimed_by_me),
+            "pickup_pin": get_order_handover_pin(order) if order.status == "Packed" else "",
         })
 
     return render(request, "staff_portal/packing.html", {
@@ -493,8 +517,65 @@ def staff_packing_queue_view(request):
         "page_obj": page_obj,
         "packing_orders": packing_orders,
         "status_filter": status_filter,
+        "only_mine": only_mine,
+        "picker_shift": get_picker_shift_status(profile),
+        "online_pickers": get_online_pickers_summary(),
         "allowed_statuses": PACKING_QUEUE_STATUSES,
     })
+
+
+@require_POST
+@staff_required("can_pack_orders")
+def staff_packing_availability_view(request):
+    profile = request.staff_profile
+    next_shift = request.POST.get("shift_status", "")
+    try:
+        saved = set_picker_shift_status(profile, next_shift)
+        messages.success(request, f"Picker shift status updated to {saved.title()}.")
+    except StaffServiceError as exc:
+        messages.error(request, exc.message)
+    return redirect("staff_portal:packing_queue")
+
+
+@require_POST
+@staff_required("can_pack_orders")
+def staff_packing_claim_view(request, order_id):
+    profile = request.staff_profile
+    order = get_object_or_404(Order, pk=order_id)
+    try:
+        claim_order_for_picker(profile, order, start_processing=True)
+        messages.success(request, f"Order #{order.id} claimed and moved to Processing.")
+    except StaffServiceError as exc:
+        messages.error(request, exc.message)
+    return redirect("staff_portal:packing_queue")
+
+
+@require_POST
+@staff_required("can_pack_orders")
+def staff_packing_release_view(request, order_id):
+    profile = request.staff_profile
+    order = get_object_or_404(Order, pk=order_id)
+    try:
+        release_order_picker_claim(profile, order)
+        messages.info(request, f"Released claim on Order #{order.id}.")
+    except StaffServiceError as exc:
+        messages.error(request, exc.message)
+    return redirect("staff_portal:packing_queue")
+
+
+@require_POST
+@staff_required("can_pack_orders")
+def staff_packing_auto_assign_view(request):
+    unclaimed = Order.objects.filter(status__in=("Pending", "Confirmed")).order_by("created_at")
+    assigned_count = 0
+    for order in unclaimed:
+        if auto_assign_free_picker(order) is not None:
+            assigned_count += 1
+    if assigned_count:
+        messages.success(request, f"Auto-assigned {assigned_count} pending order(s) to available pickers.")
+    else:
+        messages.info(request, "No unclaimed orders or available online pickers right now.")
+    return redirect("staff_portal:packing_queue")
 
 
 @require_POST

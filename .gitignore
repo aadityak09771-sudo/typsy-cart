@@ -5,6 +5,8 @@
 !.env.example
 backend/.env
 tipsy-cart-app/.env*
+google-services.json
+tipsy-cart-app/google-services.json
 *firebase-adminsdk*.json
 *service-account*.json
 *.jks
@@ -64,3 +66,5 @@ Thumbs.db
 *.log
 scratch/
 backend/scratch/
+
+/tipsy-cart-app/eas-inspect/

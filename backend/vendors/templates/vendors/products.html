@@ -5,7 +5,12 @@
 <div class="tc-card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
         <h1 style="margin:0;font-size:21px;">My Products</h1>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <form method="get" style="display:flex;gap:6px;">
+                {% if status_filter %}<input type="hidden" name="approval_status" value="{{ status_filter }}">{% endif %}
+                <input type="text" name="q" value="{{ query|default:'' }}" placeholder="Search name, SKU, barcode..." style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;">
+                <button type="submit" class="tc-btn tc-btn-sec">Search</button>
+            </form>
             <a href="{% url 'vendors:products' %}" class="tc-btn tc-btn-sec">All</a>
             <a href="?approval_status=approved" class="tc-btn tc-btn-sec">Approved</a>
             <a href="?approval_status=pending" class="tc-btn tc-btn-sec">Pending</a>

@@ -14,6 +14,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.db.models import Q
 
 from orders.models import Order
+from .context_processors import _hydrate_default_customer_location
 from .services.auth_security import (
     check_login_security_state,
     clear_login_security_state,
@@ -168,6 +169,10 @@ def verify_otp_view(request):
             return JsonResponse({"success": False, "error": err_msg}, status=err_status)
 
         login(request, user, backend="accounts.backends.AutoAdminBackend")
+        request.session["tc_active_portal"] = "customer"
+        request.session.pop("pending_otp_username", None)
+        request.session.pop("pending_otp_name", None)
+        _hydrate_default_customer_location(request, user)
         display_name = user.first_name or user.username
         if is_new_user:
             messages.success(request, f"Welcome to TipsyCart, {display_name}! 🎉")
@@ -198,6 +203,7 @@ def verify_otp_view(request):
             return JsonResponse({"success": False, "error": "Delivery partner account not found or deactivated."}, status=403)
 
         login(request, partner.user, backend="accounts.backends.AutoAdminBackend")
+        request.session["tc_active_portal"] = "driver"
         messages.success(request, f"Welcome back, {partner.get_display_name()}! 🛵")
 
         reset_token = create_password_reset_token(partner.user.id, email, extra.get("otp_id", 0))
@@ -261,7 +267,15 @@ def login_view(request):
     if request.user.is_authenticated:
         if request.user.is_staff:
             return redirect("admin:index")
-        return redirect("dashboard")
+        active_portal = request.session.get("tc_active_portal", "")
+        if hasattr(request.user, "delivery_profile") and active_portal != "customer":
+            if request.GET.get("switch") == "customer":
+                request.session["tc_active_portal"] = "customer"
+                _hydrate_default_customer_location(request, request.user)
+                messages.success(request, "Switched to Customer Portal.")
+                return redirect("dashboard")
+        else:
+            return redirect("dashboard")
 
     submitted_user = str(request.POST.get("username") or "").strip()
     sec = check_login_security_state("customer", request, submitted_user)
@@ -307,6 +321,9 @@ def login_view(request):
             user = form.get_user()
             clear_login_security_state("customer", request, submitted_user)
             login(request, user, backend="accounts.backends.AutoAdminBackend")
+            if not user.is_staff:
+                request.session["tc_active_portal"] = "customer"
+                _hydrate_default_customer_location(request, user)
 
             messages.success(
                 request,
@@ -343,6 +360,11 @@ def login_view(request):
             "form": form,
             "next": redirect_to,
             "captcha_challenge": captcha_challenge,
+            "driver_session_notice": (
+                request.user.is_authenticated
+                and hasattr(request.user, "delivery_profile")
+                and request.session.get("tc_active_portal", "") != "customer"
+            ),
         }
     )
 
@@ -375,10 +397,30 @@ def admin_logout_view(request):
 
 
 @login_required(login_url="login")
+@require_POST
+def switch_portal_view(request):
+    """Safely switch active portal between Customer and Delivery Partner for the same User identity."""
+    target = (request.POST.get("target") or "customer").strip().lower()
+    if target == "driver":
+        if hasattr(request.user, "delivery_profile") and request.user.delivery_profile.is_active:
+            request.session["tc_active_portal"] = "driver"
+            messages.success(request, f"Switched to Driver Portal ({request.user.delivery_profile.get_display_name()}).")
+            return redirect("delivery:dashboard")
+        messages.error(request, "No active Delivery Partner profile is linked to this account.")
+        return redirect("dashboard")
+
+    request.session["tc_active_portal"] = "customer"
+    _hydrate_default_customer_location(request, request.user)
+    messages.success(request, "Switched to Customer Portal.")
+    return redirect("dashboard")
+
+
+@login_required(login_url="login")
 def dashboard_view(request):
-    # If authenticated user is a delivery partner, redirect to driver dashboard
-    if hasattr(request.user, "delivery_profile"):
-        return redirect("delivery:dashboard")
+    # Ensure visiting Customer Dashboard places dual-role users into Customer Portal mode
+    # instead of redirecting them back to Driver Dashboard.
+    request.session["tc_active_portal"] = "customer"
+    _hydrate_default_customer_location(request, request.user)
 
     customer_orders = (
         Order.objects

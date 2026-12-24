@@ -34,7 +34,8 @@ export default function ContactScreen() {
   const { homepage } = useStore();
   const supportEmail =
     homepage?.store_setting?.contact_email || 'support@tipsycart.in';
-  const contactPhone = homepage?.store_setting?.contact_phone || '';
+  const primaryPhone = '+91 91518 55005';
+  const secondaryPhone = '+91 91518 55112';
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -123,18 +124,27 @@ export default function ContactScreen() {
           </View>
         </Pressable>
 
-        {contactPhone ? (
-          <Pressable
-            style={styles.infoRow}
-            onPress={() => void Linking.openURL(`tel:${contactPhone}`)}
-          >
-            <Text style={styles.infoIcon}>📞</Text>
-            <View style={styles.infoTextWrap}>
-              <Text style={styles.infoLabel}>Support Phone</Text>
-              <Text style={styles.infoLink}>{contactPhone}</Text>
-            </View>
-          </Pressable>
-        ) : null}
+        <Pressable
+          style={styles.infoRow}
+          onPress={() => void Linking.openURL('tel:+919151855005')}
+        >
+          <Text style={styles.infoIcon}>📞</Text>
+          <View style={styles.infoTextWrap}>
+            <Text style={styles.infoLabel}>Support Phone (Primary)</Text>
+            <Text style={styles.infoLink}>{primaryPhone}</Text>
+          </View>
+        </Pressable>
+
+        <Pressable
+          style={styles.infoRow}
+          onPress={() => void Linking.openURL('tel:+919151855112')}
+        >
+          <Text style={styles.infoIcon}>📞</Text>
+          <View style={styles.infoTextWrap}>
+            <Text style={styles.infoLabel}>Support Phone (Alternate)</Text>
+            <Text style={styles.infoLink}>{secondaryPhone}</Text>
+          </View>
+        </Pressable>
 
         <View style={styles.infoRow}>
           <Text style={styles.infoIcon}>📍</Text>
@@ -256,7 +266,7 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   infoLink: {
-    color: '#BE185D',
+    color: '#0F2544',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -267,7 +277,7 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   input: {
-    backgroundColor: '#FFF8FA',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E5E7EB',
     borderRadius: 11,
@@ -286,7 +296,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   topicChip: {
-    backgroundColor: '#FFF8FA',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E5E7EB',
     borderRadius: 999,
@@ -294,8 +304,8 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   topicChipActive: {
-    backgroundColor: '#D63384',
-    borderColor: '#D63384',
+    backgroundColor: '#F97316',
+    borderColor: '#F97316',
   },
   topicChipText: {
     fontSize: 12.5,
@@ -324,7 +334,7 @@ const styles = StyleSheet.create({
   },
   submitBtn: {
     marginTop: 6,
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',

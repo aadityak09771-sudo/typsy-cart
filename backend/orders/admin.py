@@ -263,10 +263,23 @@ class OrderAdmin(admin.ModelAdmin):
         "user",
         "full_name",
         "phone",
+        "address_label",
+        "house_flat_number",
+        "floor_number",
+        "building_street",
+        "area_locality",
         "address",
         "city",
         "state",
         "pincode",
+        "delivery_instructions",
+        "item_total",
+        "tax_amount",
+        "delivery_fee",
+        "rider_tip",
+        "tip_recipient",
+        "tip_released",
+        "tip_released_at",
         "total_amount",
         "payment_method",
         "created_at",
@@ -466,9 +479,12 @@ class OrderAdmin(admin.ModelAdmin):
                     assignment.notes = notes
                     assignment.save()
 
-                # Update order status to Assigned
+                # Update order status to Assigned and bind active tip recipient
                 order.status = "Assigned"
                 order.save(update_fields=["status"])
+                from orders.services import attribute_order_tip_to_partner
+
+                attribute_order_tip_to_partner(order, selected_partner)
 
                 # Log status history
                 OrderStatusHistory.objects.create(
@@ -552,6 +568,13 @@ class OrderAdmin(admin.ModelAdmin):
 
             if old_status is not None and old_status != obj.status:
                 sync_coupon_redemption_for_order_status(obj, obj.status, previous_status=old_status)
+                if obj.status == "Delivered":
+                    from orders.photo_service import delete_order_building_photo
+                    from orders.services import release_order_tip_on_delivery
+
+                    assigned_partner = getattr(getattr(obj, "delivery_assignment", None), "partner", None)
+                    release_order_tip_on_delivery(obj, assigned_partner, actor_user=request.user)
+                    delete_order_building_photo(obj, reason="delivered")
 
                 if old_status != "Cancelled" and obj.status == "Cancelled":
                     for item in obj.items.all():

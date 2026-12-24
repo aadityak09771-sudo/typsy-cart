@@ -1,16 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import {
   ActivityIndicator,
-  Dimensions,
   Image,
-  SafeAreaView,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useStore } from '@/context/store-context';
@@ -18,14 +21,14 @@ import {
   CatalogProduct,
   findMatchingVariant,
   formatINR,
+  getProductGalleryImages,
   ProductVariant,
-  resolveMediaUrl,
   searchProducts,
 } from '@/services/catalog';
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-
 export default function ProductDetailScreen() {
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
   const router = useRouter();
   const params = useLocalSearchParams<{
     id?: string;
@@ -147,36 +150,13 @@ export default function ProductDetailScreen() {
     if (!product) {
       return [];
     }
-    const candidates: string[] = [];
-    if (selectedVariant?.image_url) {
-      candidates.push(selectedVariant.image_url);
-    }
-    if (selectedVariant?.images?.length) {
-      candidates.push(...selectedVariant.images);
-    }
-    if (product.image_url) {
-      candidates.push(product.image_url);
-    }
-    if (product.gallery_images.length) {
-      candidates.push(...product.gallery_images);
-    }
-    for (const c of product.colours) {
-      if (c.image_url) {
-        candidates.push(c.image_url);
-      }
-    }
-
-    const unique: string[] = [];
-    const seen = new Set<string>();
-    for (const raw of candidates) {
-      const resolved = resolveMediaUrl(raw);
-      if (resolved && !seen.has(resolved)) {
-        seen.add(resolved);
-        unique.push(resolved);
-      }
-    }
-    return unique;
+    return getProductGalleryImages(product, selectedVariant);
   }, [product, selectedVariant]);
+
+  const galleryScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(
+    null
+  );
+  const heroHeight = Math.min(340, Math.round(screenWidth * 0.82));
 
   const selectedVariantKey = `${product?.id ?? 0}:${selectedVariant?.id ?? 'none'}`;
   const [imageSelection, setImageSelection] = useState({
@@ -186,9 +166,27 @@ export default function ProductDetailScreen() {
   const activeImageIndex =
     imageSelection.key === selectedVariantKey ? imageSelection.index : 0;
 
+  useEffect(() => {
+    galleryScrollRef.current?.scrollTo({ x: 0, animated: false });
+  }, [selectedVariantKey]);
+
+  const handleGalleryScrollEnd = (
+    event: NativeSyntheticEvent<NativeScrollEvent>
+  ) => {
+    if (screenWidth <= 0 || galleryImages.length <= 1) {
+      return;
+    }
+    const offsetX = event.nativeEvent.contentOffset.x;
+    const nextIndex = Math.max(
+      0,
+      Math.min(galleryImages.length - 1, Math.round(offsetX / screenWidth))
+    );
+    setImageSelection({ key: selectedVariantKey, index: nextIndex });
+  };
+
   if (!product && (productsLoading || fallbackLoading)) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <View style={[styles.safeArea, { paddingTop: insets.top }]}>
         <StatusBar barStyle="dark-content" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconBtn} onPress={() => router.back()}>
@@ -198,16 +196,16 @@ export default function ProductDetailScreen() {
           <View style={styles.headerRightSpacer} />
         </View>
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#0F5132" />
+          <ActivityIndicator size="large" color="#0F2544" />
           <Text style={styles.stateTitle}>Loading product...</Text>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (!product) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <View style={[styles.safeArea, { paddingTop: insets.top }]}>
         <StatusBar barStyle="dark-content" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconBtn} onPress={() => router.back()}>
@@ -222,7 +220,7 @@ export default function ProductDetailScreen() {
             {productsError ? 'Could not load product' : 'Product not found'}
           </Text>
           <Text style={styles.stateText}>
-            {productsError || 'Yeh product catalog mein available nahi hai.'}
+            {productsError || 'This product is not available in the catalog.'}
           </Text>
           <View style={styles.stateActions}>
             {productsError ? (
@@ -238,7 +236,7 @@ export default function ProductDetailScreen() {
             </TouchableOpacity>
           </View>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -264,8 +262,6 @@ export default function ProductDetailScreen() {
   const inCartQty = getProductInCartQty(product.id, activeVariantId);
   const wishlisted = isWishlisted(product.id, activeVariantId);
   const wishlistToggling = Boolean(wishlistTogglingIds[product.id]);
-  const currentHeroImage =
-    galleryImages[activeImageIndex] || galleryImages[0] || '';
 
   const showDirectVariantChips =
     product.is_variable &&
@@ -273,8 +269,65 @@ export default function ProductDetailScreen() {
     product.sizes.length === 0 &&
     product.variants.length > 0;
 
+  const isColourAvailable = (colourId: number) => {
+    if (!product.is_variable || product.variants.length === 0) {
+      return true;
+    }
+    return product.variants.some(
+      (v) => v.colour_id === colourId && v.is_available && v.stock > 0
+    );
+  };
+
+  const isSizeAvailable = (sizeId: number) => {
+    if (!product.is_variable || product.variants.length === 0) {
+      return true;
+    }
+    if (product.colours.length > 0 && selectedColourId !== null) {
+      const hasColourBoundVariants = product.variants.some(
+        (v) => v.colour_id !== null
+      );
+      if (hasColourBoundVariants) {
+        return product.variants.some(
+          (v) =>
+            v.colour_id === selectedColourId &&
+            v.size_id === sizeId &&
+            v.is_available &&
+            v.stock > 0
+        );
+      }
+    }
+    return product.variants.some(
+      (v) => v.size_id === sizeId && v.is_available && v.stock > 0
+    );
+  };
+
+  const handleSelectColour = (colourId: number) => {
+    setSelectedColourId(colourId);
+    if (product.sizes.length > 0 && product.variants.length > 0) {
+      const currentComboOk = product.variants.some(
+        (v) =>
+          v.colour_id === colourId &&
+          v.size_id === selectedSizeId &&
+          v.is_available &&
+          v.stock > 0
+      );
+      if (!currentComboOk) {
+        const firstValid = product.variants.find(
+          (v) =>
+            v.colour_id === colourId &&
+            v.size_id !== null &&
+            v.is_available &&
+            v.stock > 0
+        );
+        if (firstValid && firstValid.size_id !== null) {
+          setSelectedSizeId(firstValid.size_id);
+        }
+      }
+    }
+  };
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={[styles.safeArea, { paddingTop: insets.top }]}>
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
@@ -304,16 +357,47 @@ export default function ProductDetailScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.galleryCard}>
-          {currentHeroImage ? (
+        <View
+          style={[
+            styles.galleryCard,
+            { width: screenWidth, height: heroHeight },
+          ]}
+        >
+          {galleryImages.length > 1 ? (
+            <ScrollView
+              ref={galleryScrollRef}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={16}
+              onMomentumScrollEnd={handleGalleryScrollEnd}
+              style={{ width: screenWidth, height: heroHeight }}
+            >
+              {galleryImages.map((uri, idx) => (
+                <View
+                  key={`${uri}-${idx}`}
+                  style={[
+                    styles.heroSlide,
+                    { width: screenWidth, height: heroHeight },
+                  ]}
+                >
+                  <Image
+                    source={{ uri }}
+                    style={styles.heroImage}
+                    resizeMode="contain"
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          ) : galleryImages.length === 1 ? (
             <Image
-              source={{ uri: currentHeroImage }}
+              source={{ uri: galleryImages[0] }}
               style={styles.heroImage}
               resizeMode="contain"
             />
           ) : (
             <View style={styles.heroPlaceholder}>
-              <Text style={styles.heroPlaceholderText}>🛍️</Text>
+              <Ionicons name="bag-handle-outline" size={52} color="#94A3B8" />
             </View>
           )}
 
@@ -343,6 +427,27 @@ export default function ProductDetailScreen() {
               {wishlisted ? '♥' : '♡'}
             </Text>
           </TouchableOpacity>
+
+          {galleryImages.length > 1 ? (
+            <>
+              <View style={styles.heroDotsRow} pointerEvents="none">
+                {galleryImages.map((_, idx) => (
+                  <View
+                    key={idx}
+                    style={[
+                      styles.heroDot,
+                      idx === activeImageIndex && styles.heroDotActive,
+                    ]}
+                  />
+                ))}
+              </View>
+              <View style={styles.heroCounterPill} pointerEvents="none">
+                <Text style={styles.heroCounterText}>
+                  {activeImageIndex + 1}/{galleryImages.length}
+                </Text>
+              </View>
+            </>
+          ) : null}
         </View>
 
         {galleryImages.length > 1 ? (
@@ -357,9 +462,13 @@ export default function ProductDetailScreen() {
                 <TouchableOpacity
                   key={`${uri}-${index}`}
                   style={[styles.thumbItem, selected && styles.thumbItemSelected]}
-                  onPress={() =>
-                    setImageSelection({ key: selectedVariantKey, index })
-                  }
+                  onPress={() => {
+                    setImageSelection({ key: selectedVariantKey, index });
+                    galleryScrollRef.current?.scrollTo({
+                      x: index * screenWidth,
+                      animated: true,
+                    });
+                  }}
                   activeOpacity={0.85}
                 >
                   <Image
@@ -465,14 +574,17 @@ export default function ProductDetailScreen() {
               <View style={styles.optionWrap}>
                 {product.colours.map((colour) => {
                   const selected = colour.id === selectedColourId;
+                  const available = isColourAvailable(colour.id);
                   return (
                     <TouchableOpacity
                       key={colour.id}
                       style={[
                         styles.colourChip,
                         selected && styles.optionChipSelected,
+                        !available && styles.optionChipDisabled,
                       ]}
-                      onPress={() => setSelectedColourId(colour.id)}
+                      disabled={!available}
+                      onPress={() => handleSelectColour(colour.id)}
                       activeOpacity={0.85}
                     >
                       {colour.color_code ? (
@@ -487,6 +599,7 @@ export default function ProductDetailScreen() {
                         style={[
                           styles.optionChipText,
                           selected && styles.optionChipTextSelected,
+                          !available && styles.optionChipTextDisabled,
                         ]}
                       >
                         {colour.name}
@@ -509,13 +622,16 @@ export default function ProductDetailScreen() {
               <View style={styles.optionWrap}>
                 {product.sizes.map((size) => {
                   const selected = size.id === selectedSizeId;
+                  const available = isSizeAvailable(size.id);
                   return (
                     <TouchableOpacity
                       key={size.id}
                       style={[
                         styles.optionChip,
                         selected && styles.optionChipSelected,
+                        !available && styles.optionChipDisabled,
                       ]}
+                      disabled={!available}
                       onPress={() => setSelectedSizeId(size.id)}
                       activeOpacity={0.85}
                     >
@@ -523,6 +639,7 @@ export default function ProductDetailScreen() {
                         style={[
                           styles.optionChipText,
                           selected && styles.optionChipTextSelected,
+                          !available && styles.optionChipTextDisabled,
                         ]}
                       >
                         {size.name}
@@ -542,6 +659,7 @@ export default function ProductDetailScreen() {
               <View style={styles.optionWrap}>
                 {product.variants.map((variant) => {
                   const selected = selectedVariant?.id === variant.id;
+                  const available = variant.is_available && variant.stock > 0;
                   const label =
                     variant.variant_name ||
                     variant.title ||
@@ -553,8 +671,9 @@ export default function ProductDetailScreen() {
                       style={[
                         styles.optionChip,
                         selected && styles.optionChipSelected,
-                        variant.stock <= 0 && styles.optionChipDisabled,
+                        !available && styles.optionChipDisabled,
                       ]}
+                      disabled={!available}
                       onPress={() => setSelectedVariantId(variant.id)}
                       activeOpacity={0.85}
                     >
@@ -562,6 +681,7 @@ export default function ProductDetailScreen() {
                         style={[
                           styles.optionChipText,
                           selected && styles.optionChipTextSelected,
+                          !available && styles.optionChipTextDisabled,
                         ]}
                       >
                         {label} • {formatINR(variant.price)}
@@ -582,12 +702,19 @@ export default function ProductDetailScreen() {
         </View>
       </ScrollView>
 
-      <View style={styles.bottomBar}>
+      <View
+        style={[
+          styles.bottomBar,
+          { paddingBottom: Math.max(insets.bottom, 12) },
+        ]}
+      >
         <View style={styles.bottomPriceCol}>
-          <Text style={styles.bottomPriceLabel}>
+          <Text style={styles.bottomPriceLabel} numberOfLines={1}>
             {selectedVariant?.title ? selectedVariant.title : 'Price'}
           </Text>
-          <Text style={styles.bottomPriceValue}>{formatINR(activePrice)}</Text>
+          <Text style={styles.bottomPriceValue} numberOfLines={1}>
+            {formatINR(activePrice)}
+          </Text>
         </View>
 
         {!activeAvailable ? (
@@ -622,14 +749,14 @@ export default function ProductDetailScreen() {
           </TouchableOpacity>
         )}
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFF8FA',
+    backgroundColor: '#F8FAFC',
   },
   header: {
     height: 58,
@@ -667,9 +794,9 @@ const styles = StyleSheet.create({
     width: 68,
   },
   cartHeaderBtn: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#F3C6D9',
+    borderColor: '#FED7AA',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
@@ -677,7 +804,7 @@ const styles = StyleSheet.create({
   cartHeaderText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#B51D65',
+    color: '#0F2544',
   },
   scroll: {
     flex: 1,
@@ -686,16 +813,55 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
   },
   galleryCard: {
-    width: SCREEN_WIDTH,
-    height: Math.min(340, SCREEN_WIDTH * 0.85),
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
+  heroSlide: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
   heroImage: {
     width: '92%',
-    height: '90%',
+    height: '88%',
+  },
+  heroDotsRow: {
+    position: 'absolute',
+    bottom: 10,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.88)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  heroDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#CBD5E1',
+  },
+  heroDotActive: {
+    width: 14,
+    backgroundColor: '#F97316',
+  },
+  heroCounterPill: {
+    position: 'absolute',
+    bottom: 10,
+    right: 14,
+    backgroundColor: 'rgba(15, 37, 68, 0.8)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  heroCounterText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
   heroPlaceholder: {
     width: '100%',
@@ -739,7 +905,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   thumbItemSelected: {
-    borderColor: '#D63384',
+    borderColor: '#F97316',
     borderWidth: 2,
   },
   thumbImage: {
@@ -757,9 +923,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   brandBadge: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#F3C6D9',
+    borderColor: '#FED7AA',
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 6,
@@ -767,7 +933,7 @@ const styles = StyleSheet.create({
   brandBadgeText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#A51655',
+    color: '#0F2544',
   },
   breadcrumbText: {
     fontSize: 12,
@@ -820,7 +986,7 @@ const styles = StyleSheet.create({
   priceValue: {
     fontSize: 24,
     fontWeight: '900',
-    color: '#A51655',
+    color: '#0F2544',
   },
   originalPriceValue: {
     fontSize: 16,
@@ -918,11 +1084,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   optionChipSelected: {
-    borderColor: '#D63384',
-    backgroundColor: '#FFF0F6',
+    borderColor: '#F97316',
+    backgroundColor: '#FFF7ED',
   },
   optionChipDisabled: {
-    opacity: 0.5,
+    opacity: 0.45,
+    backgroundColor: '#F3F4F6',
+    borderColor: '#E5E7EB',
   },
   optionChipText: {
     fontSize: 13,
@@ -930,7 +1098,11 @@ const styles = StyleSheet.create({
     color: '#374151',
   },
   optionChipTextSelected: {
-    color: '#A51655',
+    color: '#0F2544',
+  },
+  optionChipTextDisabled: {
+    color: '#9CA3AF',
+    textDecorationLine: 'line-through',
   },
   descriptionCard: {
     backgroundColor: '#FFFFFF',
@@ -963,6 +1135,7 @@ const styles = StyleSheet.create({
   },
   bottomPriceCol: {
     flex: 1,
+    minWidth: 0,
   },
   bottomPriceLabel: {
     fontSize: 12,
@@ -975,7 +1148,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   addCartBtn: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     paddingHorizontal: 26,
     paddingVertical: 13,
     borderRadius: 14,
@@ -1001,7 +1174,7 @@ const styles = StyleSheet.create({
   qtyStepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 14,
     paddingHorizontal: 6,
     paddingVertical: 4,
@@ -1011,7 +1184,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: '#A51655',
+    backgroundColor: '#0F2544',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1054,7 +1227,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   primaryBtn: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     paddingHorizontal: 20,
     paddingVertical: 11,
     borderRadius: 12,
@@ -1084,7 +1257,7 @@ const styles = StyleSheet.create({
     borderRadius: 21,
     backgroundColor: '#FFFFFFF0',
     borderWidth: 1.5,
-    borderColor: '#F3C6D9',
+    borderColor: '#FED7AA',
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 2,
@@ -1093,8 +1266,8 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
   },
   wishlistFloatingBtnActive: {
-    backgroundColor: '#FFF0F6',
-    borderColor: '#D63384',
+    backgroundColor: '#FFF7ED',
+    borderColor: '#F97316',
   },
   wishlistFloatingIcon: {
     fontSize: 20,
@@ -1102,6 +1275,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   wishlistFloatingIconActive: {
-    color: '#D63384',
+    color: '#F97316',
   },
 });

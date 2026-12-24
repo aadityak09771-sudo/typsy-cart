@@ -240,6 +240,7 @@ class SitemapAndCanonicalSEOTests(TestCase):
 
 class StageBSEOAndGEOTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.personal_cat = Category.objects.create(
             name="Personal Care Kanpur",
             slug="personal-care-kanpur",
@@ -343,6 +344,9 @@ class StageBSEOAndGEOTests(TestCase):
             stock=4,
             is_active=True,
         )
+
+    def tearDown(self):
+        cache.clear()
 
     def _extract_json_ld_blocks(self, html):
         matches = re.findall(
@@ -1544,7 +1548,7 @@ class HomepageUIRedesignTests(TestCase):
         self.assertIn("object-fit: contain;", css_src)
         self.assertIn("homepage_redesign.css?v=3.0", home_html)
         self.assertIn("homepage_redesign.js?v=2.6", home_html)
-        self.assertIn("common.css?v=6.2", home_html)
+        self.assertIn("common.css?v=6.6", home_html)
         self.assertIn("All Categories", home_html)
         self.assertIn('class="tc-mobile-bottom-nav"', home_html)
         self.assertIn('id="mobile-bottom-cart-btn"', home_html)
@@ -2911,8 +2915,16 @@ class MobileTrackOrderAndNewsletterApiTests(TestCase):
             email="stranger@tipsycart.in",
             password="StrongPass!123",
         )
+        self.staff_user = User.objects.create_user(
+            username="trackstaff",
+            email="staff@tipsycart.in",
+            password="StrongPass!123",
+            is_staff=True,
+        )
         from rest_framework.authtoken.models import Token
         self.owner_token = Token.objects.create(user=self.user)
+        self.other_token = Token.objects.create(user=self.other)
+        self.staff_token = Token.objects.create(user=self.staff_user)
         self.order = Order.objects.create(
             user=self.user,
             full_name="Meera Kanpur",
@@ -2929,22 +2941,28 @@ class MobileTrackOrderAndNewsletterApiTests(TestCase):
         )
 
     def test_track_order_api_privacy_and_owner_access(self):
-        bad_res = self.client.get("/api/track-order/?order_id=abc")
-        self.assertEqual(bad_res.status_code, 400)
-
-        missing_res = self.client.get("/api/track-order/?order_id=999999")
-        self.assertEqual(missing_res.status_code, 404)
-
+        # Unauthenticated guests must be rejected (no guest order lookup or enumeration)
+        self.assertEqual(self.client.get("/api/track-order/?order_id=abc").status_code, 401)
+        self.assertEqual(self.client.get("/api/track-order/?order_id=999999").status_code, 401)
         anon_res = self.client.get(f"/api/track-order/?order_id=%23{self.order.id}")
-        self.assertEqual(anon_res.status_code, 200)
-        anon_json = anon_res.json()
-        self.assertTrue(anon_json["privacy_protected"])
-        self.assertFalse(anon_json["can_view_live_tracking"])
-        self.assertIsNone(anon_json["live_tracking"])
-        self.assertNotIn("Meera Kanpur", anon_json["customer_label"])
-        self.assertNotIn("42 Swaroop Nagar", anon_json["delivery_area"])
-        self.assertIn("208***", anon_json["delivery_area"])
+        self.assertEqual(anon_res.status_code, 401)
+        self.assertNotIn("Meera Kanpur", anon_res.content.decode("utf-8"))
+        self.assertNotIn("42 Swaroop Nagar", anon_res.content.decode("utf-8"))
 
+        # Customer B must never access Customer A's order or distinguish it from a nonexistent ID
+        other_client = Client(HTTP_AUTHORIZATION=f"Token {self.other_token.key}")
+        self.assertEqual(other_client.get("/api/track-order/?order_id=abc").status_code, 400)
+        other_missing_res = other_client.get("/api/track-order/?order_id=999999")
+        other_order_res = other_client.get(f"/api/track-order/?order_id={self.order.id}")
+        self.assertEqual(other_missing_res.status_code, 404)
+        self.assertEqual(other_order_res.status_code, 404)
+        other_body = other_order_res.content.decode("utf-8")
+        self.assertNotIn("Meera Kanpur", other_body)
+        self.assertNotIn("42 Swaroop Nagar", other_body)
+        self.assertNotIn("9876543210", other_body)
+        self.assertNotIn("299.00", other_body)
+
+        # Customer A (owner) can track their own order with full live_tracking dict
         owner_client = Client(HTTP_AUTHORIZATION=f"Token {self.owner_token.key}")
         owner_res = owner_client.get(f"/api/track-order/?order_id={self.order.id}")
         self.assertEqual(owner_res.status_code, 200)
@@ -2952,8 +2970,99 @@ class MobileTrackOrderAndNewsletterApiTests(TestCase):
         self.assertFalse(owner_json["privacy_protected"])
         self.assertTrue(owner_json["can_view_live_tracking"])
         self.assertEqual(owner_json["customer_label"], "Meera Kanpur")
-        self.assertIsNotNone(owner_json["live_tracking"])
+        self.assertIsInstance(owner_json["live_tracking"], dict)
+        self.assertEqual(owner_json["live_tracking"]["order_id"], self.order.id)
         self.assertIn("steps", owner_json["step_info"])
+
+        # Staff/Admin retains authorized tracking access
+        staff_client = Client(HTTP_AUTHORIZATION=f"Token {self.staff_token.key}")
+        staff_res = staff_client.get(f"/api/track-order/?order_id={self.order.id}")
+        self.assertEqual(staff_res.status_code, 200)
+        self.assertEqual(staff_res.json()["order_id"], self.order.id)
+
+        # SSR /track-order/ also blocks guests and Customer B while allowing Customer A & staff
+        guest_ssr = self.client.get(f"/track-order/?order_id={self.order.id}").content.decode("utf-8")
+        self.assertNotIn("Meera Kanpur", guest_ssr)
+        self.assertNotIn("42 Swaroop Nagar", guest_ssr)
+        self.assertIn("Please sign in to track your order", guest_ssr)
+
+        stranger_ssr_client = Client()
+        stranger_ssr_client.force_login(self.other)
+        stranger_ssr = stranger_ssr_client.get(f"/track-order/?order_id={self.order.id}").content.decode("utf-8")
+        self.assertNotIn("Meera Kanpur", stranger_ssr)
+        self.assertNotIn("42 Swaroop Nagar", stranger_ssr)
+        self.assertNotIn("299.00", stranger_ssr)
+        self.assertIn("No order found with ID", stranger_ssr)
+
+        owner_ssr_client = Client()
+        owner_ssr_client.force_login(self.user)
+        owner_ssr = owner_ssr_client.get(f"/track-order/?order_id={self.order.id}").content.decode("utf-8")
+        self.assertIn("Meera Kanpur", owner_ssr)
+        self.assertIn("tc-live-tracking-root", owner_ssr)
+
+        # /orders/api/track/<id>/ must enforce identical guest 401 & anti-enumeration 404
+        self.assertEqual(self.client.get(f"/orders/api/track/{self.order.id}/").status_code, 401)
+        self.assertEqual(other_client.get(f"/orders/api/track/{self.order.id}/").status_code, 404)
+        self.assertEqual(other_client.get("/orders/api/track/999999/").status_code, 404)
+        self.assertEqual(owner_client.get(f"/orders/api/track/{self.order.id}/").status_code, 200)
+        self.assertEqual(staff_client.get(f"/orders/api/track/{self.order.id}/").status_code, 200)
+
+    def test_categories_page_includes_approved_drilldown_json(self):
+        from products.models import Category, Subcategory
+
+        approved_cat = Category.objects.create(
+            name="Approved Veg",
+            slug="approved-veg",
+            is_active=True,
+            approval_status="approved",
+        )
+        approved_sub = Subcategory.objects.create(
+            category=approved_cat,
+            name="Leafy Greens",
+            slug="leafy-greens",
+            is_active=True,
+            approval_status="approved",
+        )
+        pending_sub = Subcategory.objects.create(
+            category=approved_cat,
+            name="Pending Subcat",
+            slug="pending-subcat",
+            is_active=True,
+            approval_status="pending",
+        )
+
+        html = self.client.get("/categories/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn("tc-categories-drilldown-json", html)
+        self.assertIn(approved_sub.name, html)
+        self.assertNotIn(pending_sub.name, html)
+
+    def test_homepage_api_exposes_admin_mobile_welcome_card_and_section_controls(self):
+        from Homepage.models import HeroBanner, StoreSetting
+
+        HeroBanner.objects.create(
+            title="Desktop Only Website Hero",
+            subtitle="Desktop website subtitle",
+            show_on_desktop=True,
+            show_on_mobile=True,
+            is_active=True,
+        )
+        setting = StoreSetting.get_settings()
+        setting.mobile_welcome_title = "Custom Admin Welcome"
+        setting.mobile_welcome_subtitle = "Delivered in 30 mins"
+        setting.mobile_welcome_cta_text = "Browse Now"
+        setting.mobile_welcome_cta_link = "/categories/"
+        setting.show_mobile_todays_deals = False
+        setting.save()
+
+        resp = self.client.get("/api/homepage/")
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertEqual(payload["mobile_welcome_card"]["title"], "Custom Admin Welcome")
+        self.assertEqual(payload["mobile_welcome_card"]["subtitle"], "Delivered in 30 mins")
+        self.assertEqual(payload["mobile_welcome_card"]["cta_text"], "Browse Now")
+        self.assertNotEqual(payload["mobile_welcome_card"]["title"], "Desktop Only Website Hero")
+        self.assertFalse(payload["mobile_sections"]["visibility"]["todays_deals"])
+        self.assertIn("explore_categories", payload["mobile_sections"]["order"])
 
     def test_newsletter_subscribe_api_validates_and_persists(self):
         from Homepage.models import NewsletterSubscriber
@@ -2983,3 +3092,159 @@ class MobileTrackOrderAndNewsletterApiTests(TestCase):
         )
         self.assertEqual(dup_res.status_code, 200)
         self.assertTrue(dup_res.json()["already_subscribed"])
+
+
+class Phase11QuantitySyncBrandingAndSharingTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        User = get_user_model()
+        self.admin_user = User.objects.create_superuser("p11_admin", "p11_admin@tipsycart.in", "AdminPass!2026P11")
+        self.cat = Category.objects.create(
+            name="Phase11 Essentials",
+            slug="phase11-essentials",
+            is_active=True,
+            approval_status="approved",
+        )
+        self.simple_prod = Product.objects.create(
+            name="Phase11 Sync Honey 500g",
+            brand="Kanpur Farms",
+            category=self.cat.name,
+            category_ref=self.cat,
+            product_type="simple",
+            price=Decimal("240.00"),
+            original_price=Decimal("300.00"),
+            stock=15,
+            is_available=True,
+            is_active=True,
+            approval_status="approved",
+        )
+        self.var_prod = Product.objects.create(
+            name="Phase11 Variable Atta",
+            brand="Kanpur Farms",
+            category=self.cat.name,
+            category_ref=self.cat,
+            product_type="variable",
+            price=Decimal("180.00"),
+            original_price=Decimal("200.00"),
+            stock=10,
+            is_available=True,
+            is_active=True,
+            approval_status="approved",
+        )
+        self.size_5kg = ProductSize.objects.create(product=self.var_prod, name="5 kg", display_order=1)
+        self.var_5kg = ProductVariant.objects.create(
+            product=self.var_prod,
+            size=self.size_5kg,
+            variant_name="5 kg Pack",
+            sku="ATTA-5KG-P11",
+            price=Decimal("180.00"),
+            original_price=Decimal("200.00"),
+            stock=10,
+            is_active=True,
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def _login_admin(self, client):
+        client.force_login(self.admin_user)
+        sess = client.session
+        sess["admin_mfa_verified_uid"] = self.admin_user.pk
+        sess.save()
+
+    def test_admin_quick_update_inventory_and_variant_save_sync_with_detail_and_apis(self):
+        admin_client = Client()
+        self._login_admin(admin_client)
+        pub_client = Client()
+
+        # 1. Quick update simple product stock to 7
+        qu_simple = admin_client.post(
+            f"/admin/products/product/{self.simple_prod.id}/quick-update/",
+            data=json.dumps({
+                "original_price": "300.00",
+                "selling_price": "240.00",
+                "use_selling_price": True,
+                "discount_value": "20.00",
+                "discount_type": "percentage",
+                "stock": "7",
+                "variant_id": None,
+            }),
+            content_type="application/json",
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(qu_simple.status_code, 200)
+        self.assertEqual(qu_simple.json()["stock"], 7)
+
+        # Admin changelist, product detail page, stock API, and public products JSON all report 7
+        changelist = admin_client.get("/admin/products/product/", {"q": self.simple_prod.name}, HTTP_HOST="tipsycart.in")
+        self.assertContains(changelist, "LOW: 7 left")
+
+        detail_resp = pub_client.get(f"/product/{self.simple_prod.id}/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertIn("no-store", detail_resp.get("Cache-Control", ""))
+        self.assertContains(detail_resp, "7 available")
+
+        stock_api = pub_client.get(f"/api/product/{self.simple_prod.id}/stock/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(stock_api.status_code, 200)
+        self.assertEqual(stock_api.json()["stock"], 7)
+        self.assertTrue(stock_api.json()["is_available"])
+
+        products_api = pub_client.get("/orders/api/products/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(products_api.status_code, 200)
+        matched = next(p for p in products_api.json()["products"] if p["id"] == self.simple_prod.id)
+        self.assertEqual(matched["stock"], 7)
+
+        # 2. Variable product inventory_view update syncs single variant & detail page
+        inv_post = admin_client.post(
+            "/admin/inventory/",
+            {"action": "update_stock", "product_id": str(self.var_prod.id), "new_stock": "4"},
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(inv_post.status_code, 302)
+        self.var_prod.refresh_from_db()
+        self.var_5kg.refresh_from_db()
+        self.assertEqual(self.var_prod.stock, 4)
+        self.assertEqual(self.var_5kg.stock, 4)
+
+        var_stock_api = pub_client.get(f"/api/product/{self.var_prod.id}/stock/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(var_stock_api.status_code, 200)
+        self.assertEqual(var_stock_api.json()["total_stock"], 4)
+        self.assertEqual(var_stock_api.json()["variants"][0]["stock"], 4)
+
+    def test_google_branding_favicon_manifest_robots_and_whatsapp_share(self):
+        # Favicon & manifest routes
+        fav_resp = self.client.get("/favicon.ico", HTTP_HOST="tipsycart.in")
+        self.assertEqual(fav_resp.status_code, 200)
+        self.assertIn(fav_resp["Content-Type"], ("image/x-icon", "image/png"))
+
+        manifest_resp = self.client.get("/site.webmanifest", HTTP_HOST="tipsycart.in")
+        self.assertEqual(manifest_resp.status_code, 200)
+        self.assertIn("application/manifest+json", manifest_resp["Content-Type"])
+        manifest_data = json.loads(manifest_resp.content.decode("utf-8"))
+        self.assertEqual(manifest_data["name"], "TipsyCart")
+        self.assertEqual(manifest_data["theme_color"], "#0f2544")
+        self.assertTrue(manifest_data["icons"][0]["src"].startswith("https://tipsycart.in/static/"))
+
+        # Robots permits crawling branding assets
+        robots_body = self.client.get("/robots.txt", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn("Allow: /static/", robots_body)
+        self.assertIn("Allow: /favicon.ico", robots_body)
+        self.assertIn("Allow: /site.webmanifest", robots_body)
+
+        # Homepage metadata, branding links, schema logo, and share button
+        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('rel="shortcut icon" href="/favicon.ico"', home_html)
+        self.assertIn('rel="apple-touch-icon"', home_html)
+        self.assertIn('rel="manifest" href="/site.webmanifest"', home_html)
+        self.assertIn('property="og:image" content="https://tipsycart.in/static/home/images/tipsycart-logo.png"', home_html)
+        self.assertIn('name="twitter:image" content="https://tipsycart.in/static/home/images/tipsycart-logo.png"', home_html)
+        self.assertIn('"image": "https://tipsycart.in/static/home/images/tipsycart-logo.png"', home_html)
+        self.assertIn('id="tc-footer-share-btn"', home_html)
+        self.assertIn('data-tc-share-btn', home_html)
+
+        # Product detail page has product-specific OG/Twitter tags & Share button
+        det_html = self.client.get(f"/product/{self.simple_prod.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('id="tc-product-share-btn"', det_html)
+        self.assertIn(f'data-share-url="https://tipsycart.in/product/{self.simple_prod.id}/"', det_html)
+        self.assertIn('property="og:type" content="product"', det_html)
+        self.assertIn('name="twitter:url"', det_html)

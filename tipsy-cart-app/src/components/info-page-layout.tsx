@@ -109,7 +109,7 @@ export function InfoBullet({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFF8FA',
+    backgroundColor: '#F8FAFC',
   },
   header: {
     flexDirection: 'row',
@@ -119,11 +119,11 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F3DFE9',
+    borderBottomColor: '#E2E8F0',
     gap: 10,
   },
   backText: {
-    color: '#D63384',
+    color: '#F97316',
     fontSize: 16,
     fontWeight: '800',
   },
@@ -135,15 +135,15 @@ const styles = StyleSheet.create({
     color: '#2B1F30',
   },
   cartPill: {
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   cartPillText: {
-    color: '#A51655',
+    color: '#0F2544',
     fontSize: 12.5,
     fontWeight: '800',
   },
@@ -153,16 +153,16 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   heroCard: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 20,
     padding: 20,
     alignItems: 'center',
   },
   eyebrow: {
     backgroundColor: '#FFFFFF',
-    color: '#9D174D',
+    color: '#0F2544',
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.5,
@@ -183,13 +183,13 @@ const styles = StyleSheet.create({
   heroSubtitle: {
     fontSize: 13.5,
     lineHeight: 20,
-    color: '#5B4655',
+    color: '#475569',
     textAlign: 'center',
   },
   card: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#FCE7F3',
+    borderColor: '#FFF7ED',
     borderRadius: 16,
     padding: 16,
     gap: 8,
@@ -213,7 +213,7 @@ const styles = StyleSheet.create({
   bulletDot: {
     fontSize: 15,
     lineHeight: 21,
-    color: '#BE185D',
+    color: '#0F2544',
     fontWeight: '900',
   },
   bulletText: {

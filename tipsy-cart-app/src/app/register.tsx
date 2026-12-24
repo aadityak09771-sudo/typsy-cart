@@ -157,7 +157,7 @@ export default function RegisterScreen() {
                   disabled={busy || cooldownSeconds > 0}
                 >
                   {sendingOtp ? (
-                    <ActivityIndicator color="#D63384" />
+                    <ActivityIndicator color="#F97316" />
                   ) : (
                     <Text style={styles.resendText}>
                       {cooldownSeconds > 0
@@ -196,7 +196,7 @@ export default function RegisterScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
   },
   keyboard: {
     flex: 1,
@@ -218,7 +218,7 @@ const styles = StyleSheet.create({
   brand: {
     fontSize: 30,
     fontWeight: '900',
-    color: '#D63384',
+    color: '#F97316',
     textAlign: 'center',
   },
   tagline: {
@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
     marginTop: 13,
   },
   input: {
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#F0D5E2',
     borderRadius: 12,
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emailBanner: {
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#F0D5E2',
     borderRadius: 12,
@@ -298,7 +298,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   changeLink: {
-    color: '#D63384',
+    color: '#F97316',
     fontWeight: '800',
     fontSize: 13,
   },
@@ -309,7 +309,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   button: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
     color: '#777',
   },
   link: {
-    color: '#D63384',
+    color: '#F97316',
     fontWeight: '800',
   },
   backButton: {

@@ -194,6 +194,8 @@ class CustomerAddress(models.Model):
     LABEL_CHOICES = [
         ("Home", "Home"),
         ("Work", "Work"),
+        ("House", "House"),
+        ("Office", "Office"),
         ("Other", "Other"),
     ]
 
@@ -205,8 +207,13 @@ class CustomerAddress(models.Model):
     label = models.CharField(max_length=40, choices=LABEL_CHOICES, default="Home")
     full_name = models.CharField(max_length=150)
     phone = models.CharField(max_length=15)
+    house_flat_number = models.CharField(max_length=100, blank=True, default="")
+    floor_number = models.CharField(max_length=50, blank=True, default="")
+    building_street = models.CharField(max_length=200, blank=True, default="")
+    area_locality = models.CharField(max_length=150, blank=True, default="")
     address_line = models.TextField()
     landmark = models.CharField(max_length=150, blank=True, default="")
+    delivery_instructions = models.CharField(max_length=255, blank=True, default="")
     city = models.CharField(max_length=100, default="Kanpur")
     state = models.CharField(max_length=100, default="Uttar Pradesh")
     pincode = models.CharField(max_length=10)

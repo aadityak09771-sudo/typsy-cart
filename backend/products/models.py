@@ -1611,6 +1611,50 @@ class ProductVariant(models.Model):
         super().save(*args, **kwargs)
 
 
+def sync_product_stock_from_variants(product, *, sync_pricing: bool = False):
+    """Keep parent Product.stock and availability in sync with active ProductVariants."""
+    if not product or not getattr(product, "pk", None):
+        return 0
+    if product.product_type != "variable":
+        avail = int(product.stock or 0) > 0
+        if product.is_available != avail:
+            product.is_available = avail
+            product.save(update_fields=["is_available"])
+        return int(product.stock or 0)
+
+    active_vars = list(ProductVariant.objects.filter(product=product, is_active=True).order_by("id"))
+    if not active_vars:
+        avail = int(product.stock or 0) > 0
+        if product.is_available != avail:
+            product.is_available = avail
+            product.save(update_fields=["is_available"])
+        return int(product.stock or 0)
+
+    total_stock = sum(max(0, int(v.stock or 0)) for v in active_vars)
+    product.stock = total_stock
+    product.is_available = total_stock > 0
+    update_fields = ["stock", "is_available"]
+
+    if sync_pricing:
+        rep_var = next((v for v in active_vars if v.is_in_stock and v.stock > 0), active_vars[0])
+        if rep_var is not None:
+            product.original_price = rep_var.original_price or rep_var.price
+            product.price = rep_var.price
+            product.discount_enabled = rep_var.discount_enabled
+            product.discount_type = rep_var.discount_type or "percentage"
+            product.discount_value = rep_var.discount_value
+            update_fields.extend([
+                "original_price",
+                "price",
+                "discount_enabled",
+                "discount_type",
+                "discount_value",
+            ])
+
+    product.save(update_fields=update_fields)
+    return total_stock
+
+
 class ProductVariantImage(models.Model):
     """Multiple gallery images attached directly to an individual ProductVariant (pack/size/colour)."""
 

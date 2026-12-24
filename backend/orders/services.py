@@ -2,13 +2,14 @@ from contextlib import contextmanager
 import hashlib
 import logging
 import threading
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, connection
 from django.db.models import F, Value
 from django.db.models.functions import Greatest
+from django.utils import timezone
 
 from delivery.models import OrderStatusHistory
 from .models import Coupon, CouponRedemption, Order
@@ -398,11 +399,47 @@ def sync_coupon_redemption_for_order_status(
         if previous_status in QUALIFYING_ORDER_EXCLUDE_STATUSES:
             return
         if order.coupon_id and not CouponRedemption.objects.filter(order=order).exists():
-            if OrderStatusHistory.objects.filter(
-                order=order,
-                new_status__in=QUALIFYING_ORDER_EXCLUDE_STATUSES,
-            ).exists():
-                return
             Coupon.objects.filter(pk=order.coupon_id).update(
                 times_used=Greatest(F("times_used") - 1, Value(0))
             )
+
+
+MAX_RIDER_TIP = Decimal("500.00")
+
+
+def validate_rider_tip(raw_tip) -> Decimal:
+    """Validate optional rider tip amount within [0, MAX_RIDER_TIP] INR."""
+    if raw_tip in (None, "", 0, "0"):
+        return Decimal("0.00")
+    try:
+        tip = Decimal(str(raw_tip).strip()).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError("Rider tip must be a valid amount in INR.")
+    if tip < Decimal("0.00"):
+        raise ValueError("Rider tip cannot be negative.")
+    if tip > MAX_RIDER_TIP:
+        raise ValueError(f"Rider tip cannot exceed ₹{MAX_RIDER_TIP}.")
+    return tip
+
+
+def attribute_order_tip_to_partner(order, partner) -> None:
+    """Bind the order's active tip recipient to the assigned rider until delivery."""
+    if not order or not partner or order.tip_released:
+        return
+    if order.tip_recipient_id != getattr(partner, "id", None):
+        order.tip_recipient = partner
+        order.save(update_fields=["tip_recipient"])
+
+
+def release_order_tip_on_delivery(order, partner=None, actor_user=None) -> bool:
+    """Release rider_tip once on final delivery when not already released or cancelled."""
+    if not order or order.status in ("Cancelled", "Failed") or order.tip_released:
+        return False
+    tip_amount = getattr(order, "rider_tip", Decimal("0.00")) or Decimal("0.00")
+    recipient = partner or order.tip_recipient
+    if recipient and order.tip_recipient_id != recipient.id:
+        order.tip_recipient = recipient
+    order.tip_released = True
+    order.tip_released_at = timezone.now()
+    order.save(update_fields=["tip_recipient", "tip_released", "tip_released_at"])
+    return tip_amount > Decimal("0.00")

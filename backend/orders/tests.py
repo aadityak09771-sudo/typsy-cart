@@ -951,7 +951,7 @@ class MobileOrderCancelAndTrackingTests(TestCase):
         self.assertEqual(track_json["driver"]["name"], "Ravi Verma")
         self.assertIsNotNone(track_json["driver_location"]["latitude"])
         self.assertIsNotNone(track_json["destination"]["latitude"])
-        self.assertEqual(self.other_client.get(f"/orders/api/track/{order.id}/").status_code, 403)
+        self.assertEqual(self.other_client.get(f"/orders/api/track/{order.id}/").status_code, 404)
 
 
 class RazorpayPaymentIntegrationTests(TestCase):
@@ -1261,3 +1261,570 @@ class CatalogQueryPerformanceTests(TestCase):
         search_payload = search_res.json()
         self.assertEqual(search_payload["total"], 8)
         self.assertLessEqual(len(search_ctx), 7)
+        if search_payload["results"]:
+            self.assertIn("category_id", search_payload["results"][0])
+            self.assertIn("subcategory_slug", search_payload["results"][0])
+
+    def test_products_and_categories_apis_exclude_orphan_inactive_and_unapproved_records(self):
+        from products.models import Subcategory
+
+        orphan_prod = Product.objects.create(
+            name="Deleted Safety Orphan",
+            category="",
+            price=Decimal("99.00"),
+            stock=0,
+            is_active=True,
+            is_available=False,
+            approval_status="approved",
+        )
+        inactive_cat = Category.objects.create(
+            name="Inactive Cat",
+            slug="inactive-cat",
+            is_active=False,
+            approval_status="approved",
+        )
+        inactive_cat_prod = Product.objects.create(
+            name="Hidden Inactive Cat Prod",
+            category=inactive_cat.name,
+            category_ref=inactive_cat,
+            price=Decimal("50.00"),
+            stock=5,
+            is_active=True,
+            approval_status="approved",
+        )
+        pending_cat = Category.objects.create(
+            name="Pending Cat",
+            slug="pending-cat",
+            is_active=True,
+            approval_status="pending",
+        )
+        active_cat = Category.objects.filter(is_active=True, approval_status="approved").first()
+        pending_sub = Subcategory.objects.create(
+            category=active_cat,
+            name="Pending Sub",
+            slug="pending-sub",
+            is_active=True,
+            approval_status="pending",
+        )
+        pending_sub_prod = Product.objects.create(
+            name="Hidden Pending Sub Prod",
+            category=active_cat.name,
+            category_ref=active_cat,
+            subcategory="Pending Sub",
+            subcategory_ref=pending_sub,
+            price=Decimal("70.00"),
+            stock=5,
+            is_active=True,
+            approval_status="approved",
+        )
+
+        prod_ids = {p["id"] for p in self.client.get("/orders/api/products/").json()["products"]}
+        self.assertNotIn(orphan_prod.id, prod_ids)
+        self.assertNotIn(inactive_cat_prod.id, prod_ids)
+        self.assertNotIn(pending_sub_prod.id, prod_ids)
+
+        cats_json = self.client.get("/orders/api/categories/").json()["categories"]
+        cat_slugs = {c["slug"] for c in cats_json}
+        self.assertNotIn("inactive-cat", cat_slugs)
+        self.assertNotIn("pending-cat", cat_slugs)
+        perf_cat0 = next(c for c in cats_json if c["id"] == active_cat.id)
+        sub_slugs = {s["slug"] for s in perf_cat0["subcategories"]}
+        self.assertNotIn("pending-sub", sub_slugs)
+
+        # Search APIs must also exclude orphan, inactive-category, and unapproved-subcategory products
+        search_ids = {
+            p["id"] for p in self.client.get("/orders/api/search/?q=Hidden").json()["results"]
+        }
+        self.assertNotIn(inactive_cat_prod.id, search_ids)
+        self.assertNotIn(pending_sub_prod.id, search_ids)
+        sugg_ids = {
+            p["id"] for p in self.client.get("/api/search/suggestions/?q=Safety").json()["products"]
+        }
+        self.assertNotIn(orphan_prod.id, sugg_ids)
+
+    def test_vegetables_fruits_api_parity_with_apostrophe_and_case_variations(self):
+        from products.models import Subcategory
+
+        vf_cat = Category.objects.create(
+            name="VEGETABLES & FRUITS",
+            slug="vegetables-fruits",
+            is_active=True,
+            approval_status="approved",
+        )
+        fruits_sub = Subcategory.objects.create(
+            category=vf_cat,
+            name="Fruits",
+            slug="fruits",
+            is_active=True,
+            approval_status="approved",
+        )
+        veg_sub = Subcategory.objects.create(
+            category=vf_cat,
+            name="Vegetables",
+            slug="Vegetables",
+            is_active=True,
+            approval_status="approved",
+        )
+        apple = Product.objects.create(
+            name="Fresh Red Apple",
+            category="Vegetables & Fruits",
+            category_ref=vf_cat,
+            subcategory="Fruit's",
+            subcategory_ref=fruits_sub,
+            price=Decimal("120.00"),
+            stock=10,
+            is_active=True,
+            is_available=True,
+            approval_status="approved",
+        )
+        tomato = Product.objects.create(
+            name="Fresh Desi Tomato",
+            category="Vegetables & Fruits",
+            category_ref=vf_cat,
+            subcategory="Vegetables",
+            subcategory_ref=veg_sub,
+            price=Decimal("40.00"),
+            stock=0,
+            is_active=True,
+            is_available=False,
+            approval_status="approved",
+        )
+
+        vf_res = self.client.get("/orders/api/products/?category=vegetables-fruits")
+        self.assertEqual(vf_res.status_code, 200)
+        vf_prods = vf_res.json()["products"]
+        self.assertEqual({p["id"] for p in vf_prods}, {apple.id, tomato.id})
+
+        fruits_res = self.client.get("/orders/api/products/?category=vegetables-fruits&subcategory=fruits")
+        self.assertEqual(fruits_res.status_code, 200)
+        fruits_prods = fruits_res.json()["products"]
+        self.assertEqual([p["id"] for p in fruits_prods], [apple.id])
+        self.assertEqual(fruits_prods[0]["subcategory_id"], fruits_sub.id)
+        self.assertEqual(fruits_prods[0]["subcategory_slug"], "fruits")
+        self.assertTrue(fruits_prods[0]["is_available"])
+        self.assertEqual(fruits_prods[0]["stock"], 10)
+
+        veg_res = self.client.get("/orders/api/products/?category=vegetables-fruits&subcategory=vegetables")
+        self.assertEqual(veg_res.status_code, 200)
+        veg_prods = veg_res.json()["products"]
+        self.assertEqual([p["id"] for p in veg_prods], [tomato.id])
+        self.assertFalse(veg_prods[0]["is_available"])
+        self.assertEqual(veg_prods[0]["stock"], 0)
+
+
+class SwiggyCheckoutAddressTipPhotoTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.customer = User.objects.create_user(
+            username="swiggy_buyer",
+            email="swiggy_buyer@tipsycart.in",
+            password="StrongPass!123",
+        )
+        self.other_customer = User.objects.create_user(
+            username="other_buyer",
+            email="other_buyer@tipsycart.in",
+            password="StrongPass!123",
+        )
+        self.driver_user = User.objects.create_user(
+            username="swiggy_driver",
+            email="swiggy_driver@tipsycart.in",
+            password="StrongPass!123",
+        )
+        self.partner = DeliveryPartner.objects.create(
+            user=self.driver_user,
+            full_name="Arjun Rider",
+            phone="9111222333",
+            vehicle_type="bike",
+            vehicle_number="UP78XX1234",
+            is_active=True,
+            availability_status="available",
+        )
+        self.token = Token.objects.create(user=self.customer)
+        self.other_token = Token.objects.create(user=self.other_customer)
+        self.cat, _ = Category.objects.get_or_create(
+            slug="groceries-swiggy-checkout-test",
+            defaults={"name": "Groceries Swiggy Checkout Test", "is_active": True},
+        )
+        self.product = Product.objects.create(
+            name="Cold Brew Bottle Test",
+            category=self.cat.name,
+            category_ref=self.cat,
+            price=Decimal("100.00"),
+            stock=25,
+            is_active=True,
+            is_available=True,
+            approval_status="approved",
+        )
+        self.coupon, _ = Coupon.objects.get_or_create(
+            code="SWIGGYTIPSY20",
+            defaults={
+                "discount_type": "fixed",
+                "discount_value": Decimal("20.00"),
+                "min_order_amount": Decimal("50.00"),
+                "is_active": True,
+            },
+        )
+
+    @staticmethod
+    def _make_png_file(name="door.png"):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buf = io.BytesIO()
+        img = Image.new("RGB", (32, 32), color=(249, 115, 22))
+        img.save(buf, format="PNG")
+        return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
+
+    def test_structured_address_and_web_checkout_bill_tip_and_idempotency(self):
+        self.client.force_login(self.customer)
+        addr_res = self.client.post(
+            "/api/customer/addresses/",
+            data=json.dumps(
+                {
+                    "label": "House",
+                    "full_name": "Aditya Kumar",
+                    "phone": "9696338646",
+                    "house_flat_number": "117/426/14 O Block",
+                    "floor_number": "1st",
+                    "building_street": "Geeta Nagar Road",
+                    "area_locality": "Geeta Nagar",
+                    "delivery_instructions": "Leave at door; Avoid ringing bell",
+                    "city": "Kanpur",
+                    "state": "Uttar Pradesh",
+                    "pincode": "208025",
+                    "latitude": "26.483057",
+                    "longitude": "80.288212",
+                    "is_default": True,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(addr_res.status_code, 201)
+        addr_data = addr_res.json()["address"]
+        self.assertEqual(addr_data["label"], "House")
+        self.assertEqual(addr_data["floor_number"], "1st")
+        self.assertEqual(addr_data["delivery_instructions"], "Leave at door; Avoid ringing bell")
+
+        cart, _ = Cart.objects.get_or_create(user=self.customer)
+        CartItem.objects.create(cart=cart, product=self.product, quantity=2)
+
+        payload = {
+            "address_label": "House",
+            "full_name": "Aditya Kumar",
+            "phone": "9696338646",
+            "house_flat_number": "117/426/14 O Block",
+            "floor_number": "1st",
+            "building_street": "Geeta Nagar Road",
+            "area_locality": "Geeta Nagar",
+            "delivery_instructions": "Avoid ringing bell",
+            "city": "Kanpur",
+            "state": "Uttar Pradesh",
+            "pincode": "208025",
+            "delivery_latitude": "26.483057",
+            "delivery_longitude": "80.288212",
+            "coupon_code": "SWIGGYTIPSY20",
+            "rider_tip": "20.00",
+            "idempotency_key": "idem-web-001",
+            "payment_method": "COD",
+        }
+        res = self.client.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 201)
+        body = res.json()
+        self.assertEqual(body["item_total"], "200.00")
+        self.assertEqual(body["discount_amount"], "20.00")
+        self.assertEqual(body["tax_amount"], "0.00")
+        self.assertEqual(body["delivery_fee"], "0.00")
+        self.assertEqual(body["rider_tip"], "20.00")
+        self.assertEqual(body["total_amount"], "200.00")
+        self.assertEqual(body["step_info"]["steps"][0]["name"], "Order Received")
+
+        # Duplicate submit with same idempotency_key returns existing order without creating a second order or decrementing stock again
+        dup_res = self.client.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(dup_res.status_code, 200)
+        self.assertEqual(dup_res.json()["order_id"], body["order_id"])
+        self.assertEqual(Order.objects.filter(idempotency_key="idem-web-001").count(), 1)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 23)
+
+    def test_tip_bounds_and_cod_only_enforced(self):
+        api_headers = {"HTTP_AUTHORIZATION": f"Token {self.token.key}"}
+        bad_tip_res = self.client.post(
+            "/orders/checkout/mobile-order/",
+            data=json.dumps(
+                {
+                    "full_name": "Aditya Kumar",
+                    "phone": "9696338646",
+                    "address": "117 Geeta Nagar",
+                    "city": "Kanpur",
+                    "state": "Uttar Pradesh",
+                    "pincode": "208025",
+                    "delivery_latitude": "26.483057",
+                    "delivery_longitude": "80.288212",
+                    "payment_method": "COD",
+                    "rider_tip": "600",
+                    "items": [{"product_id": self.product.id, "quantity": 1}],
+                }
+            ),
+            content_type="application/json",
+            **api_headers,
+        )
+        self.assertEqual(bad_tip_res.status_code, 400)
+
+        upi_res = self.client.post(
+            "/orders/checkout/mobile-order/",
+            data=json.dumps(
+                {
+                    "full_name": "Aditya Kumar",
+                    "phone": "9696338646",
+                    "address": "117 Geeta Nagar",
+                    "city": "Kanpur",
+                    "state": "Uttar Pradesh",
+                    "pincode": "208025",
+                    "delivery_latitude": "26.483057",
+                    "delivery_longitude": "80.288212",
+                    "payment_method": "UPI",
+                    "items": [{"product_id": self.product.id, "quantity": 1}],
+                }
+            ),
+            content_type="application/json",
+            **api_headers,
+        )
+        self.assertEqual(upi_res.status_code, 400)
+
+    def test_building_photo_stage_auth_delivery_delete_and_tip_release(self):
+        from django.core.files.storage import default_storage
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from orders.photo_service import cleanup_expired_building_photos
+
+        api_headers = {"HTTP_AUTHORIZATION": f"Token {self.token.key}"}
+
+        # Reject invalid image bytes
+        bad_file = SimpleUploadedFile("bad.jpg", b"not-an-image", content_type="image/jpeg")
+        bad_stage = self.client.post(
+            "/orders/api/building-photo/stage/",
+            data={"photo": bad_file},
+            **api_headers,
+        )
+        self.assertEqual(bad_stage.status_code, 400)
+
+        # Stage valid PNG
+        stage_res = self.client.post(
+            "/orders/api/building-photo/stage/",
+            data={"photo": self._make_png_file("door1.png")},
+            **api_headers,
+        )
+        self.assertEqual(stage_res.status_code, 201)
+        stage_token = stage_res.json()["token"]
+
+        # Place mobile order attaching staged photo + ₹30 tip
+        order_res = self.client.post(
+            "/orders/checkout/mobile-order/",
+            data=json.dumps(
+                {
+                    "address_label": "Office",
+                    "full_name": "Aditya Kumar",
+                    "phone": "9696338646",
+                    "house_flat_number": "2nd Floor Cabin",
+                    "area_locality": "Geeta Nagar",
+                    "city": "Kanpur",
+                    "state": "Uttar Pradesh",
+                    "pincode": "208025",
+                    "delivery_latitude": "26.483057",
+                    "delivery_longitude": "80.288212",
+                    "rider_tip": "30",
+                    "building_photo_token": stage_token,
+                    "payment_method": "COD",
+                    "items": [{"product_id": self.product.id, "quantity": 1}],
+                }
+            ),
+            content_type="application/json",
+            **api_headers,
+        )
+        self.assertEqual(order_res.status_code, 201)
+        order_id = order_res.json()["order_id"]
+        order = Order.objects.get(pk=order_id)
+        self.assertTrue(bool(order.building_photo))
+        stored_name = order.building_photo.name
+
+        # Owner can fetch protected photo
+        owner_photo_res = self.client.get(f"/orders/api/building-photo/{order_id}/", **api_headers)
+        self.assertEqual(owner_photo_res.status_code, 200)
+
+        # Unrelated user gets 403
+        other_headers = {"HTTP_AUTHORIZATION": f"Token {self.other_token.key}"}
+        other_photo_res = self.client.get(f"/orders/api/building-photo/{order_id}/", **other_headers)
+        self.assertEqual(other_photo_res.status_code, 403)
+
+        # Assign driver, pick up, out for delivery, and deliver
+        assignment = DeliveryAssignment.objects.create(
+            order=order,
+            partner=self.partner,
+            status="Out for Delivery",
+        )
+        order.status = "Out for Delivery"
+        order.save(update_fields=["status"])
+
+        driver_client = Client()
+        driver_client.force_login(self.driver_user)
+        session = driver_client.session
+        session["tc_active_portal"] = "driver"
+        session.save()
+
+        # Assigned driver can view photo while Out for Delivery
+        driver_photo_res = driver_client.get(f"/orders/api/building-photo/{order_id}/")
+        self.assertEqual(driver_photo_res.status_code, 200)
+
+        # Complete delivery -> tip released and door photo deleted
+        deliver_res = driver_client.post(
+            reverse("delivery:deliver_order", args=[assignment.id])
+        )
+        self.assertEqual(deliver_res.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "Delivered")
+        self.assertTrue(order.tip_released)
+        self.assertEqual(order.tip_recipient_id, self.partner.id)
+        self.assertIsNotNone(order.building_photo_deleted_at)
+        self.assertFalse(default_storage.exists(stored_name))
+
+        # After delivery photo is 404 even for owner
+        post_deliv_res = self.client.get(f"/orders/api/building-photo/{order_id}/", **api_headers)
+        self.assertEqual(post_deliv_res.status_code, 404)
+
+        # Expired staged photo cleanup removes old uploads
+        stage2 = self.client.post(
+            "/orders/api/building-photo/stage/",
+            data={"photo": self._make_png_file("door2.png")},
+            **api_headers,
+        )
+        self.assertEqual(stage2.status_code, 201)
+        from orders.models import OrderBuildingPhotoUpload
+
+        expired_rec = OrderBuildingPhotoUpload.objects.get(upload_token=stage2.json()["token"])
+        expired_rec.expires_at = timezone.now() - timedelta(hours=25)
+        expired_rec.save(update_fields=["expires_at"])
+        cleaned = cleanup_expired_building_photos()
+        self.assertGreaterEqual(cleaned["staged_deleted"], 1)
+
+    def test_track_order_template_has_no_leaflet_or_osm(self):
+        self.client.force_login(self.customer)
+        order = Order.objects.create(
+            user=self.customer,
+            full_name="Aditya Kumar",
+            phone="9696338646",
+            address="117 Geeta Nagar",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208025",
+            delivery_latitude=Decimal("26.483057"),
+            delivery_longitude=Decimal("80.288212"),
+            total_amount=Decimal("120.00"),
+            payment_method="COD",
+            status="Pending",
+        )
+        res = self.client.get(f"/track-order/?order_id={order.id}")
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+        self.assertNotIn("leaflet", html.lower())
+        self.assertNotIn("tile.openstreetmap.org", html.lower())
+        self.assertIn("Order Received", html)
+
+    def test_website_checkout_supports_gps_and_manual_area_pin_without_forcing_gps(self):
+        from accounts.models import CustomerAddress
+        from accounts.serviceability import KANPUR_RESTRICTION_MESSAGE, MISSING_COORDINATES_MESSAGE
+
+        self.client.force_login(self.customer)
+        page_res = self.client.get("/checkout/")
+        self.assertEqual(page_res.status_code, 200)
+        page_html = page_res.content.decode("utf-8")
+        self.assertIn('id="checkout-gps-pin-btn"', page_html)
+        self.assertIn('id="checkout-open-loc-btn"', page_html)
+        self.assertIn('id="tc-location-modal"', page_html)
+
+        cart, _ = Cart.objects.get_or_create(user=self.customer)
+        CartItem.objects.create(cart=cart, product=self.product, quantity=1)
+
+        # 1. Manual text WITHOUT coordinates or pinned saved address -> rejected with 400 + clear message
+        no_pin_res = self.client.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps({
+                "full_name": "Manual Buyer",
+                "phone": "9696338646",
+                "house_flat_number": "18/2 Kakadeo",
+                "area_locality": "Kakadeo",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208025",
+                "payment_method": "COD",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(no_pin_res.status_code, 400)
+        self.assertEqual(no_pin_res.json()["error"], MISSING_COORDINATES_MESSAGE)
+
+        # 2. Manual address WITHOUT GPS permission using a pinned Kanpur CustomerAddress -> 201
+        pinned_addr = CustomerAddress.objects.create(
+            user=self.customer,
+            label="Home",
+            full_name="Manual Buyer",
+            phone="9696338646",
+            house_flat_number="18/2 Kakadeo",
+            area_locality="Kakadeo",
+            address_line="18/2 Kakadeo, Kanpur",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208025",
+            latitude=Decimal("26.483057"),
+            longitude=Decimal("80.288212"),
+            is_default=True,
+        )
+        manual_pin_res = self.client.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps({
+                "address_label": "House",
+                "full_name": "Manual Buyer",
+                "phone": "9696338646",
+                "house_flat_number": "18/2B Custom Flat",
+                "floor_number": "2nd",
+                "building_street": "Main Kakadeo Lane",
+                "area_locality": "Kakadeo",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208025",
+                "delivery_address_id": pinned_addr.id,
+                "payment_method": "COD",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(manual_pin_res.status_code, 201)
+        manual_order = Order.objects.get(pk=manual_pin_res.json()["order_id"])
+        self.assertEqual(manual_order.house_flat_number, "18/2B Custom Flat")
+        self.assertEqual(manual_order.delivery_latitude, Decimal("26.483057"))
+
+        # 3. Outside 10 km GPS coordinates still blocked with Kanpur restriction message
+        CartItem.objects.create(cart=cart, product=self.product, quantity=1)
+        far_res = self.client.post(
+            "/orders/checkout/place-order/",
+            data=json.dumps({
+                "full_name": "Far Buyer",
+                "phone": "9696338646",
+                "address": "Gomti Nagar, Lucknow",
+                "city": "Lucknow",
+                "state": "Uttar Pradesh",
+                "pincode": "226010",
+                "delivery_latitude": "26.846700",
+                "delivery_longitude": "80.946200",
+                "payment_method": "COD",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(far_res.status_code, 400)
+        self.assertEqual(far_res.json()["error"], KANPUR_RESTRICTION_MESSAGE)

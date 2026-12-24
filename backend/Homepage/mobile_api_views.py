@@ -213,14 +213,20 @@ def contact_api(request):
 @permission_classes([AllowAny])
 def track_order_api(request):
     """
-    Public & owner-aware Track Order API matching Homepage/views.py:track_order privacy rules.
-    Returns order summary & 6-step timeline for valid numeric order_id, hiding PII and live GPS
-    unless the authenticated user is authorized for the order.
+    Authenticated, owner-aware Track Order API.
+    Strictly restricted to the order owner, assigned delivery partner, or authorized staff/admin.
+    Returns uniform 404 for nonexistent or unauthorized order IDs to prevent enumeration.
     """
     from delivery.tracking_service import (
         build_order_tracking_payload,
         is_user_authorized_for_order_tracking,
     )
+
+    if not request.user.is_authenticated:
+        return JsonResponse(
+            {"success": False, "error": "Please sign in to track your order."},
+            status=401,
+        )
 
     raw_id = str(request.GET.get("order_id") or "").strip().lstrip("#").strip()
     if not raw_id:
@@ -235,50 +241,70 @@ def track_order_api(request):
         )
 
     order = (
-        Order.objects.select_related("user", "delivery_assignment", "delivery_assignment__partner")
+        Order.objects.select_related(
+            "user",
+            "delivery_assignment",
+            "delivery_assignment__partner",
+            "delivery_assignment__partner__user",
+        )
         .filter(id=int(raw_id))
         .first()
     )
-    if not order:
+    assignment = getattr(order, "delivery_assignment", None) if order else None
+    authorized, _ = (
+        is_user_authorized_for_order_tracking(request.user, order, assignment)
+        if order
+        else (False, "")
+    )
+    if not order or not authorized:
         return JsonResponse(
             {"success": False, "error": f"No order found matching Order ID #{raw_id}."},
             status=404,
         )
 
-    can_view_live = bool(
-        request.user.is_authenticated and is_user_authorized_for_order_tracking(request.user, order)
-    )
-    live_tracking = (
-        build_order_tracking_payload(order, viewer_user=request.user)
-        if can_view_live
-        else None
-    )
+    live_tracking, _ = build_order_tracking_payload(order, viewer_user=request.user)
 
     raw_pincode = str(order.pincode or "").strip()
-    masked_pincode = f"{raw_pincode[:3]}***" if len(raw_pincode) >= 3 else "208***"
     city_label = order.city or PRIMARY_CITY
+
+    from orders.photo_service import get_order_building_photo_url
+
+    has_photo = bool(order.building_photo and not order.building_photo_deleted_at)
+    photo_url = get_order_building_photo_url(order, request=request) if has_photo else ""
+    item_total = (
+        order.item_total
+        if order.item_total is not None
+        else max(order.total_amount + order.discount_amount - order.rider_tip, 0)
+    )
 
     payload = {
         "success": True,
         "order_id": order.id,
         "status": order.status,
         "created_at": order.created_at.isoformat(),
+        "item_total": str(item_total),
+        "tax_amount": str(order.tax_amount),
+        "delivery_fee": str(order.delivery_fee),
+        "rider_tip": str(order.rider_tip),
+        "tip_released": order.tip_released,
+        "discount_amount": str(order.discount_amount),
+        "coupon_code": order.coupon.code if order.coupon else "",
         "total_amount": str(order.total_amount),
         "payment_method": order.payment_method,
         "payment_status": order.payment_status,
+        "address_label": order.address_label,
+        "delivery_instructions": order.delivery_instructions,
+        "has_building_photo": has_photo,
+        "building_photo_url": photo_url,
         "step_info": order.step_info,
         "eta_display": order.eta_display,
-        "can_view_live_tracking": can_view_live,
-        "privacy_protected": not can_view_live,
+        "can_view_live_tracking": True,
+        "privacy_protected": False,
         "customer_label": (
-            (order.full_name or (order.user.username if order.user else "Customer"))
-            if can_view_live
-            else "Customer Verified (Privacy Protected)"
+            order.full_name or (order.user.username if order.user else "Customer")
         ),
         "delivery_area": (
             f"{order.address}, {city_label} (PIN: {raw_pincode or '208001'})"
-            if can_view_live
-            else f"{city_label} City (PIN: {masked_pincode})"
         ),
         "live_tracking": live_tracking,
     }

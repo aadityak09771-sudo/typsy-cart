@@ -1,5 +1,7 @@
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from delivery.models import OrderStatusHistory
 from orders.models import Order
@@ -261,12 +263,16 @@ def update_staff_packing_status(profile, order: Order, new_status: str) -> Order
 
         locked_order.status = clean_status
         locked_order.save(update_fields=["status"])
+        if clean_status == "Processing":
+            claim_prefix = f"[PICKER_CLAIM:{profile.pk}] "
+        else:
+            claim_prefix = ""
         OrderStatusHistory.objects.create(
             order=locked_order,
             previous_status=old_status,
             new_status=clean_status,
             changed_by=profile.user,
-            remarks=f"Packing updated to {clean_status} by {profile.full_name}.",
+            remarks=f"{claim_prefix}Packing updated to {clean_status} by {profile.full_name}.",
         )
 
     from orders.notifications import notify_order_status_change
@@ -334,3 +340,204 @@ def report_staff_packing_issue(
         actor_name=profile.full_name,
     )
     return locked_order
+
+
+PICKER_SHIFT_CHOICES = ("available", "busy", "offline")
+PICKER_SHIFT_TTL_SECONDS = 86400
+
+
+def _picker_shift_cache_key(staff_profile_id: int) -> str:
+    return f"tc:picker:shift:{staff_profile_id}"
+
+
+def get_picker_shift_status(profile) -> str:
+    if not profile or not profile.pk:
+        return "offline"
+    status = cache.get(_picker_shift_cache_key(profile.pk))
+    return status if status in PICKER_SHIFT_CHOICES else "available"
+
+
+def set_picker_shift_status(profile, next_status: str) -> str:
+    clean = str(next_status or "").strip().lower()
+    if clean not in PICKER_SHIFT_CHOICES:
+        raise StaffServiceError("Invalid shift status. Choose available, busy, or offline.", status=400)
+    cache.set(_picker_shift_cache_key(profile.pk), clean, timeout=PICKER_SHIFT_TTL_SECONDS)
+    return clean
+
+
+def _parse_claim_staff_id(remarks: str) -> int | None:
+    if not remarks:
+        return None
+    if remarks.startswith("[PICKER_CLAIM:"):
+        end = remarks.find("]")
+        if end > 14:
+            try:
+                return int(remarks[14:end])
+            except ValueError:
+                return None
+    return None
+
+
+def get_order_claims_map(order_ids: list[int]) -> dict[int, dict]:
+    """Batch-load current active picker claim per order from OrderStatusHistory."""
+    if not order_ids:
+        return {}
+    logs = (
+        OrderStatusHistory.objects.filter(order_id__in=order_ids)
+        .filter(Q(remarks__startswith="[PICKER_CLAIM:") | Q(remarks__startswith="[PICKER_RELEASE"))
+        .select_related("changed_by", "changed_by__staff_profile")
+        .order_by("id")
+    )
+    claims: dict[int, dict] = {}
+    for log in logs:
+        if log.remarks.startswith("[PICKER_RELEASE"):
+            claims.pop(log.order_id, None)
+            continue
+        staff_id = _parse_claim_staff_id(log.remarks)
+        picker_name = ""
+        if log.changed_by:
+            prof = getattr(log.changed_by, "staff_profile", None)
+            picker_name = prof.full_name if prof else log.changed_by.username
+        claims[log.order_id] = {
+            "staff_id": staff_id,
+            "user_id": log.changed_by_id,
+            "name": picker_name or "Picker",
+            "claimed_at": log.created_at,
+        }
+    return claims
+
+
+def claim_order_for_picker(profile, order: Order, *, start_processing: bool = True) -> Order:
+    """Atomically claim an order for a picker so concurrent pickers don't duplicate work."""
+    if not profile.has_perm_flag("can_pack_orders"):
+        raise StaffServiceError("You do not have permission to claim packing orders.", status=403)
+
+    with transaction.atomic():
+        locked_order = Order.objects.select_for_update().get(pk=order.pk)
+        if locked_order.status not in ("Pending", "Confirmed", "Processing"):
+            raise StaffServiceError(
+                f"Cannot claim Order #{locked_order.pk} while in '{locked_order.status}' status.",
+                status=400,
+            )
+
+        current_claim = get_order_claims_map([locked_order.pk]).get(locked_order.pk)
+        if current_claim and current_claim.get("staff_id") not in (None, profile.pk):
+            raise StaffServiceError(
+                f"Order #{locked_order.pk} is already claimed by {current_claim['name']}.",
+                status=409,
+            )
+
+        old_status = locked_order.status
+        new_status = "Processing" if (start_processing and old_status in ("Pending", "Confirmed")) else old_status
+        if new_status != old_status:
+            locked_order.status = new_status
+            locked_order.save(update_fields=["status"])
+
+        OrderStatusHistory.objects.create(
+            order=locked_order,
+            previous_status=old_status,
+            new_status=new_status,
+            changed_by=profile.user,
+            remarks=f"[PICKER_CLAIM:{profile.pk}] Claimed for packing by {profile.full_name}.",
+        )
+
+    if new_status != old_status:
+        from orders.notifications import notify_order_status_change
+        notify_order_status_change(locked_order, new_status, actor_name=profile.full_name)
+    return locked_order
+
+
+def release_order_picker_claim(profile, order: Order) -> Order:
+    """Release picker lock on an order so another available picker can claim it."""
+    if not profile.has_perm_flag("can_pack_orders"):
+        raise StaffServiceError("You do not have permission to modify packing claims.", status=403)
+
+    with transaction.atomic():
+        locked_order = Order.objects.select_for_update().get(pk=order.pk)
+        current_claim = get_order_claims_map([locked_order.pk]).get(locked_order.pk)
+        if not current_claim:
+            raise StaffServiceError(f"Order #{locked_order.pk} is already unassigned.", status=409)
+        if current_claim.get("staff_id") != profile.pk and not profile.role == "store_manager":
+            raise StaffServiceError(
+                f"Only {current_claim['name']} or a Store Manager can release this claim.",
+                status=403,
+            )
+        OrderStatusHistory.objects.create(
+            order=locked_order,
+            previous_status=locked_order.status,
+            new_status=locked_order.status,
+            changed_by=profile.user,
+            remarks=f"[PICKER_RELEASE:{profile.pk}] Claim released by {profile.full_name}.",
+        )
+    return locked_order
+
+
+def get_online_pickers_summary() -> list[dict]:
+    """Return active packing-capable staff profiles along with shift status & active claim load."""
+    from .models import StaffProfile
+
+    pickers = list(
+        StaffProfile.objects.filter(
+            is_active=True,
+            user__is_active=True,
+            can_pack_orders=True,
+        )
+        .select_related("user")
+        .order_by("id")
+    )
+    active_orders = list(
+        Order.objects.filter(status__in=("Pending", "Confirmed", "Processing")).values_list("id", flat=True)
+    )
+    claims = get_order_claims_map(active_orders)
+    load_by_staff: dict[int, int] = {}
+    for info in claims.values():
+        sid = info.get("staff_id")
+        if sid:
+            load_by_staff[sid] = load_by_staff.get(sid, 0) + 1
+
+    summary = []
+    for p in pickers:
+        summary.append({
+            "profile": p,
+            "staff_id": p.pk,
+            "full_name": p.full_name,
+            "role_display": p.get_role_display(),
+            "shift_status": get_picker_shift_status(p),
+            "active_load": load_by_staff.get(p.pk, 0),
+        })
+    return summary
+
+
+def auto_assign_free_picker(order: Order, *, notify: bool = True):
+    """
+    Assign an unclaimed active order to the online ('available') picker with the lowest
+    active packing load, returning the chosen StaffProfile or None if none are online.
+    """
+    if not order or order.status not in ("Pending", "Confirmed", "Processing"):
+        return None
+    if get_order_claims_map([order.pk]).get(order.pk):
+        return None
+
+    available = [row for row in get_online_pickers_summary() if row["shift_status"] == "available"]
+    if not available:
+        return None
+
+    available.sort(key=lambda r: (r["active_load"], r["staff_id"]))
+    chosen = available[0]["profile"]
+    claim_order_for_picker(chosen, order, start_processing=False)
+
+    if notify:
+        from orders.notifications import create_notification
+
+        create_notification(
+            recipient=chosen.user,
+            role="staff",
+            event_type="staff_packing_assigned",
+            event_key=f"staff:u{chosen.user_id}:order:{order.pk}:auto_pick",
+            order=order,
+            title="Order Auto-Assigned to You for Packing",
+            message=f"Order #{order.pk} has been assigned to you based on picker availability.",
+            action_url="/staff/packing/",
+            metadata={"order_id": order.pk, "assigned_picker": chosen.full_name},
+        )
+    return chosen

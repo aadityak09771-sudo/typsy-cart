@@ -689,3 +689,280 @@ class VariantMultiImageTests(TestCase):
         self.assertEqual(self.product.price, Decimal("270.00"))
         self.assertEqual(self.variant.images.count(), 2)
         self.assertEqual(self.variant.images.filter(is_primary=True).count(), 1)
+
+
+class AdminPanelProductSearchTests(TestCase):
+    """Verify Admin, Inventory, Portal, and API product search across case, partial, multi-word, SKU, barcode, and empty/no-match queries."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.authtoken.models import Token
+        from rest_framework.test import APIClient
+        from products.models import ProductColour, ProductSize, ProductVariant
+        from staff_portal.models import StaffProfile
+        from vendors.models import Shop, VendorProfile
+
+        cache.clear()
+        User = get_user_model()
+        self.admin_user = User.objects.create_superuser("admin_search", "admin_search@tipsycart.in", "StrongPass!2026S")
+        self.customer_user = User.objects.create_user("cust_search", "cust_search@tipsycart.in", "CustPass!2026S")
+
+        self.dairy_cat = Category.objects.create(name="Dairy & Bakery", slug="dairy-bakery-search", is_active=True, approval_status="approved")
+        self.butter_sub = Subcategory.objects.create(category=self.dairy_cat, name="Farm Butter", slug="farm-butter-search", is_active=True, approval_status="approved")
+
+        self.butter = Product.objects.create(
+            name="Amul Pasteurised Butter 500g",
+            brand="Amul",
+            product_number="SKU-AMUL-500",
+            barcode="8901262010016",
+            category=self.dairy_cat.name,
+            subcategory=self.butter_sub.name,
+            category_ref=self.dairy_cat,
+            subcategory_ref=self.butter_sub,
+            product_type="simple",
+            price=Decimal("275.00"),
+            original_price=Decimal("285.00"),
+            stock=18,
+            is_active=True,
+            approval_status="approved",
+        )
+        self.rusk = Product.objects.create(
+            name="Britannia Toastea Premium Bake Rusk",
+            brand="Britannia",
+            product_number="SKU-RUSK-200",
+            barcode="8901063010123",
+            category="Snacks & Biscuits",
+            category_ref=self.dairy_cat,
+            product_type="variable",
+            price=Decimal("45.00"),
+            original_price=Decimal("50.00"),
+            stock=12,
+            is_active=True,
+            approval_status="approved",
+        )
+        self.size_200 = ProductSize.objects.create(product=self.rusk, name="200 g Family Pack", display_order=1)
+        self.colour_gold = ProductColour.objects.create(product=self.rusk, name="Golden Roast", color_code="#d4a373", display_order=1)
+        self.variant_200 = ProductVariant.objects.create(
+            product=self.rusk,
+            size=self.size_200,
+            colour=self.colour_gold,
+            variant_name="200 g Roasted Rusk",
+            sku="VAR-RUSK-200G",
+            barcode="8901063999001",
+            price=Decimal("45.00"),
+            original_price=Decimal("50.00"),
+            stock=12,
+            is_active=True,
+        )
+
+        # Vendor & Staff setup
+        self.shop = Shop.objects.create(name="Kanpur Search Mart", city="Kanpur", pincode="208001")
+        self.vendor_user = User.objects.create_user("vendor_search_u", "vendor_search@tipsycart.in", "VendorPass!123")
+        self.vendor = VendorProfile.objects.create(
+            user=self.vendor_user,
+            shop=self.shop,
+            full_name="Vendor Search Owner",
+            phone="9876543211",
+            status="active",
+            can_view_products=True,
+        )
+        self.pending_vendor_item = Product.objects.create(
+            name="Desi Cow Bilona Ghee 1L",
+            brand="Kanpur Pure",
+            product_number="VND-GHEE-1L",
+            barcode="8909998887771",
+            category=self.dairy_cat.name,
+            category_ref=self.dairy_cat,
+            vendor=self.vendor,
+            price=Decimal("850.00"),
+            original_price=Decimal("950.00"),
+            stock=5,
+            is_active=False,
+            approval_status="pending",
+        )
+
+        self.staff_user = User.objects.create_user("staff_search_u", "staff_search@tipsycart.in", "StaffPass!123")
+        self.staff = StaffProfile.objects.create(
+            user=self.staff_user,
+            full_name="Staff Search User",
+            phone="9876543212",
+            role="product_manager",
+            is_active=True,
+            can_view_products=True,
+            can_manage_inventory=True,
+        )
+
+        self.admin_token = Token.objects.create(user=self.admin_user)
+        self.staff_token = Token.objects.create(user=self.staff_user)
+        self.vendor_token = Token.objects.create(user=self.vendor_user)
+        self.APIClient = APIClient
+
+    def tearDown(self):
+        cache.clear()
+
+    def _login_admin(self, client):
+        client.force_login(self.admin_user)
+        sess = client.session
+        sess["admin_mfa_verified_uid"] = self.admin_user.pk
+        sess.save()
+
+    def test_admin_changelist_search_case_partial_multiword_spaces_fields_and_no_results(self):
+        client = Client()
+        self._login_admin(client)
+
+        matching_queries = [
+            ("AMUL", self.butter.name),
+            ("amul", self.butter.name),
+            ("pasteur", self.butter.name),
+            ("  amul    butter  ", self.butter.name),
+            ("500g pasteurised amul", self.butter.name),
+            ("sku-amul-500", self.butter.name),
+            ("8901262010016", self.butter.name),
+            ("farm butter", self.butter.name),
+            ("VAR-RUSK-200G", self.rusk.name),
+            ("8901063999001", self.rusk.name),
+            ("golden roast", self.rusk.name),
+            ("200 g family", self.rusk.name),
+            (f"#{self.butter.id}", self.butter.name),
+            (f"TC-PRD-{self.rusk.id}", self.rusk.name),
+            ("Britannia Choco Bakes", self.rusk.name),
+        ]
+        for query, expected_name in matching_queries:
+            resp = client.get("/admin/products/product/", {"q": query}, HTTP_HOST="tipsycart.in")
+            self.assertEqual(resp.status_code, 200, f"Admin search failed for {query!r}")
+            self.assertContains(resp, expected_name, msg_prefix=f"Missing {expected_name} for {query!r}")
+
+        # Empty / whitespace query returns HTTP 200 with catalog products
+        empty_resp = client.get("/admin/products/product/", {"q": "   "}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(empty_resp.status_code, 200)
+        self.assertContains(empty_resp, self.butter.name)
+
+        # Unrelated query returns HTTP 200 and 0 products without error
+        none_resp = client.get("/admin/products/product/", {"q": "zzqxmnvbn99999"}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(none_resp.status_code, 200)
+        self.assertContains(none_resp, "0 products")
+
+        # Special chars in quick filter links are properly URL-encoded
+        amp_resp = client.get("/admin/products/product/", {"q": "Dairy & Bakery"}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(amp_resp.status_code, 200)
+        self.assertContains(amp_resp, self.butter.name)
+        self.assertContains(amp_resp, "q=Dairy%20%26%20Bakery")
+
+        # Explicit sorting + quick filter alongside search works cleanly
+        sorted_resp = client.get(
+            "/admin/products/product/",
+            {"q": "butter", "quick_filter": "simple", "o": "3"},
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(sorted_resp.status_code, 200)
+        self.assertContains(sorted_resp, self.butter.name)
+
+        # Non-staff user cannot access admin changelist
+        non_admin = Client()
+        non_admin.force_login(self.customer_user)
+        blocked = non_admin.get("/admin/products/product/", {"q": "amul"}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(blocked.status_code, 302)
+
+    def test_admin_search_preserves_order_item_sales_aggregates_with_variants(self):
+        from orders.models import Order, OrderItem
+        from products.models import ProductSize, ProductVariant
+
+        s2 = ProductSize.objects.create(product=self.rusk, name="400 g Mega Pack", display_order=2)
+        ProductVariant.objects.create(
+            product=self.rusk,
+            size=s2,
+            variant_name="400 g Rusk Pack",
+            sku="VAR-RUSK-400G",
+            price=Decimal("85.00"),
+            original_price=Decimal("95.00"),
+            stock=6,
+            is_active=True,
+        )
+        order = Order.objects.create(
+            user=self.customer_user,
+            full_name="Test Buyer",
+            phone="9876543210",
+            address="Geeta Nagar",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208025",
+            total_amount=Decimal("90.00"),
+            payment_method="COD",
+            status="Delivered",
+        )
+        OrderItem.objects.create(
+            order=order,
+            product=self.rusk,
+            variant=self.variant_200,
+            variant_name="200 g Roasted Rusk",
+            variant_sku="VAR-RUSK-200G",
+            product_name=self.rusk.name,
+            price=Decimal("45.00"),
+            quantity=2,
+        )
+
+        client = Client()
+        self._login_admin(client)
+        resp = client.get("/admin/products/product/", {"q": "RUSK"}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp.status_code, 200)
+        obj_list = list(resp.context["cl"].result_list)
+        rusk_row = next(p for p in obj_list if p.pk == self.rusk.pk)
+        self.assertEqual(rusk_row.units_sold_annotated, 2)
+
+    def test_inventory_portal_and_api_product_search(self):
+        from products.services.portal_catalog_ui import portal_catalog_search
+
+        client = Client()
+        self._login_admin(client)
+
+        # Admin Inventory search supports multi-word, case-insensitive, barcode & bad category safety
+        inv_ok = client.get("/admin/inventory/", {"q": "  amul   butter ", "category": "invalid-id"}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(inv_ok.status_code, 200)
+        self.assertContains(inv_ok, self.butter.name)
+
+        inv_bar = client.get("/admin/inventory/", {"q": "8901063999001"}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(inv_bar.status_code, 200)
+        self.assertContains(inv_bar, self.rusk.name)
+
+        inv_none = client.get("/admin/inventory/", {"q": "nomatch_xyz_999"}, HTTP_HOST="tipsycart.in")
+        self.assertEqual(inv_none.status_code, 200)
+        self.assertNotContains(inv_none, self.butter.name)
+
+        # Shared portal catalog search finds pending vendor items with multi-word & extra spaces
+        pending_hits = portal_catalog_search("  BILONA   cow ghee ")
+        self.assertTrue(any(item["id"] == self.pending_vendor_item.id for item in pending_hits))
+        self.assertEqual(portal_catalog_search("zzznomatch999"), [])
+
+        # Staff portal products view
+        staff_client = Client()
+        staff_client.force_login(self.staff_user)
+        staff_res = staff_client.get("/staff/products/", {"q": "  pasteurised   AMUL "})
+        self.assertEqual(staff_res.status_code, 200)
+        self.assertContains(staff_res, self.butter.name)
+
+        # Vendor portal products view preserves ownership & searches flexibly
+        vendor_client = Client()
+        vendor_client.force_login(self.vendor_user)
+        vendor_res = vendor_client.get("/vendor/products/", {"q": "  bilona  GHEE "})
+        self.assertEqual(vendor_res.status_code, 200)
+        self.assertContains(vendor_res, self.pending_vendor_item.name)
+        self.assertNotContains(vendor_res, self.butter.name)
+
+        # REST APIs: /api/admin/product-submissions/?q=, /api/staff/products/?q=, /api/vendor/products/?q=
+        api = self.APIClient()
+        self.assertIn(api.get("/api/admin/product-submissions/?q=bilona").status_code, (401, 403))
+
+        api.credentials(HTTP_AUTHORIZATION=f"Token {self.admin_token.key}")
+        admin_api = api.get("/api/admin/product-submissions/", {"q": "  cow   bilona "})
+        self.assertEqual(admin_api.status_code, 200)
+        self.assertEqual([item["id"] for item in admin_api.json()["submissions"]], [self.pending_vendor_item.id])
+
+        api.credentials(HTTP_AUTHORIZATION=f"Token {self.staff_token.key}")
+        staff_api = api.get("/api/staff/products/", {"q": "VAR-RUSK-200G"})
+        self.assertEqual(staff_api.status_code, 200)
+        self.assertEqual([item["id"] for item in staff_api.json()["products"]], [self.rusk.id])
+
+        api.credentials(HTTP_AUTHORIZATION=f"Token {self.vendor_token.key}")
+        vendor_api = api.get("/api/vendor/products/", {"q": "8909998887771"})
+        self.assertEqual(vendor_api.status_code, 200)
+        self.assertEqual([item["id"] for item in vendor_api.json()["products"]], [self.pending_vendor_item.id])

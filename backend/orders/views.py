@@ -6,11 +6,13 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F, Prefetch
-from django.http import JsonResponse
+from django.db.models import F, Prefetch, Q
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
@@ -33,9 +35,22 @@ from products.models import (
     ColorMaster,
     optimize_image_url,
     _resolve_media_or_url,
+    sync_product_stock_from_variants,
 )
 
 from .models import Cart, CartItem, Order, OrderItem, Coupon
+from .photo_service import (
+    BuildingPhotoError,
+    attach_staged_photo_to_order,
+    cleanup_expired_building_photos,
+    delete_order_building_photo,
+    delete_staged_photo_record,
+    get_order_building_photo_url,
+    get_staged_photo_record,
+    is_user_authorized_for_building_photo,
+    maybe_cleanup_expired_building_photos,
+    stage_building_photo,
+)
 from .services import (
     CouponValidationError,
     check_coupon_rate_limit,
@@ -46,6 +61,7 @@ from .services import (
     sqlite_checkout_lock,
     sync_coupon_redemption_for_order_status,
     validate_and_calculate_coupon,
+    validate_rider_tip,
 )
 
 
@@ -66,8 +82,54 @@ def get_cart_count(cart):
     return sum(item.quantity for item in cart.items.all())
 
 
+def _normalize_checkout_address_label(raw_label: str) -> str:
+    cleaned = str(raw_label or "").strip().lower()
+    mapping = {
+        "house": "House",
+        "home": "Home",
+        "office": "Office",
+        "work": "Work",
+        "other": "Other",
+    }
+    return mapping.get(cleaned, "")
+
+
+def _compose_checkout_address(house_flat: str, floor_num: str, building_street: str, area_locality: str) -> str:
+    parts = []
+    if house_flat:
+        parts.append(house_flat)
+    if floor_num:
+        parts.append(f"Floor {floor_num}" if "floor" not in floor_num.lower() else floor_num)
+    if building_street:
+        parts.append(building_street)
+    if area_locality:
+        parts.append(area_locality)
+    return ", ".join(parts)
+
+
 def validate_delivery_details(data, *, require_coordinates=True):
     """Validate delivery fields shared by checkout endpoints."""
+    house_flat_number = str(data.get("house_flat_number") or "").strip()[:120]
+    floor_number = str(data.get("floor_number") or "").strip()[:60]
+    building_street = str(data.get("building_street") or "").strip()[:180]
+    area_locality = str(data.get("area_locality") or "").strip()[:180]
+    delivery_instructions = str(data.get("delivery_instructions") or "").strip()[:250]
+    raw_label = data.get("address_label") or data.get("address_type") or ""
+    address_label = _normalize_checkout_address_label(raw_label)
+
+    # Compose legacy `address` summary automatically if structured fields were sent without pre-joined `address`.
+    effective_data = dict(data)
+    raw_address = data.get("address")
+    if (not isinstance(raw_address, str) or not raw_address.strip()) and (
+        house_flat_number or building_street or area_locality
+    ):
+        effective_data["address"] = _compose_checkout_address(
+            house_flat_number,
+            floor_number,
+            building_street,
+            area_locality,
+        )[:255]
+
     fields = (
         "full_name",
         "phone",
@@ -80,7 +142,7 @@ def validate_delivery_details(data, *, require_coordinates=True):
     values = {}
 
     for field in fields:
-        value = data.get(field)
+        value = effective_data.get(field)
 
         if not isinstance(value, str):
             return None, "Please provide valid delivery details."
@@ -101,13 +163,20 @@ def validate_delivery_details(data, *, require_coordinates=True):
         return None, "Enter a valid 10-digit phone number."
 
     if len(values["address"]) > 255:
-        return None, "Address is too long."
+        values["address"] = values["address"][:255]
 
     if len(values["city"]) > 100 or len(values["state"]) > 100:
         return None, "City or state is too long."
 
     if not re.fullmatch(r"[0-9]{6}", values["pincode"]):
         return None, "Enter a valid 6-digit PIN code."
+
+    values["address_label"] = address_label or ("House" if (house_flat_number or building_street or area_locality) else "")
+    values["house_flat_number"] = house_flat_number
+    values["floor_number"] = floor_number
+    values["building_street"] = building_street
+    values["area_locality"] = area_locality
+    values["delivery_instructions"] = delivery_instructions
 
     raw_lat = data.get("delivery_latitude") if "delivery_latitude" in data else data.get("latitude")
     raw_lng = data.get("delivery_longitude") if "delivery_longitude" in data else data.get("longitude")
@@ -394,8 +463,8 @@ def _serialize_product_json(product):
         "is_variable": is_var,
         "name": product.name,
         "description": product.description or "",
-        "category": product.category or "",
-        "subcategory": product.subcategory or "",
+        "category": product.category or (product.category_ref.name if product.category_ref else ""),
+        "subcategory": product.subcategory or (product.subcategory_ref.name if product.subcategory_ref else ""),
         "category_id": product.category_ref_id,
         "category_slug": product.category_ref.slug if product.category_ref else "",
         "subcategory_id": product.subcategory_ref_id,
@@ -431,6 +500,7 @@ def _serialize_product_json(product):
 
 
 # PUBLIC API: Active products for the mobile app.
+@never_cache
 @require_GET
 def products_json(request):
     items = []
@@ -441,6 +511,14 @@ def products_json(request):
             Product.objects.filter(
                 is_active=True,
                 approval_status="approved",
+            )
+            .filter(
+                Q(category_ref__is_active=True, category_ref__approval_status="approved")
+                | (Q(category_ref__isnull=True) & ~Q(category=""))
+            )
+            .filter(
+                Q(subcategory_ref__isnull=True)
+                | Q(subcategory_ref__is_active=True, subcategory_ref__approval_status="approved")
             )
             .select_related("category_ref", "subcategory_ref")
             .prefetch_related(
@@ -465,6 +543,26 @@ def products_json(request):
             )
             .order_by("id")
         )
+
+        category_param = (request.GET.get("category") or "").strip()
+        if category_param and category_param.lower() != "all":
+            clean_cat = category_param.replace("-", " ")
+            base_qs = base_qs.filter(
+                Q(category_ref__slug__iexact=category_param)
+                | Q(category_ref__name__iexact=clean_cat)
+                | Q(category__iexact=clean_cat)
+                | Q(category__iexact=category_param)
+            )
+
+        subcategory_param = (request.GET.get("subcategory") or "").strip()
+        if subcategory_param and subcategory_param.lower() != "all":
+            clean_sub = subcategory_param.replace("-", " ")
+            base_qs = base_qs.filter(
+                Q(subcategory_ref__slug__iexact=subcategory_param)
+                | Q(subcategory_ref__name__iexact=clean_sub)
+                | Q(subcategory__iexact=clean_sub)
+                | Q(subcategory__iexact=subcategory_param)
+            )
 
         page_param = request.GET.get("page")
         limit_param = request.GET.get("limit")
@@ -554,11 +652,13 @@ def _ensure_initial_catalog_seeded():
 def categories_json(request):
     try:
         cat_qs = (
-            Category.objects.filter(is_active=True)
+            Category.objects.filter(is_active=True, approval_status="approved")
             .prefetch_related(
                 Prefetch(
                     "subcategories",
-                    queryset=Subcategory.objects.filter(is_active=True).order_by("display_order", "name"),
+                    queryset=Subcategory.objects.filter(
+                        is_active=True, approval_status="approved"
+                    ).order_by("display_order", "name"),
                     to_attr="active_subcategories",
                 )
             )
@@ -953,6 +1053,14 @@ def apply_coupon(request):
 
     coupon = pricing["coupon"]
     discount = pricing["discount_amount"]
+    try:
+        rider_tip = validate_rider_tip(data.get("rider_tip"))
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+
+    tax_amount = Decimal("0.00")
+    delivery_fee = Decimal("0.00")
+    payable_total = pricing["final_total"] + rider_tip
 
     return JsonResponse({
         "success": True,
@@ -961,10 +1069,76 @@ def apply_coupon(request):
         "discount_value": str(coupon.discount_value),
         "discount_amount": str(discount),
         "subtotal": str(pricing["raw_subtotal"]),
+        "item_total": str(pricing["raw_subtotal"]),
+        "tax_amount": str(tax_amount),
+        "delivery_fee": str(delivery_fee),
+        "rider_tip": str(rider_tip),
         "eligible_subtotal": str(pricing["eligible_subtotal"]),
         "new_total": str(pricing["final_total"]),
+        "payable_total": str(payable_total),
         "message": f"Coupon {coupon.code} applied successfully! You saved ₹{discount}.",
     })
+
+
+def _get_checkout_store_info():
+    from delivery.tracking_service import get_store_summary
+
+    return get_store_summary()
+
+
+def _extract_order_extras(data):
+    try:
+        rider_tip = validate_rider_tip(data.get("rider_tip"))
+    except ValueError as exc:
+        return None, "", "", str(exc)
+    building_photo_token = str(data.get("building_photo_token") or "").strip()[:64]
+    idempotency_key = str(data.get("idempotency_key") or "").strip()[:80]
+    return rider_tip, building_photo_token, idempotency_key, None
+
+
+def _build_order_placed_payload(order, *, request=None, include_items=False, include_redirect=False, message=None):
+    has_photo = bool(order.building_photo and not order.building_photo_deleted_at)
+    photo_url = get_order_building_photo_url(order, request=request) if has_photo else ""
+    payload = {
+        "success": True,
+        "message": message or "Order placed successfully!",
+        "order_id": order.id,
+        "subtotal": str(order.item_total if order.item_total is not None else (order.total_amount + order.discount_amount - order.rider_tip)),
+        "item_total": str(order.item_total if order.item_total is not None else (order.total_amount + order.discount_amount - order.rider_tip)),
+        "tax_amount": str(order.tax_amount),
+        "delivery_fee": str(order.delivery_fee),
+        "rider_tip": str(order.rider_tip),
+        "discount_amount": str(order.discount_amount),
+        "coupon_code": order.coupon.code if order.coupon else "",
+        "total_amount": str(order.total_amount),
+        "status": order.status,
+        "payment_method": order.payment_method,
+        "payment_status": order.payment_status,
+        "address_label": order.address_label,
+        "delivery_instructions": order.delivery_instructions,
+        "delivery_address": f"{order.full_name}, {order.address}, {order.city} - {order.pincode}",
+        "phone": order.phone,
+        "has_building_photo": has_photo,
+        "building_photo_url": photo_url,
+        "store": _get_checkout_store_info(),
+        "eta": order.eta_display,
+        "step_info": order.step_info,
+    }
+    if include_items:
+        payload["items"] = [
+            {
+                "name": item.product_name,
+                "variant_name": item.variant_name,
+                "quantity": item.quantity,
+                "price": str(item.price),
+                "subtotal": str(item.subtotal),
+                "image_url": item.image_url,
+            }
+            for item in order.items.all()
+        ]
+    if include_redirect:
+        payload["redirect_url"] = f"/dashboard/?order_placed={order.id}#active-tracking"
+    return payload
 
 
 # EXISTING WEBSITE LOGGED-IN CHECKOUT.
@@ -985,6 +1159,10 @@ def place_order(request):
             {"error": "Only Cash on Delivery (COD) is currently supported."},
             status=400,
         )
+
+    rider_tip, building_photo_token, idempotency_key, extra_error = _extract_order_extras(data)
+    if extra_error:
+        return JsonResponse({"error": extra_error}, status=400)
 
     delivery, error = validate_delivery_details(data, require_coordinates=False)
 
@@ -1019,6 +1197,24 @@ def place_order(request):
 
     try:
         with sqlite_checkout_lock(), transaction.atomic():
+            if idempotency_key:
+                existing_order = (
+                    Order.objects.select_related("coupon")
+                    .prefetch_related("items")
+                    .filter(user=request.user, idempotency_key=idempotency_key)
+                    .first()
+                )
+                if existing_order:
+                    return JsonResponse(
+                        _build_order_placed_payload(
+                            existing_order,
+                            request=request,
+                            include_items=True,
+                            include_redirect=True,
+                        ),
+                        status=200,
+                    )
+
             cart = Cart.objects.select_for_update().filter(
                 user=request.user
             ).first()
@@ -1120,17 +1316,27 @@ def place_order(request):
             )
             applied_coupon = pricing["coupon"]
             discount_amount = pricing["discount_amount"]
-            final_total = pricing["final_total"]
+            tax_amount = Decimal("0.00")
+            delivery_fee = Decimal("0.00")
+            final_total = pricing["final_total"] + rider_tip
 
             order = Order.objects.create(
                 user=request.user,
                 **delivery,
+                item_total=pricing["raw_subtotal"],
+                tax_amount=tax_amount,
+                delivery_fee=delivery_fee,
+                rider_tip=rider_tip,
+                idempotency_key=idempotency_key,
                 total_amount=final_total,
                 discount_amount=discount_amount,
                 coupon=applied_coupon,
                 payment_method="COD",
                 status="Pending",
             )
+
+            if building_photo_token:
+                attach_staged_photo_to_order(order, building_photo_token, user=request.user)
 
             if applied_coupon:
                 record_coupon_redemption(order, applied_coupon, request.user, discount_amount)
@@ -1150,9 +1356,11 @@ def place_order(request):
                 if variant:
                     variant.stock -= item.quantity
                     variant.save(update_fields=["stock"])
+                    sync_product_stock_from_variants(product)
                 else:
                     product.stock -= item.quantity
-                    product.save(update_fields=["stock"])
+                    product.is_available = product.stock > 0
+                    product.save(update_fields=["stock", "is_available"])
 
             cart.items.all().delete()
 
@@ -1174,35 +1382,18 @@ def place_order(request):
                 )
             )
 
-            items_summary = [
-                {
-                    "name": item.product_name,
-                    "variant_name": item.variant_name,
-                    "quantity": item.quantity,
-                    "price": str(item.price),
-                    "subtotal": str(item.subtotal),
-                    "image_url": item.image_url,
-                }
-                for item in order.items.all()
-            ]
+        return JsonResponse(
+            _build_order_placed_payload(
+                order,
+                request=request,
+                include_items=True,
+                include_redirect=True,
+            ),
+            status=201,
+        )
 
-        return JsonResponse({
-            "success": True,
-            "message": "Order placed successfully!",
-            "order_id": order.id,
-            "subtotal": str(pricing["raw_subtotal"]),
-            "discount_amount": str(order.discount_amount),
-            "coupon_code": applied_coupon.code if applied_coupon else "",
-            "total_amount": str(order.total_amount),
-            "status": order.status,
-            "payment_method": order.payment_method,
-            "delivery_address": f"{order.full_name}, {order.address}, {order.city} - {order.pincode}",
-            "phone": order.phone,
-            "items": items_summary,
-            "eta": "Within 30-45 mins",
-            "step_info": order.step_info,
-            "redirect_url": f"/dashboard/?order_placed={order.id}#active-tracking",
-        }, status=201)
+    except BuildingPhotoError as bpe:
+        return JsonResponse({"error": str(bpe)}, status=400)
 
     except CouponValidationError as ce:
         record_coupon_abuse_attempt(
@@ -1279,6 +1470,10 @@ def mobile_place_order(request):
             status=400,
         )
 
+    rider_tip, building_photo_token, idempotency_key, extra_error = _extract_order_extras(data)
+    if extra_error:
+        return JsonResponse({"error": extra_error}, status=400)
+
     raw_coupon_input = data.get("coupon_codes") if "coupon_codes" in data else data.get("coupon_code", "")
     if has_non_empty_coupon_input(raw_coupon_input):
         allowed, rl_error = check_coupon_rate_limit(request, user=request.user, scope="checkout")
@@ -1287,6 +1482,25 @@ def mobile_place_order(request):
 
     try:
         with sqlite_checkout_lock(), transaction.atomic():
+            if idempotency_key and request.user.is_authenticated:
+                existing_order = (
+                    Order.objects.select_related("coupon")
+                    .prefetch_related("items")
+                    .filter(user=request.user, idempotency_key=idempotency_key)
+                    .first()
+                )
+                if existing_order:
+                    return JsonResponse(
+                        _build_order_placed_payload(
+                            existing_order,
+                            request=request,
+                            include_items=True,
+                            include_redirect=True,
+                            message="Your order has been received.",
+                        ),
+                        status=200,
+                    )
+
             product_ids = sorted({item["product_id"] for item in requested_items})
             variant_ids = sorted({item["variant_id"] for item in requested_items if item["variant_id"]})
 
@@ -1367,17 +1581,27 @@ def mobile_place_order(request):
             )
             applied_coupon = pricing["coupon"]
             discount_amount = pricing["discount_amount"]
-            final_total = pricing["final_total"]
+            tax_amount = Decimal("0.00")
+            delivery_fee = Decimal("0.00")
+            final_total = pricing["final_total"] + rider_tip
 
             order = Order.objects.create(
                 user=request.user,
                 **delivery,
+                item_total=pricing["raw_subtotal"],
+                tax_amount=tax_amount,
+                delivery_fee=delivery_fee,
+                rider_tip=rider_tip,
+                idempotency_key=idempotency_key,
                 total_amount=final_total,
                 discount_amount=discount_amount,
                 coupon=applied_coupon,
                 payment_method="COD",
                 status="Pending",
             )
+
+            if building_photo_token:
+                attach_staged_photo_to_order(order, building_photo_token, user=request.user)
 
             if applied_coupon:
                 record_coupon_redemption(order, applied_coupon, request.user, discount_amount)
@@ -1397,9 +1621,11 @@ def mobile_place_order(request):
                 if variant:
                     variant.stock -= quantity
                     variant.save(update_fields=["stock"])
+                    sync_product_stock_from_variants(product)
                 else:
                     product.stock -= quantity
-                    product.save(update_fields=["stock"])
+                    product.is_available = product.stock > 0
+                    product.save(update_fields=["stock", "is_available"])
 
             OrderStatusHistory.objects.create(
                 order=order,
@@ -1418,18 +1644,18 @@ def mobile_place_order(request):
                 )
             )
 
-        return JsonResponse({
-            "success": True,
-            "message": "Your order has been received.",
-            "order_id": order.id,
-            "subtotal": str(pricing["raw_subtotal"]),
-            "discount_amount": str(order.discount_amount),
-            "coupon_code": applied_coupon.code if applied_coupon else "",
-            "total_amount": str(order.total_amount),
-            "status": order.status,
-            "payment_method": order.payment_method,
-            "payment_status": "Pay on delivery",
-        }, status=201)
+        return JsonResponse(
+            _build_order_placed_payload(
+                order,
+                request=request,
+                include_items=True,
+                message="Your order has been received.",
+            ),
+            status=201,
+        )
+
+    except BuildingPhotoError as bpe:
+        return JsonResponse({"error": str(bpe)}, status=400)
 
     except CouponValidationError as ce:
         record_coupon_abuse_attempt(
@@ -1513,6 +1739,10 @@ def guest_place_order(request):
             status=400,
         )
 
+    rider_tip, building_photo_token, idempotency_key, extra_error = _extract_order_extras(data)
+    if extra_error:
+        return JsonResponse({"error": extra_error}, status=400)
+
     raw_coupon_input = data.get("coupon_codes") if "coupon_codes" in data else data.get("coupon_code", "")
     if has_non_empty_coupon_input(raw_coupon_input):
         allowed, rl_error = check_coupon_rate_limit(request, user=request.user, scope="checkout")
@@ -1521,6 +1751,25 @@ def guest_place_order(request):
 
     try:
         with sqlite_checkout_lock(), transaction.atomic():
+            if idempotency_key and request.user.is_authenticated:
+                existing_order = (
+                    Order.objects.select_related("coupon")
+                    .prefetch_related("items")
+                    .filter(user=request.user, idempotency_key=idempotency_key)
+                    .first()
+                )
+                if existing_order:
+                    return JsonResponse(
+                        _build_order_placed_payload(
+                            existing_order,
+                            request=request,
+                            include_items=True,
+                            include_redirect=True,
+                            message="Your order has been received.",
+                        ),
+                        status=200,
+                    )
+
             product_ids = sorted({item["product_id"] for item in requested_items})
             variant_ids = sorted({item["variant_id"] for item in requested_items if item["variant_id"]})
 
@@ -1603,17 +1852,33 @@ def guest_place_order(request):
             )
             applied_coupon = pricing["coupon"]
             discount_amount = pricing["discount_amount"]
-            final_total = pricing["final_total"]
+            tax_amount = Decimal("0.00")
+            delivery_fee = Decimal("0.00")
+            final_total = pricing["final_total"] + rider_tip
 
             order = Order.objects.create(
                 user=user,
                 **delivery,
+                item_total=pricing["raw_subtotal"],
+                tax_amount=tax_amount,
+                delivery_fee=delivery_fee,
+                rider_tip=rider_tip,
+                idempotency_key=idempotency_key if user else "",
                 total_amount=final_total,
                 discount_amount=discount_amount,
                 coupon=applied_coupon,
                 payment_method="COD",
                 status="Pending",
             )
+
+            if building_photo_token:
+                session_key = getattr(getattr(request, "session", None), "session_key", "") or ""
+                attach_staged_photo_to_order(
+                    order,
+                    building_photo_token,
+                    user=user,
+                    session_key=session_key,
+                )
 
             if applied_coupon:
                 record_coupon_redemption(order, applied_coupon, user, discount_amount)
@@ -1633,9 +1898,11 @@ def guest_place_order(request):
                 if variant:
                     variant.stock -= quantity
                     variant.save(update_fields=["stock"])
+                    sync_product_stock_from_variants(product)
                 else:
                     product.stock -= quantity
-                    product.save(update_fields=["stock"])
+                    product.is_available = product.stock > 0
+                    product.save(update_fields=["stock", "is_available"])
 
             # Record initial order placed status in audit history
             OrderStatusHistory.objects.create(
@@ -1655,19 +1922,19 @@ def guest_place_order(request):
                 )
             )
 
-        return JsonResponse({
-            "success": True,
-            "message": "Your order has been received.",
-            "order_id": order.id,
-            "subtotal": str(pricing["raw_subtotal"]),
-            "discount_amount": str(order.discount_amount),
-            "coupon_code": applied_coupon.code if applied_coupon else "",
-            "total_amount": str(order.total_amount),
-            "status": order.status,
-            "payment_method": order.payment_method,
-            "payment_status": "Pay on delivery",
-            "redirect_url": f"/dashboard/?order_placed={order.id}#active-tracking",
-        }, status=201)
+        return JsonResponse(
+            _build_order_placed_payload(
+                order,
+                request=request,
+                include_items=True,
+                include_redirect=True,
+                message="Your order has been received.",
+            ),
+            status=201,
+        )
+
+    except BuildingPhotoError as bpe:
+        return JsonResponse({"error": str(bpe)}, status=400)
 
     except CouponValidationError as ce:
         record_coupon_abuse_attempt(
@@ -1733,17 +2000,22 @@ def _execute_customer_order_cancel(order, user):
         )
     )
 
-    for item in order.items.all():
+    for item in order.items.select_related("product").all():
         if item.variant_id:
             ProductVariant.objects.filter(id=item.variant_id).update(
                 stock=F("stock") + item.quantity
             )
+            if item.product:
+                sync_product_stock_from_variants(item.product)
         else:
             Product.objects.filter(
                 id=item.product_id
             ).update(
-                stock=F("stock") + item.quantity
+                stock=F("stock") + item.quantity,
+                is_available=True,
             )
+    from Homepage.signals import purge_homepage_cache
+    transaction.on_commit(purge_homepage_cache)
 
     if assignment:
         assignment.status = "Cancelled"
@@ -1867,6 +2139,10 @@ def search_autocomplete(request):
                 "brand": p.brand or "",
                 "category": p.category or (p.category_ref.name if p.category_ref else ""),
                 "subcategory": p.subcategory or (p.subcategory_ref.name if p.subcategory_ref else ""),
+                "category_id": p.category_ref_id,
+                "category_slug": p.category_ref.slug if p.category_ref else "",
+                "subcategory_id": p.subcategory_ref_id,
+                "subcategory_slug": p.subcategory_ref.slug if p.subcategory_ref else "",
                 "pack_size": p.display_pack_label,
                 "price": str(p_price),
                 "original_price": str(p.original_price or p.price),
@@ -1896,4 +2172,131 @@ def search_autocomplete(request):
     except Exception as e:
         logger.exception("Error in search_autocomplete: %s", e)
         return JsonResponse({"results": [], "query": query, "error": str(e)}, status=500)
+
+
+# ---------------------------------------------------------------------------
+# Building / Door Photo Upload, Preview, and Authorized Retrieval
+# ---------------------------------------------------------------------------
+def _guess_image_content_type(file_name: str) -> str:
+    lower = str(file_name or "").lower()
+    if lower.endswith(".png"):
+        return "image/png"
+    if lower.endswith(".webp"):
+        return "image/webp"
+    return "image/jpeg"
+
+
+@csrf_exempt
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
+def stage_building_photo_api(request):
+    """Upload or replace a staged door/building photo before order submission."""
+    maybe_cleanup_expired_building_photos()
+    uploaded = request.FILES.get("photo") or request.FILES.get("building_photo") or request.FILES.get("file")
+    if not uploaded:
+        return JsonResponse({"success": False, "error": "Please select a photo file to upload."}, status=400)
+
+    user = request.user if request.user.is_authenticated else None
+    session_key = ""
+    if hasattr(request, "session"):
+        if not request.session.session_key:
+            request.session.save()
+        session_key = request.session.session_key or ""
+    replace_token = str(
+        request.data.get("replace_token")
+        or request.POST.get("replace_token")
+        or ""
+    ).strip()
+
+    try:
+        upload = stage_building_photo(
+            uploaded,
+            user=user,
+            session_key=session_key,
+            replace_token=replace_token,
+        )
+    except BuildingPhotoError as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+    except Exception:
+        logger.exception("Building photo upload failed.")
+        return JsonResponse(
+            {"success": False, "error": "Could not store building photo right now. Please try again."},
+            status=500,
+        )
+
+    preview_path = f"/orders/api/building-photo/stage/{upload.upload_token}/preview/"
+    preview_url = request.build_absolute_uri(preview_path)
+    return JsonResponse(
+        {
+            "success": True,
+            "token": str(upload.upload_token),
+            "preview_url": preview_url,
+            "preview_path": preview_path,
+            "expires_at": upload.expires_at.isoformat(),
+        },
+        status=201,
+    )
+
+
+@api_view(["GET"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
+def staged_building_photo_preview(request, token):
+    """Stream staged photo preview only to the owning user or session."""
+    user = request.user if request.user.is_authenticated else None
+    session_key = getattr(getattr(request, "session", None), "session_key", "") or ""
+    record = get_staged_photo_record(token, user=user, session_key=session_key)
+    if not record or not record.file_path:
+        return HttpResponse(status=404)
+    try:
+        with default_storage.open(record.file_path, "rb") as fh:
+            data = fh.read()
+    except Exception:
+        return HttpResponse(status=404)
+    resp = HttpResponse(data, content_type=_guess_image_content_type(record.file_path))
+    resp["Cache-Control"] = "private, no-store"
+    return resp
+
+
+@csrf_exempt
+@api_view(["POST", "DELETE"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
+def delete_staged_building_photo_api(request, token):
+    """Discard a staged door/building photo when the customer clicks Remove."""
+    user = request.user if request.user.is_authenticated else None
+    session_key = getattr(getattr(request, "session", None), "session_key", "") or ""
+    record = get_staged_photo_record(token, user=user, session_key=session_key)
+    if not record:
+        return JsonResponse({"success": False, "error": "Photo not found."}, status=404)
+    delete_staged_photo_record(record)
+    return JsonResponse({"success": True, "message": "Photo removed."})
+
+
+@api_view(["GET"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def order_building_photo_view(request, order_id):
+    """Stream an order's door/building photo strictly to owner, active assigned driver, or staff."""
+    maybe_cleanup_expired_building_photos()
+    order = (
+        Order.objects.select_related("user", "delivery_assignment__partner__user")
+        .filter(pk=order_id)
+        .first()
+    )
+    if not order:
+        return HttpResponse(status=404)
+    if not is_user_authorized_for_building_photo(request.user, order):
+        return HttpResponse(status=403)
+    if not order.building_photo or order.building_photo_deleted_at:
+        return HttpResponse(status=404)
+    try:
+        with default_storage.open(order.building_photo.name, "rb") as fh:
+            data = fh.read()
+    except Exception:
+        return HttpResponse(status=404)
+    resp = HttpResponse(data, content_type=_guess_image_content_type(order.building_photo.name))
+    resp["Cache-Control"] = "private, no-store"
+    return resp
 

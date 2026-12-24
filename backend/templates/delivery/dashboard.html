@@ -66,6 +66,64 @@
         letter-spacing: 0.5px;
     }
 
+    /* 1-Click Availability Switcher */
+    .tc-status-switch-card {
+        background: #ffffff;
+        border: 1px solid #f1dce6;
+        border-radius: 16px;
+        padding: 14px 18px;
+        margin-bottom: 18px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        box-shadow: 0 4px 14px rgba(165, 22, 85, 0.05);
+    }
+    .tc-status-switch-group {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+    .tc-status-choice-btn {
+        min-height: 42px;
+        padding: 8px 15px;
+        border-radius: 999px;
+        border: 1.5px solid #e2d5dc;
+        background: #f8fafc;
+        color: #334155;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.16s ease;
+    }
+    .tc-status-choice-btn:hover { border-color: #a51655; }
+    .tc-status-choice-btn[data-status="available"].active {
+        background: #dcfce7;
+        border-color: #16a34a;
+        color: #166534;
+        box-shadow: 0 3px 10px rgba(22, 163, 74, 0.18);
+    }
+    .tc-status-choice-btn[data-status="busy"].active {
+        background: #fef3c7;
+        border-color: #d97706;
+        color: #92400e;
+        box-shadow: 0 3px 10px rgba(217, 119, 6, 0.18);
+    }
+    .tc-status-choice-btn[data-status="offline"].active {
+        background: #e2e8f0;
+        border-color: #475569;
+        color: #1e293b;
+        box-shadow: 0 3px 10px rgba(71, 85, 105, 0.16);
+    }
+    @media (max-width: 640px) {
+        .partner-banner { padding: 18px 16px; border-radius: 16px; margin-bottom: 16px; }
+        .tc-status-switch-group { width: 100%; }
+        .tc-status-choice-btn { flex: 1 1 0; text-align: center; padding: 8px 10px; font-size: 12.5px; }
+        .partner-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    }
+
     /* Tab Filter Pills */
     .delivery-tabs {
         display: flex;
@@ -294,14 +352,10 @@
             </h1>
             <p style="margin: 0; color: #f8dce7; font-size: 13.5px;">
                 Vehicle: <strong>{{ partner.get_vehicle_type_display }}</strong> {% if partner.vehicle_number %}({{ partner.vehicle_number }}){% endif %}
-                &nbsp;•&nbsp; Status: 
-                {% if partner.availability_status == 'available' %}
-                    <span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 8px; font-weight: bold; font-size: 11px;">🟢 Available</span>
-                {% elif partner.availability_status == 'busy' %}
-                    <span style="background: #ffc107; color: #333; padding: 2px 8px; border-radius: 8px; font-weight: bold; font-size: 11px;">🟡 On Delivery</span>
-                {% else %}
-                    <span style="background: #6c757d; color: white; padding: 2px 8px; border-radius: 8px; font-weight: bold; font-size: 11px;">⚪ Offline</span>
-                {% endif %}
+                &nbsp;•&nbsp; Status:
+                <span id="tc-banner-status-badge" style="background: rgba(255,255,255,0.2); color: white; padding: 2px 9px; border-radius: 8px; font-weight: bold; font-size: 11.5px;">
+                    {% if partner.availability_status == 'available' %}🟢 Available for Orders{% elif partner.availability_status == 'busy' %}🟡 On Delivery / Busy{% else %}⚪ Offline{% endif %}
+                </span>
             </p>
         </div>
 
@@ -315,32 +369,79 @@
         </div>
     </section>
 
-    <!-- Explicit Opt-In Live GPS Location Sharing Panel -->
+    <!-- 1-Click Availability Status Bar -->
+    <section class="tc-status-switch-card"
+             id="tc-driver-status-switcher"
+             data-availability-url="{% url 'delivery:api_availability_update' %}">
+        <div>
+            <strong style="color:#0f172a;font-size:14px;">⚡ Duty Status (1-Click Save)</strong>
+            <div id="tc-status-switch-feedback" style="font-size:12px;color:#64748b;margin-top:2px;">
+                Tap a status below — updates live immediately without visiting Profile.
+            </div>
+        </div>
+        <div class="tc-status-switch-group" role="group" aria-label="Driver duty status">
+            <button type="button"
+                    class="tc-status-choice-btn {% if partner.availability_status == 'available' %}active{% endif %}"
+                    data-status="available"
+                    aria-pressed="{% if partner.availability_status == 'available' %}true{% else %}false{% endif %}">
+                🟢 Available
+            </button>
+            <button type="button"
+                    class="tc-status-choice-btn {% if partner.availability_status == 'busy' %}active{% endif %}"
+                    data-status="busy"
+                    aria-pressed="{% if partner.availability_status == 'busy' %}true{% else %}false{% endif %}">
+                🟡 Busy
+            </button>
+            <button type="button"
+                    class="tc-status-choice-btn {% if partner.availability_status == 'offline' %}active{% endif %}"
+                    data-status="offline"
+                    aria-pressed="{% if partner.availability_status == 'offline' %}true{% else %}false{% endif %}">
+                ⚪ Offline
+            </button>
+        </div>
+    </section>
+
+    <!-- Explicit Opt-In Live & Standby GPS Panel -->
     <section id="tc-driver-gps-panel"
              data-update-url="{% url 'delivery:api_location_update' %}"
              data-stop-url="{% url 'delivery:api_location_stop' %}"
+             data-standby-url="{% url 'delivery:api_standby_location_update' %}"
+             data-availability="{{ partner.availability_status }}"
              data-can-share="{% if has_active_deliveries and partner.availability_status != 'offline' %}true{% else %}false{% endif %}"
              style="background:#fff;border:1px solid #f1dce6;border-radius:16px;padding:18px 20px;margin-bottom:22px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;">
         <div>
-            <strong style="color:#a51655;font-size:15px;">📍 Live GPS Sharing (Opt-In Only)</strong>
+            <strong style="color:#a51655;font-size:15px;">📍 Live GPS &amp; Nearby Dispatch</strong>
             <p id="tc-gps-status-text" style="margin:4px 0 0;font-size:13px;color:#475569;">
                 {% if partner.availability_status == 'offline' %}
-                    You are currently Offline. Switch status to Available in Profile to share live GPS.
+                    You are currently Offline. Tap 🟢 Available above to receive nearby order offers and share GPS.
                 {% elif not has_active_deliveries %}
-                    No active assigned deliveries. Continuous tracking is disabled when idle.
+                    {% if standby_location %}
+                        Standby Dispatch GPS is active — you are visible for nearby auto-assigned store orders.
+                    {% else %}
+                        No active delivery right now. Check in Standby GPS so nearby packed orders auto-dispatch to you.
+                    {% endif %}
                 {% else %}
                     Click "Share Live GPS" to give explicit browser location permission for active deliveries.
                 {% endif %}
             </p>
-            <p id="tc-gps-coords-text" style="margin:3px 0 0;font-size:12px;color:#64748b;"></p>
+            <p id="tc-gps-coords-text" style="margin:3px 0 0;font-size:12px;color:#64748b;">
+                {% if standby_location and not has_active_deliveries %}
+                    Last standby fix: {{ standby_location.lat }}, {{ standby_location.lng }}
+                {% endif %}
+            </p>
         </div>
-        <div style="display:flex;gap:10px;align-items:center;">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
             {% if has_active_deliveries and partner.availability_status != 'offline' %}
                 <button type="button" id="tc-gps-toggle-btn" class="btn-action btn-pickup">
                     📡 Share Live GPS
                 </button>
                 <button type="button" id="tc-gps-stop-btn" class="btn-action btn-reject hidden">
                     ⏹️ Stop Sharing
+                </button>
+            {% else %}
+                <button type="button" id="tc-standby-gps-btn" class="btn-action btn-pickup"
+                        style="{% if partner.availability_status == 'offline' %}display:none;{% endif %}">
+                    📍 Check-In GPS for Nearby Orders
                 </button>
             {% endif %}
         </div>
@@ -469,10 +570,18 @@
                 <!-- Customer / Pickup Details -->
                 <div class="doc-info-block">
                     {% if assignment.status in "Picked Up,Out for Delivery,Delivered,Delivery Failed" %}
-                        <p style="font-size: 11px; font-weight: 800; color: #a52d55; text-transform: uppercase; margin-bottom: 4px;">CUSTOMER DETAILS</p>
+                        <p style="font-size: 11px; font-weight: 800; color: #a52d55; text-transform: uppercase; margin-bottom: 4px;">
+                            CUSTOMER DETAILS
+                            {% if order.delivery_address_ref %}
+                                <span style="background: #fdf2f8; color: #9d174d; border: 1px solid #fbcfe8; padding: 1px 7px; border-radius: 999px; font-size: 10px; margin-left: 4px;">{{ order.delivery_address_ref.label }}</span>
+                            {% endif %}
+                        </p>
                         <p><strong>👤 Name:</strong> {{ order.full_name }}</p>
                         <p><strong>📞 Contact:</strong> <a href="tel:{{ order.phone }}" style="color: #0d6efd; text-decoration: underline; font-weight: bold;">{{ order.phone }}</a></p>
-                        <p><strong>📍 Delivery Address:</strong><br>{{ order.address }}, {{ order.city }} - <strong>PIN: {{ order.pincode }}</strong></p>
+                        <p><strong>📍 Delivery Address:</strong><br>{{ order.address }}, {{ order.city }}, {{ order.state }} - <strong>PIN: {{ order.pincode }}</strong></p>
+                        {% if order.delivery_instructions %}
+                            <p style="background:#FFF7ED;border:1px solid #FED7AA;color:#9A3412;padding:4px 8px;border-radius:6px;font-size:11.5px;margin-top:4px;">📝 {{ order.delivery_instructions }}</p>
+                        {% endif %}
                     {% else %}
                         <p style="font-size: 11px; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-bottom: 4px;">STORE PICKUP</p>
                         <p><strong>🏪 Store:</strong> {{ store_pickup.store_name }}<br>{{ store_pickup.store_address }}</p>
@@ -489,6 +598,11 @@
                         <span style="color: #198754; font-weight: 800; font-size: 15px;">₹{{ order.total_amount }}</span>
                         ({{ order.get_payment_method_display }})
                     </p>
+                    {% if order.rider_tip and order.rider_tip > 0 %}
+                        <p style="font-size:12px;font-weight:700;color:#C2410C;margin:2px 0 4px;">
+                            🙏 Rider Tip: ₹{{ order.rider_tip }} ({% if order.tip_released %}Released{% else %}On delivery{% endif %})
+                        </p>
+                    {% endif %}
                     <p><strong>🛍️ Items ({{ order.items.count }}):</strong></p>
                     <ul style="margin: 2px 0 0 16px; padding: 0; font-size: 12px; color: #555;">
                         {% for item in order.items.all|slice:":3" %}
@@ -525,11 +639,11 @@
                     <a href="tel:{{ order.phone }}" class="btn-action" style="background:#eef6ff;color:#0b5ed7;border:1px solid #bfdbfe;">
                         📞 Call Customer
                     </a>
+                    <a href="{{ order.get_google_maps_search_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">
+                        🧭 Navigate to Customer
+                    </a>
                     <a href="{{ order.get_google_maps_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#e8f0fe;color:#1a73e8;border:1px solid #bfdbfe;">
                         📍 Open in Google Maps
-                    </a>
-                    <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">
-                        🗺️ Open Navigation
                     </a>
                 {% else %}
                     <a href="{{ store_pickup.store_google_maps_url }}" target="_blank" rel="noopener noreferrer" class="btn-action" style="background:#0f172a;color:#fff;border:1px solid #0f172a;">

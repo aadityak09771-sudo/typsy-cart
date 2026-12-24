@@ -4,6 +4,7 @@ from django.db.models import Q
 
 from products.models import Category, ColorMaster, Product, Subcategory
 from products.search_service import execute_smart_search, normalize_query_text
+from products.services.admin_search import normalize_admin_search_query, search_products_queryset
 
 
 def portal_catalog_search(query: str, *, limit: int = 10) -> list[dict]:
@@ -11,7 +12,7 @@ def portal_catalog_search(query: str, *, limit: int = 10) -> list[dict]:
     Search the entire TipsyCart catalog (approved store items + recent pending/rejected items)
     for Staff/Vendor read-only verification of whether a product already exists.
     """
-    clean_q = (query or "").strip()
+    clean_q = normalize_admin_search_query(query)
     norm_q = normalize_query_text(clean_q)
     if not clean_q or (len(clean_q) < 2 and not clean_q.isdigit()):
         return []
@@ -21,34 +22,36 @@ def portal_catalog_search(query: str, *, limit: int = 10) -> list[dict]:
 
     if len(norm_q) >= 2:
         smart = execute_smart_search(norm_q, limit=limit)
-        for p in smart.get("products", []):
+        smart_ids = [p.id for p in smart.get("products", [])]
+        if smart_ids:
+            prefetched_map = {
+                p.id: p
+                for p in Product.objects.filter(id__in=smart_ids)
+                .select_related("category_ref", "subcategory_ref", "vendor__shop")
+                .prefetch_related("variants")
+            }
+            for pid in smart_ids:
+                p_obj = prefetched_map.get(pid)
+                if p_obj and pid not in seen_ids:
+                    ordered_products.append(p_obj)
+                    seen_ids.add(pid)
+
+    if len(ordered_products) < limit:
+        extra_base = (
+            Product.objects.exclude(id__in=seen_ids)
+            .select_related("category_ref", "subcategory_ref", "vendor__shop")
+            .prefetch_related("variants")
+        )
+        extra_qs = search_products_queryset(
+            extra_base,
+            clean_q,
+            allow_related_fallback=True,
+            preserve_order=True,
+        )[: (limit - len(ordered_products))]
+        for p in extra_qs:
             if p.id not in seen_ids:
                 ordered_products.append(p)
                 seen_ids.add(p.id)
-
-    if len(ordered_products) < limit:
-        extra_qs = (
-            Product.objects.filter(
-                Q(name__icontains=clean_q)
-                | Q(brand__icontains=clean_q)
-                | Q(product_number__icontains=clean_q)
-                | Q(barcode__icontains=clean_q)
-                | Q(category__icontains=clean_q)
-                | Q(category_ref__name__icontains=clean_q)
-                | Q(subcategory__icontains=clean_q)
-                | Q(subcategory_ref__name__icontains=clean_q)
-                | Q(description__icontains=clean_q)
-                | Q(variants__sku__icontains=clean_q)
-            )
-            .exclude(id__in=seen_ids)
-            .select_related("category_ref", "subcategory_ref", "vendor__shop")
-            .prefetch_related("variants")
-            .distinct()
-            .order_by("-created_at")[: (limit - len(ordered_products))]
-        )
-        for p in extra_qs:
-            ordered_products.append(p)
-            seen_ids.add(p.id)
 
     status_labels = {
         "approved": "Already in Store (Live)",
@@ -77,7 +80,7 @@ def portal_catalog_search(query: str, *, limit: int = 10) -> list[dict]:
             "stock": p.total_stock if p.is_variable else p.stock,
             "is_available": p.is_available,
             "product_type": p.get_product_type_display(),
-            "variant_count": p.variants.count() if p.is_variable else 0,
+            "variant_count": len(p.variants.all()) if p.is_variable else 0,
             "image_url": p.get_image_url(),
             "approval_status": p.approval_status,
             "approval_label": status_labels.get(p.approval_status, p.get_approval_status_display()),

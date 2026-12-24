@@ -91,14 +91,24 @@ def _word_match_q(term: str, include_secondary_fields: bool = True) -> Q:
 
 
 def _base_approved_queryset(category_slug: str = "", subcategory_slug: str = ""):
-    qs = Product.objects.filter(is_active=True, approval_status="approved").select_related(
-        "category_ref", "subcategory_ref"
-    ).prefetch_related(
-        "gallery_images",
-        "variants",
-        "variants__size",
-        "colours",
-        "colours__images",
+    qs = (
+        Product.objects.filter(is_active=True, approval_status="approved")
+        .filter(
+            Q(category_ref__is_active=True, category_ref__approval_status="approved")
+            | (Q(category_ref__isnull=True) & ~Q(category=""))
+        )
+        .filter(
+            Q(subcategory_ref__isnull=True)
+            | Q(subcategory_ref__is_active=True, subcategory_ref__approval_status="approved")
+        )
+        .select_related("category_ref", "subcategory_ref")
+        .prefetch_related(
+            "gallery_images",
+            "variants",
+            "variants__size",
+            "colours",
+            "colours__images",
+        )
     )
     if category_slug and category_slug != "all":
         qs = qs.filter(Q(category_ref__slug__iexact=category_slug) | Q(category__iexact=category_slug))

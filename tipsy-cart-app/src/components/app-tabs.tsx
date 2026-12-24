@@ -1,5 +1,6 @@
-import React from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs } from 'expo-router';
 
 import { useStore } from '@/context/store-context';
@@ -13,7 +14,7 @@ const TAB_CONFIG: Record<
   {
     label: string;
     iconSource?: ReturnType<typeof require>;
-    emoji?: string;
+    ionicon?: React.ComponentProps<typeof Ionicons>['name'];
   }
 > = {
   index: {
@@ -26,15 +27,15 @@ const TAB_CONFIG: Record<
   },
   deals: {
     label: 'Deals',
-    emoji: '⚡',
+    ionicon: 'flash',
   },
   cart: {
     label: 'Cart',
-    emoji: '🛒',
+    ionicon: 'cart',
   },
   profile: {
     label: 'Account',
-    emoji: '👤',
+    ionicon: 'person',
   },
 };
 
@@ -47,6 +48,21 @@ function WebsiteBottomTabBar({
 }: WebsiteTabBarProps) {
   const { cartCount } = useStore();
   const bottomPad = Math.max(insets.bottom, Platform.OS === 'android' ? 6 : 6);
+  const [badgeScale] = useState(() => new Animated.Value(1));
+  const prevCartCountRef = useRef(cartCount);
+
+  useEffect(() => {
+    if (cartCount > 0 && cartCount !== prevCartCountRef.current) {
+      badgeScale.setValue(0.82);
+      Animated.spring(badgeScale, {
+        toValue: 1,
+        friction: 4,
+        tension: 180,
+        useNativeDriver: true,
+      }).start();
+    }
+    prevCartCountRef.current = cartCount;
+  }, [cartCount, badgeScale]);
 
   return (
     <View style={[styles.tabBarContainer, { paddingBottom: bottomPad }]}>
@@ -92,18 +108,26 @@ function WebsiteBottomTabBar({
                   source={config.iconSource}
                   style={[
                     styles.tabImgIcon,
-                    { tintColor: isFocused ? '#FFFFFF' : '#475569' },
+                    { tintColor: isFocused ? '#FFFFFF' : '#0F2544' },
                   ]}
                   resizeMode="contain"
                 />
               ) : (
-                <Text style={[styles.emojiIcon, isFocused && styles.emojiIconActive]}>
-                  {config.emoji}
-                </Text>
+                <Ionicons
+                  name={config.ionicon || 'ellipse'}
+                  size={19}
+                  color={isFocused ? '#FFFFFF' : '#0F2544'}
+                />
               )}
 
               {route.name === 'cart' && cartCount > 0 ? (
-                <View style={[styles.cartBadge, isFocused && styles.cartBadgeActive]}>
+                <Animated.View
+                  style={[
+                    styles.cartBadge,
+                    isFocused && styles.cartBadgeActive,
+                    { transform: [{ scale: badgeScale }] },
+                  ]}
+                >
                   <Text
                     style={[
                       styles.cartBadgeText,
@@ -112,7 +136,7 @@ function WebsiteBottomTabBar({
                   >
                     {cartCount > 99 ? '99+' : cartCount}
                   </Text>
-                </View>
+                </Animated.View>
               ) : null}
             </View>
 
@@ -153,12 +177,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F1E6EE',
+    borderTopColor: '#E2E8F0',
     paddingTop: 5,
     paddingHorizontal: 6,
     gap: 2,
     elevation: 12,
-    shadowColor: '#0F172A',
+    shadowColor: '#0F2544',
     shadowOpacity: 0.08,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: -4 },
@@ -174,9 +198,9 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   tabItemActive: {
-    backgroundColor: '#BE185D',
-    shadowColor: '#E11D48',
-    shadowOpacity: 0.24,
+    backgroundColor: '#F97316',
+    shadowColor: '#EA580C',
+    shadowOpacity: 0.28,
     shadowRadius: 8,
     elevation: 4,
   },
@@ -190,14 +214,6 @@ const styles = StyleSheet.create({
     width: 19,
     height: 19,
   },
-  emojiIcon: {
-    fontSize: 16,
-    lineHeight: 20,
-    color: '#475569',
-  },
-  emojiIconActive: {
-    color: '#FFFFFF',
-  },
   cartBadge: {
     position: 'absolute',
     top: -4,
@@ -206,7 +222,7 @@ const styles = StyleSheet.create({
     height: 16,
     borderRadius: 8,
     paddingHorizontal: 3,
-    backgroundColor: '#E11D48',
+    backgroundColor: '#F97316',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
@@ -214,7 +230,7 @@ const styles = StyleSheet.create({
   },
   cartBadgeActive: {
     backgroundColor: '#FFFFFF',
-    borderColor: '#BE185D',
+    borderColor: '#F97316',
   },
   cartBadgeText: {
     color: '#FFFFFF',
@@ -223,12 +239,12 @@ const styles = StyleSheet.create({
     lineHeight: 11,
   },
   cartBadgeTextActive: {
-    color: '#E11D48',
+    color: '#F97316',
   },
   tabLabel: {
     fontSize: 10.5,
-    fontWeight: '600',
-    color: '#475569',
+    fontWeight: '700',
+    color: '#0F2544',
     lineHeight: 12,
   },
   tabLabelActive: {

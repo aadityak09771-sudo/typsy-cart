@@ -301,7 +301,7 @@ export default function WishlistScreen() {
 
       {wishlistLoading && wishlist.length === 0 && !wishlistAuthRequired ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#D63384" />
+          <ActivityIndicator size="large" color="#F97316" />
           <Text style={styles.loadingText}>Loading your wishlist...</Text>
         </View>
       ) : wishlistAuthRequired ? (
@@ -310,7 +310,7 @@ export default function WishlistScreen() {
             <Text style={styles.emptyHeart}>♡</Text>
             <Text style={styles.stateTitle}>Login to view your Wishlist</Text>
             <Text style={styles.stateBody}>
-              Apne favourite Tipsy Cart products save aur sync karne ke liye apne account mein login karein.
+              Sign in to your account to save and sync your favourite TipsyCart products.
             </Text>
             <Pressable
               style={styles.primaryPinkBtn}
@@ -330,7 +330,7 @@ export default function WishlistScreen() {
         <View style={styles.centerBox}>
           <View style={styles.stateCard}>
             <Text style={styles.emptyHeart}>⚠️</Text>
-            <Text style={styles.stateTitle}>Wishlist load nahi ho payi</Text>
+            <Text style={styles.stateTitle}>Could not load wishlist</Text>
             <Text style={styles.stateBody}>{wishlistError}</Text>
             <Pressable
               style={styles.primaryPinkBtn}
@@ -369,8 +369,8 @@ export default function WishlistScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void handleRefresh()}
-              colors={['#D63384']}
-              tintColor="#D63384"
+              colors={['#F97316']}
+              tintColor="#F97316"
             />
           }
         />
@@ -382,7 +382,7 @@ export default function WishlistScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFF8FA',
+    backgroundColor: '#F8FAFC',
   },
   header: {
     flexDirection: 'row',
@@ -399,9 +399,9 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#F3C6D9',
+    borderColor: '#FED7AA',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -409,7 +409,7 @@ const styles = StyleSheet.create({
     fontSize: 24,
     lineHeight: 26,
     fontWeight: '800',
-    color: '#A51655',
+    color: '#0F2544',
   },
   headerCenter: {
     flex: 1,
@@ -422,13 +422,13 @@ const styles = StyleSheet.create({
   headerSubtitle: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#806676',
+    color: '#64748B',
     marginTop: 1,
   },
   cartPill: {
-    backgroundColor: '#FCE7F3',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#F3C6D9',
+    borderColor: '#FED7AA',
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 999,
@@ -436,7 +436,7 @@ const styles = StyleSheet.create({
   cartPillText: {
     fontSize: 12.5,
     fontWeight: '800',
-    color: '#9D174D',
+    color: '#0F2544',
   },
   gridContent: {
     padding: 14,
@@ -480,7 +480,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 8,
     left: 8,
-    backgroundColor: '#FCE7F3',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
     borderColor: '#F9A8D4',
     paddingHorizontal: 7,
@@ -490,7 +490,7 @@ const styles = StyleSheet.create({
   discountText: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#9D174D',
+    color: '#0F2544',
   },
   removeHeartBtn: {
     position: 'absolute',
@@ -501,19 +501,19 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: '#FFFFFFEE',
     borderWidth: 1,
-    borderColor: '#F3C6D9',
+    borderColor: '#FED7AA',
     alignItems: 'center',
     justifyContent: 'center',
   },
   removeHeartIcon: {
     fontSize: 16,
-    color: '#D63384',
+    color: '#F97316',
     lineHeight: 18,
   },
   brandLabel: {
     fontSize: 10.5,
     fontWeight: '800',
-    color: '#A51655',
+    color: '#0F2544',
     textTransform: 'uppercase',
     marginBottom: 2,
   },
@@ -540,7 +540,7 @@ const styles = StyleSheet.create({
   priceText: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#A51655',
+    color: '#0F2544',
   },
   originalPriceText: {
     fontSize: 12,
@@ -550,7 +550,7 @@ const styles = StyleSheet.create({
   },
   addCartBtn: {
     marginTop: 'auto',
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 12,
     paddingVertical: 10,
     paddingHorizontal: 8,
@@ -573,7 +573,7 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     marginTop: 12,
-    color: '#806676',
+    color: '#64748B',
     fontSize: 14,
     fontWeight: '600',
   },
@@ -588,7 +588,7 @@ const styles = StyleSheet.create({
   },
   emptyHeart: {
     fontSize: 42,
-    color: '#D63384',
+    color: '#F97316',
     marginBottom: 10,
   },
   stateTitle: {
@@ -607,7 +607,7 @@ const styles = StyleSheet.create({
   },
   primaryPinkBtn: {
     width: '100%',
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 14,
     paddingVertical: 13,
     alignItems: 'center',
@@ -620,15 +620,15 @@ const styles = StyleSheet.create({
   },
   outlinePinkBtn: {
     width: '100%',
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#F3C6D9',
+    borderColor: '#FED7AA',
     borderRadius: 14,
     paddingVertical: 12,
     alignItems: 'center',
   },
   outlinePinkBtnText: {
-    color: '#B51D65',
+    color: '#0F2544',
     fontSize: 14,
     fontWeight: '800',
   },

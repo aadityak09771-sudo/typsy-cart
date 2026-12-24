@@ -95,10 +95,50 @@ class Order(models.Model):
 
     full_name = models.CharField(max_length=150)
     phone = models.CharField(max_length=15)
+    address_label = models.CharField(max_length=40, blank=True, default="")
+    house_flat_number = models.CharField(max_length=100, blank=True, default="")
+    floor_number = models.CharField(max_length=50, blank=True, default="")
+    building_street = models.CharField(max_length=200, blank=True, default="")
+    area_locality = models.CharField(max_length=150, blank=True, default="")
+    delivery_instructions = models.CharField(max_length=255, blank=True, default="")
     address = models.TextField()
     city = models.CharField(max_length=100)
     state = models.CharField(max_length=100)
     pincode = models.CharField(max_length=10)
+
+    item_total = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Server-verified items subtotal before discounts, tax, and rider tip",
+    )
+    tax_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="GST / tax component if applicable",
+    )
+    delivery_fee = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Delivery charge in INR (currently free ₹0.00)",
+    )
+    rider_tip = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Optional customer tip for the delivery partner",
+    )
+    tip_recipient = models.ForeignKey(
+        "delivery.DeliveryPartner",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="received_tips",
+    )
+    tip_released = models.BooleanField(default=False, db_index=True)
+    tip_released_at = models.DateTimeField(null=True, blank=True)
 
     total_amount = models.DecimalField(
         max_digits=10,
@@ -119,6 +159,22 @@ class Order(models.Model):
         blank=True,
         related_name="orders",
     )
+    idempotency_key = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="Client-supplied idempotency key to prevent duplicate order placement on double submit",
+    )
+    building_photo = models.FileField(
+        upload_to="order_building_photos/",
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Optional customer door/building photo (deleted automatically after delivery)",
+    )
+    building_photo_uploaded_at = models.DateTimeField(null=True, blank=True)
+    building_photo_deleted_at = models.DateTimeField(null=True, blank=True)
 
     status = models.CharField(
         max_length=20,
@@ -182,20 +238,22 @@ class Order(models.Model):
     def has_valid_coordinates(self) -> bool:
         return self.delivery_latitude is not None and self.delivery_longitude is not None
 
-    def get_map_directions_url(self) -> str:
+    def get_google_maps_search_url(self) -> str:
         """
-        Return a clean external OpenStreetMap directions URL (no continuous tracking)
-        using validated coordinates when present, otherwise a formatted Kanpur/address query.
+        Return the free Google Maps URL (no API key required) searching by the
+        complete customer delivery address.
         """
         from urllib.parse import quote_plus
 
-        if self.has_valid_coordinates:
-            return (
-                f"https://www.openstreetmap.org/directions?from=&to="
-                f"{self.delivery_latitude}%2C{self.delivery_longitude}"
-            )
-        addr = ", ".join(p for p in [self.address, self.city, self.state, self.pincode] if p)
-        return f"https://www.openstreetmap.org/search?query={quote_plus(addr)}"
+        full_addr = ", ".join(p for p in [self.address, self.city, self.state, self.pincode] if p)
+        return f"https://www.google.com/maps/search/?api=1&query={quote_plus(full_addr)}"
+
+    def get_map_directions_url(self) -> str:
+        """
+        Return the free address-based Google Maps navigation URL without
+        depending on OpenStreetMap tiles or paid APIs.
+        """
+        return self.get_google_maps_search_url()
 
     def get_google_maps_directions_url(self) -> str:
         """
@@ -270,37 +328,37 @@ class Order(models.Model):
             step_num = 5
             status_label = "Out for Delivery (On The Way)"
             next_step_label = "Doorstep Handover"
-            percent = 80
-        elif current_status == "Picked Up":
+            percent = 83
+        elif current_status in ("Assigned", "Accepted", "Picked Up"):
             step_num = 4
-            status_label = "Picked Up from Store"
+            status_label = "Picked Up — Rider On Standby" if current_status == "Picked Up" else "Rider Assigned"
             next_step_label = "Out for Delivery"
-            percent = 60
-        elif current_status in ("Assigned", "Accepted"):
+            percent = 66
+        elif current_status in ("Processing", "Packed"):
             step_num = 3
-            status_label = "Delivery Partner Assigned"
-            next_step_label = "Pickup from Hub"
-            percent = 40
-        elif current_status in ("Confirmed", "Processing", "Packed"):
+            status_label = "Preparing & Packing Order"
+            next_step_label = "Rider Assignment"
+            percent = 50
+        elif current_status == "Confirmed":
             step_num = 2
-            status_label = "Order Confirmed & Packing"
-            next_step_label = "Delivery Partner Assignment"
-            percent = 20
+            status_label = "Store Confirmed"
+            next_step_label = "Preparing Your Order"
+            percent = 33
         else:  # Pending or newly placed
             step_num = 1
-            status_label = "Order Placed"
-            next_step_label = "Store Confirmation & Packing"
-            percent = 8
+            status_label = "Order Received"
+            next_step_label = "Waiting for Store Confirmation"
+            percent = 15
 
         remaining = max(0, 6 - step_num)
 
         step_definitions = [
-            {"num": 1, "name": "Order Placed", "desc": "Order placed successfully by customer", "icon": "🛍️"},
-            {"num": 2, "name": "Store Confirmed", "desc": "Confirmed & packed by store team", "icon": "📋"},
-            {"num": 3, "name": "Partner Assigned", "desc": "Assigned to nearest delivery driver", "icon": "🛵"},
-            {"num": 4, "name": "Picked Up", "desc": "Order collected from hub and in transit", "icon": "📦"},
-            {"num": 5, "name": "Out for Delivery", "desc": "Driver is on the way to your address", "icon": "🚚"},
-            {"num": 6, "name": "Delivered", "desc": "Safely delivered at customer doorstep", "icon": "🎉"},
+            {"num": 1, "name": "Order Received", "desc": "Order received by TipsyCart store", "icon": "🛍️"},
+            {"num": 2, "name": "Store Confirmed", "desc": "Store confirmed your order", "icon": "📋"},
+            {"num": 3, "name": "Preparing", "desc": "Packing your items with care", "icon": "📦"},
+            {"num": 4, "name": "Rider Assigned", "desc": "Assigned to a delivery partner", "icon": "🛵"},
+            {"num": 5, "name": "Out for Delivery", "desc": "Rider is on the way to your address", "icon": "🚚"},
+            {"num": 6, "name": "Delivered", "desc": "Safely delivered at your doorstep", "icon": "🎉"},
         ]
 
         steps = []
@@ -712,3 +770,42 @@ class RazorpayPaymentIntent(models.Model):
 
     def __str__(self):
         return f"Intent {self.razorpay_order_id} ({self.status})"
+
+
+class OrderBuildingPhotoUpload(models.Model):
+    """
+    Temporary staged door/building photo uploaded before checkout completion.
+    Linked to an Order once placed and automatically purged after delivery or 24h expiry.
+    """
+
+    upload_token = models.CharField(max_length=64, unique=True, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="staged_building_photos",
+    )
+    session_key = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    file_path = models.CharField(max_length=500)
+    original_name = models.CharField(max_length=255, blank=True, default="")
+    content_type = models.CharField(max_length=64, default="image/jpeg")
+    size_bytes = models.PositiveIntegerField(default=0)
+    attached_order = models.ForeignKey(
+        Order,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="photo_upload_records",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = "Order Building Photo Upload"
+        verbose_name_plural = "Order Building Photo Uploads"
+
+    def __str__(self):
+        return f"PhotoUpload {self.upload_token[:8]} -> Order #{self.attached_order_id or 'staged'}"

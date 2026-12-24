@@ -11,9 +11,12 @@
 {% block og_description %}{{ seo_description }}{% endblock %}
 {% block og_type %}product{% endblock %}
 {% block og_image %}{% if product.get_image_url|slice:':4' == 'http' %}{{ product.get_image_url }}{% else %}{{ canonical_base_url }}{{ product.get_image_url }}{% endif %}{% endblock %}
+{% block og_image_alt %}{{ product.name }} on TipsyCart{% endblock %}
+{% block twitter_url %}{{ canonical_base_url }}/product/{{ product.id }}/{% endblock %}
 {% block twitter_title %}{{ seo_title }}{% endblock %}
 {% block twitter_description %}{{ seo_description }}{% endblock %}
 {% block twitter_image %}{% if product.get_image_url|slice:':4' == 'http' %}{{ product.get_image_url }}{% else %}{{ canonical_base_url }}{{ product.get_image_url }}{% endif %}{% endblock %}
+{% block twitter_image_alt %}{{ product.name }} on TipsyCart{% endblock %}
 
 {% block structured_data %}
 <script type="application/ld+json">{{ structured_data_json }}</script>
@@ -1229,11 +1232,11 @@
                     <span id="tc-stock-text">{% if colours %}Please select colour and option to check availability.{% else %}Please select an option to check availability.{% endif %}</span>
                 </div>
             {% else %}
-                <div class="tc-stock-indicator {% if product.is_available and product.stock > 0 %}in-stock{% else %}out-of-stock{% endif %}">
+                <div id="tc-simple-stock-indicator" class="tc-stock-indicator {% if product.is_available and product.stock > 0 %}in-stock{% else %}out-of-stock{% endif %}" data-stock="{{ product.stock }}">
                     <span>●</span>
-                    <span>
+                    <span id="tc-simple-stock-text">
                         {% if product.is_available and product.stock > 0 %}
-                            IN STOCK
+                            IN STOCK ({{ product.stock }} available)
                         {% else %}
                             OUT OF STOCK
                         {% endif %}
@@ -1290,6 +1293,19 @@
                 >
                     <span class="tc-wl-heart">{% if product.id in wishlist_product_ids %}♥{% else %}♡{% endif %}</span>
                     <span class="tc-wl-text">{% if product.id in wishlist_product_ids %}Saved{% else %}Wishlist{% endif %}</span>
+                </button>
+                <button
+                    type="button"
+                    id="tc-product-share-btn"
+                    class="tc-share-btn"
+                    data-tc-share-btn
+                    data-share-title="{{ product.name }} | TipsyCart"
+                    data-share-text="Check out {{ product.name }} (₹{{ min_price|default:product.price }}) on TipsyCart:"
+                    data-share-url="{{ canonical_base_url }}/product/{{ product.id }}/"
+                    aria-label="Share {{ product.name }}"
+                >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+                    <span>Share</span>
                 </button>
             </div>
             <div id="tc-selection-notice" class="tc-selection-notice">
@@ -1842,7 +1858,7 @@ document.addEventListener("DOMContentLoaded", function () {
         // Update Stock Status
         if (match.stock > 0) {
             stockIndicator.className = "tc-stock-indicator in-stock";
-            stockText.textContent = "IN STOCK";
+            stockText.textContent = `IN STOCK (${match.stock} available)`;
             addBtn.disabled = false;
             addBtn.textContent = "🛒 Add to Cart";
             if (noticeEl) noticeEl.style.display = "none";
@@ -2072,6 +2088,40 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         });
     }
+    // Refresh live stock from backend when returning via browser back-forward cache or tab focus
+    async function refreshLiveVariantStock() {
+        try {
+            const res = await fetch("/api/product/{{ product.id }}/stock/", {
+                cache: "no-store",
+                credentials: "same-origin"
+            });
+            if (!res.ok) return;
+            const live = await res.json();
+            if (!live || !live.success || !Array.isArray(live.variants)) return;
+            live.variants.forEach(lv => {
+                const target = variantsData.find(v => v.id === lv.id);
+                if (target) {
+                    target.stock = lv.stock;
+                    target.is_in_stock = lv.is_in_stock;
+                    target.price = lv.price;
+                    target.original_price = lv.original_price;
+                }
+            });
+            updateSizeAvailability();
+            syncVariantState();
+        } catch (err) {}
+    }
+
+    window.addEventListener("pageshow", function (event) {
+        if (event.persisted) {
+            refreshLiveVariantStock();
+        }
+    });
+    document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible") {
+            refreshLiveVariantStock();
+        }
+    });
 });
 </script>
 {% else %}
@@ -2079,9 +2129,53 @@ document.addEventListener("DOMContentLoaded", function () {
 document.addEventListener("DOMContentLoaded", function () {
     initGalleryCarousel();
     const simpleAddBtn = document.getElementById("tc-simple-add-btn");
+    const stockIndicator = document.getElementById("tc-simple-stock-indicator");
+    const stockText = document.getElementById("tc-simple-stock-text");
     const qtyInput = document.getElementById("tc-qty-input");
     const qtyMinus = document.getElementById("tc-qty-minus");
     const qtyPlus = document.getElementById("tc-qty-plus");
+    let currentSimpleStock = Number({{ product.stock|default:0 }});
+
+    function syncSimpleStockUI(stockVal, isAvail) {
+        currentSimpleStock = Math.max(0, Number(stockVal) || 0);
+        const available = Boolean(isAvail && currentSimpleStock > 0);
+        if (stockIndicator && stockText) {
+            stockIndicator.className = "tc-stock-indicator " + (available ? "in-stock" : "out-of-stock");
+            stockIndicator.dataset.stock = String(currentSimpleStock);
+            stockText.textContent = available ? ("IN STOCK (" + currentSimpleStock + " available)") : "OUT OF STOCK";
+        }
+        if (simpleAddBtn) {
+            simpleAddBtn.disabled = !available;
+            simpleAddBtn.textContent = available ? "🛒 Add to Cart" : "Out of Stock";
+        }
+        if (qtyInput && currentSimpleStock > 0 && Number(qtyInput.value) > currentSimpleStock) {
+            qtyInput.value = String(currentSimpleStock);
+        }
+    }
+
+    async function refreshLiveSimpleStock() {
+        try {
+            const res = await fetch("/api/product/{{ product.id }}/stock/", {
+                cache: "no-store",
+                credentials: "same-origin"
+            });
+            if (!res.ok) return;
+            const live = await res.json();
+            if (!live || !live.success) return;
+            syncSimpleStockUI(live.stock, live.is_available);
+        } catch (err) {}
+    }
+
+    window.addEventListener("pageshow", function (event) {
+        if (event.persisted) {
+            refreshLiveSimpleStock();
+        }
+    });
+    document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible") {
+            refreshLiveSimpleStock();
+        }
+    });
 
     if (qtyMinus && qtyPlus && qtyInput) {
         qtyMinus.addEventListener("click", () => {
@@ -2090,7 +2184,11 @@ document.addEventListener("DOMContentLoaded", function () {
         });
         qtyPlus.addEventListener("click", () => {
             let val = parseInt(qtyInput.value, 10) || 1;
-            qtyInput.value = val + 1;
+            if (currentSimpleStock > 0 && val < currentSimpleStock) {
+                qtyInput.value = val + 1;
+            } else if (typeof showCartToast === "function") {
+                showCartToast("Maximum available stock reached.");
+            }
         });
     }
 

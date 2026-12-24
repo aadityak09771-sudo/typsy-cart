@@ -259,17 +259,23 @@
             </div>
 
             <div class="tc-stepper">
-                <div class="tc-step {% if found_order.status in 'Pending Confirmed Packed Accepted Picked Up Out for Delivery Delivered' %}completed{% endif %}">
-                    1. Placed
+                <div class="tc-step {% if found_order.status in 'Pending Confirmed Processing Packed Assigned Accepted Picked Up Out for Delivery Delivered' %}completed{% endif %}">
+                    1. Order Received
                 </div>
-                <div class="tc-step {% if found_order.status in 'Confirmed Packed Accepted Picked Up Out for Delivery Delivered' %}completed{% elif found_order.status == 'Pending' %}active{% endif %}">
-                    2. Confirmed
+                <div class="tc-step {% if found_order.status in 'Confirmed Processing Packed Assigned Accepted Picked Up Out for Delivery Delivered' %}completed{% elif found_order.status == 'Pending' %}active{% endif %}">
+                    2. Store Confirmed
                 </div>
-                <div class="tc-step {% if found_order.status in 'Picked Up Out for Delivery Delivered' %}completed{% elif found_order.status in 'Accepted Packed' %}active{% endif %}">
-                    3. Out for Delivery
+                <div class="tc-step {% if found_order.status in 'Packed Assigned Accepted Picked Up Out for Delivery Delivered' %}completed{% elif found_order.status in 'Confirmed Processing' %}active{% endif %}">
+                    3. Preparing
+                </div>
+                <div class="tc-step {% if found_order.status in 'Accepted Picked Up Out for Delivery Delivered' %}completed{% elif found_order.status in 'Packed Assigned' %}active{% endif %}">
+                    4. Rider Assigned
+                </div>
+                <div class="tc-step {% if found_order.status in 'Out for Delivery Delivered' %}completed{% elif found_order.status == 'Picked Up' %}active{% endif %}">
+                    5. Out for Delivery
                 </div>
                 <div class="tc-step {% if found_order.status == 'Delivered' %}completed active{% endif %}">
-                    4. Delivered
+                    6. Delivered
                 </div>
             </div>
 
@@ -285,14 +291,30 @@
                 <div class="tc-detail-col">
                     <h4>Delivery Area</h4>
                     {% if can_view_live_tracking %}
-                        <p>{{ found_order.address|default:"Kanpur City" }} (PIN: {{ found_order.pincode|default:"208001" }})</p>
+                        <p>
+                            {% if found_order.address_label %}<span style="background:#EFF6FF;color:#0F2544;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;margin-right:4px;">{{ found_order.address_label }}</span>{% endif %}
+                            {{ found_order.address|default:"Kanpur City" }} (PIN: {{ found_order.pincode|default:"208001" }})
+                        </p>
+                        {% if found_order.delivery_instructions %}
+                            <p style="font-size:12px;color:#EA580C;margin-top:4px;">Instructions: {{ found_order.delivery_instructions }}</p>
+                        {% endif %}
                     {% else %}
                         <p>Kanpur City (PIN: {{ found_order.pincode|slice:":3" }}***)</p>
                     {% endif %}
                 </div>
                 <div class="tc-detail-col">
-                    <h4>Payment</h4>
+                    <h4>Bill &amp; Payment</h4>
                     <p>₹{{ found_order.total_amount }} ({{ found_order.get_payment_method_display|default:found_order.payment_method }})</p>
+                    {% if can_view_live_tracking %}
+                        <p style="font-size:12px;color:#475569;margin-top:4px;">
+                            Item Total: ₹{{ found_order.item_total|default:found_order.total_amount }}
+                            &bull; Taxes: ₹{{ found_order.tax_amount|default:"0.00" }}
+                            &bull; Delivery: FREE
+                            {% if found_order.rider_tip and found_order.rider_tip > 0 %}
+                                &bull; Tip: ₹{{ found_order.rider_tip }}
+                            {% endif %}
+                        </p>
+                    {% endif %}
                 </div>
             </div>
 
@@ -300,24 +322,25 @@
                 <div id="tc-live-tracking-root"
                      data-track-url="{% url 'delivery:api_order_track' found_order.id %}"
                      data-terminal="{% if live_tracking.is_terminal %}true{% else %}false{% endif %}"
-                     style="margin-top:22px;padding:18px;border:1px solid #f5d5e5;border-radius:16px;background:#fff9fc;">
+                     style="margin-top:22px;padding:18px;border:1px solid #E2E8F0;border-radius:16px;background:#F8FAFC;">
                     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
                         <div>
-                            <h4 style="margin:0;font-size:15px;color:#9d174d;">🗺️ Live Delivery Map &amp; ETA</h4>
+                            <h4 style="margin:0;font-size:15px;color:#0F2544;">Live Delivery Tracking &amp; ETA</h4>
                             <p id="tc-live-track-status" style="margin:4px 0 0;font-size:13px;color:#475569;">{{ live_tracking.status_message }}</p>
                             <p id="tc-live-track-updated" style="display:none;margin:3px 0 0;font-size:12px;color:#64748b;"></p>
                         </div>
                         <span id="tc-live-track-eta" style="display:none;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;padding:6px 12px;border-radius:18px;font-size:12.5px;font-weight:700;"></span>
                     </div>
-                    <p id="tc-live-track-driver" style="display:none;margin:6px 0 10px;font-size:13px;font-weight:600;color:#2b1f30;"></p>
-                    <div id="tc-live-track-map" style="display:none;height:280px;border-radius:12px;border:1px solid #f1dce6;overflow:hidden;"></div>
-                    <div id="tc-live-track-tile-fallback" style="display:none;margin-top:8px;padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;font-size:12px;color:#92400e;">
-                        Map background tiles could not load right now — live GPS coordinates, ETA, and status updates above remain active.
+                    <p id="tc-live-track-driver" style="display:none;margin:6px 0 10px;font-size:13px;font-weight:600;color:#0F2544;"></p>
+                    <div id="tc-live-track-coords-panel" style="display:none;margin-top:10px;padding:12px 14px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;">
+                        <div id="tc-live-track-coords-text" style="font-size:13px;color:#334155;margin-bottom:8px;"></div>
+                        <a id="tc-live-track-gmaps-link" href="#" target="_blank" rel="noopener noreferrer"
+                           style="display:none;align-items:center;gap:6px;background:#0F2544;color:#FFFFFF;padding:8px 14px;border-radius:10px;font-size:12.5px;font-weight:700;text-decoration:none;">
+                            🗺️ Open in Google Maps →
+                        </a>
                     </div>
                 </div>
                 {{ live_tracking|json_script:"tc-live-tracking-initial" }}
-                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
                 <script src="{% static 'home/js/live_tracking.js' %}"></script>
             {% endif %}
         </div>

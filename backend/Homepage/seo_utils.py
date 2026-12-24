@@ -226,6 +226,7 @@ def build_global_schema(base_url):
                 "name": BRAND_NAME,
                 "url": f"{base_url}/",
                 "logo": f"{base_url}/static/home/images/tipsycart-logo.png",
+                "image": f"{base_url}/static/home/images/tipsycart-logo.png",
                 "email": SUPPORT_EMAIL,
                 "description": BRAND_OVERVIEW_TEXT,
                 "address": {

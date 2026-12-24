@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { RiderTrackingMap } from '@/components/rider-tracking-map';
 import { useStore } from '@/context/store-context';
 import {
   fetchOrderLiveTracking,
@@ -33,6 +34,7 @@ export default function TrackOrderScreen() {
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [authRequired, setAuthRequired] = useState(false);
   const [result, setResult] = useState<TrackOrderLookupResponse | null>(null);
   const [liveTracking, setLiveTracking] = useState<OrderTrackingPayload | null>(
     null
@@ -41,6 +43,7 @@ export default function TrackOrderScreen() {
   const performLookup = async (rawQuery: string) => {
     const cleaned = rawQuery.trim().replace(/^#/, '');
     if (!cleaned || !/^\d+$/.test(cleaned)) {
+      setAuthRequired(false);
       setError('Please enter a valid numeric Order ID (e.g. 1042).');
       setResult(null);
       setLiveTracking(null);
@@ -50,12 +53,21 @@ export default function TrackOrderScreen() {
     try {
       setLoading(true);
       setError('');
+      setAuthRequired(false);
       const token = await getAuthToken();
-      const data = await trackOrderById(cleaned, token ?? undefined);
+      if (!token) {
+        setAuthRequired(true);
+        setError('Please sign in to track your order.');
+        setResult(null);
+        setLiveTracking(null);
+        return;
+      }
+      const data = await trackOrderById(cleaned, token);
       setResult(data);
       setLiveTracking(data.live_tracking ?? null);
     } catch (err) {
       const parsed = parseApiError(err, 'Order lookup failed.');
+      setAuthRequired(parsed.status === 401);
       setError(parsed.message);
       setResult(null);
       setLiveTracking(null);
@@ -73,18 +85,31 @@ export default function TrackOrderScreen() {
 
     let cancelled = false;
     getAuthToken()
-      .then((token) => trackOrderById(cleaned, token ?? undefined))
+      .then((token) => {
+        if (!token) {
+          throw new Error('AUTH_REQUIRED');
+        }
+        return trackOrderById(cleaned, token);
+      })
       .then((data) => {
         if (cancelled) return;
         setOrderInput(cleaned);
+        setAuthRequired(false);
         setError('');
         setResult(data);
         setLiveTracking(data.live_tracking ?? null);
       })
       .catch((err) => {
         if (cancelled) return;
-        const parsed = parseApiError(err, 'Order lookup failed.');
-        setError(parsed.message);
+        setOrderInput(cleaned);
+        if (err instanceof Error && err.message === 'AUTH_REQUIRED') {
+          setAuthRequired(true);
+          setError('Please sign in to track your order.');
+        } else {
+          const parsed = parseApiError(err, 'Order lookup failed.');
+          setAuthRequired(parsed.status === 401);
+          setError(parsed.message);
+        }
         setResult(null);
         setLiveTracking(null);
       });
@@ -126,16 +151,6 @@ export default function TrackOrderScreen() {
       clearInterval(timer);
     };
   }, [activeOrderId, canViewLiveTracking, isTrackingTerminal]);
-
-  const openGoogleMapsRoute = () => {
-    if (!liveTracking?.destination) return;
-    const { latitude, longitude } = liveTracking.destination;
-    const originPart = liveTracking.driver_location
-      ? `&origin=${liveTracking.driver_location.latitude},${liveTracking.driver_location.longitude}`
-      : '';
-    const url = `https://www.google.com/maps/dir/?api=1${originPart}&destination=${latitude},${longitude}&travelmode=two-wheeler`;
-    void Linking.openURL(url);
-  };
 
   const getPaymentLabel = (method: string) => {
     if (!method) return 'Cash on Delivery';
@@ -201,6 +216,14 @@ export default function TrackOrderScreen() {
         {error ? (
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>⚠️ {error}</Text>
+            {authRequired ? (
+              <Pressable
+                style={[styles.loginInlineBtn, { marginTop: 10, alignSelf: 'flex-start' }]}
+                onPress={() => router.push('/login')}
+              >
+                <Text style={styles.loginInlineBtnText}>Sign In to Track Order</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -276,8 +299,22 @@ export default function TrackOrderScreen() {
               </Text>
               <Text style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Delivery Area: </Text>
+                {result.address_label ? `[${result.address_label}] ` : ''}
                 {result.delivery_area}
               </Text>
+              {result.delivery_instructions ? (
+                <Text style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Instructions: </Text>
+                  {result.delivery_instructions}
+                </Text>
+              ) : null}
+              {result.item_total ? (
+                <Text style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Bill: </Text>
+                  Item Total ₹{result.item_total} • Taxes ₹{result.tax_amount || '0.00'} • Delivery FREE
+                  {Number(result.rider_tip ?? 0) > 0 ? ` • Rider Tip ₹${result.rider_tip}` : ''}
+                </Text>
+              ) : null}
               <Text style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Payment: </Text>
                 ₹{result.total_amount} ({getPaymentLabel(result.payment_method)}
@@ -289,7 +326,7 @@ export default function TrackOrderScreen() {
               <View style={styles.privacyCard}>
                 <Text style={styles.privacyTitle}>🔒 Privacy Protection Active</Text>
                 <Text style={styles.privacyText}>
-                  Full delivery address aur live driver GPS sirf order owner ke logged-in account ko dikhta hai.
+                  Full delivery address and live rider GPS are visible only to the signed-in customer who placed this order.
                 </Text>
                 <Pressable
                   style={styles.loginInlineBtn}
@@ -313,21 +350,40 @@ export default function TrackOrderScreen() {
                   </Text>
                 </View>
                 <Text style={styles.liveStatusMsg}>
-                  {liveTracking.status_message}
+                  {!liveTracking.driver && !liveTracking.is_terminal
+                    ? 'Order received and waiting for rider assignment.'
+                    : liveTracking.status_message}
                 </Text>
 
                 {liveTracking.driver ? (
+                  <View style={{ gap: 6 }}>
+                    <Text style={styles.driverMeta}>
+                      Partner: {liveTracking.driver.name} ({liveTracking.driver.vehicle_type}
+                      {liveTracking.driver.vehicle_number
+                        ? ` • ${liveTracking.driver.vehicle_number}`
+                        : ''}
+                      )
+                    </Text>
+                    {liveTracking.driver.phone && !liveTracking.is_terminal ? (
+                      <Pressable
+                        style={styles.mapsBtn}
+                        onPress={() => void Linking.openURL(`tel:${liveTracking.driver!.phone}`)}
+                      >
+                        <Text style={styles.mapsBtnText}>
+                          📞 Call Rider ({liveTracking.driver.phone})
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : !liveTracking.is_terminal ? (
                   <Text style={styles.driverMeta}>
-                    Partner: {liveTracking.driver.name} ({liveTracking.driver.vehicle_type}
-                    {liveTracking.driver.vehicle_number
-                      ? ` • ${liveTracking.driver.vehicle_number}`
-                      : ''}
-                    )
+                    Delivery Partner will be assigned once packed.
                   </Text>
                 ) : null}
 
-                {liveTracking.eta_minutes != null ||
-                liveTracking.distance_km != null ? (
+                {liveTracking.tracking_active &&
+                (liveTracking.eta_minutes != null ||
+                  liveTracking.distance_km != null) ? (
                   <Text style={styles.driverMetrics}>
                     {liveTracking.eta_minutes != null
                       ? `ETA ~${liveTracking.eta_minutes} mins`
@@ -342,17 +398,32 @@ export default function TrackOrderScreen() {
                   </Text>
                 ) : null}
 
-                {liveTracking.driver_location ? (
-                  <Text style={styles.coordsText}>
-                    Driver GPS: {liveTracking.driver_location.latitude.toFixed(5)},{' '}
-                    {liveTracking.driver_location.longitude.toFixed(5)}
-                  </Text>
-                ) : null}
-
-                {liveTracking.destination ? (
-                  <Pressable style={styles.mapsBtn} onPress={openGoogleMapsRoute}>
-                    <Text style={styles.mapsBtnText}>🗺️ Open Route in Google Maps</Text>
-                  </Pressable>
+                {liveTracking.tracking_active &&
+                liveTracking.driver_location &&
+                liveTracking.destination ? (
+                  <>
+                    <RiderTrackingMap
+                      driverLocation={liveTracking.driver_location}
+                      destination={liveTracking.destination}
+                      isStale={liveTracking.is_stale}
+                      driverName={liveTracking.driver?.name}
+                    />
+                    {liveTracking.google_maps_directions_url ||
+                    liveTracking.google_maps_search_url ? (
+                      <Pressable
+                        style={styles.mapsBtn}
+                        onPress={() =>
+                          void Linking.openURL(
+                            liveTracking.google_maps_directions_url ||
+                              liveTracking.google_maps_search_url ||
+                              ''
+                          )
+                        }
+                      >
+                        <Text style={styles.mapsBtnText}>🗺️ Open in Google Maps →</Text>
+                      </Pressable>
+                    ) : null}
+                  </>
                 ) : null}
               </View>
             ) : null}
@@ -364,7 +435,7 @@ export default function TrackOrderScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#FFF8FA' },
+  safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -373,31 +444,31 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F3DFE9',
+    borderBottomColor: '#E2E8F0',
   },
-  backText: { color: '#D63384', fontSize: 16, fontWeight: '800' },
+  backText: { color: '#F97316', fontSize: 16, fontWeight: '800' },
   headerTitle: { fontSize: 18, fontWeight: '900', color: '#2B1F30' },
   cartPill: {
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  cartPillText: { color: '#A51655', fontSize: 12.5, fontWeight: '800' },
+  cartPillText: { color: '#0F2544', fontSize: 12.5, fontWeight: '800' },
   content: { padding: 16, paddingBottom: 40, gap: 14 },
   heroCard: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 20,
     padding: 18,
     alignItems: 'center',
   },
   eyebrow: {
     backgroundColor: '#FFFFFF',
-    color: '#9D174D',
+    color: '#0F2544',
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 1.4,
@@ -415,7 +486,7 @@ const styles = StyleSheet.create({
   },
   heroSubtitle: {
     fontSize: 13,
-    color: '#5B4655',
+    color: '#475569',
     textAlign: 'center',
     marginTop: 5,
     marginBottom: 14,
@@ -431,7 +502,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
-    borderColor: '#F472B6',
+    borderColor: '#F97316',
     borderRadius: 999,
     paddingHorizontal: 16,
     paddingVertical: 11,
@@ -440,7 +511,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   trackBtn: {
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 999,
     paddingHorizontal: 20,
     paddingVertical: 12,
@@ -460,7 +531,7 @@ const styles = StyleSheet.create({
   resultCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F5D5E5',
+    borderColor: '#E2E8F0',
     borderRadius: 18,
     padding: 16,
     gap: 14,
@@ -471,16 +542,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   orderIdText: { fontSize: 18, fontWeight: '900', color: '#2B1F30' },
-  dateText: { fontSize: 12, color: '#6A5363', marginTop: 2 },
+  dateText: { fontSize: 12, color: '#64748B', marginTop: 2 },
   statusPill: {
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 5,
   },
-  statusPillText: { color: '#9D174D', fontSize: 12.5, fontWeight: '800' },
+  statusPillText: { color: '#0F2544', fontSize: 12.5, fontWeight: '800' },
   etaBox: {
     backgroundColor: '#ECFDF5',
     borderWidth: 1,
@@ -508,7 +579,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepDotDone: { backgroundColor: '#16A34A' },
-  stepDotActive: { backgroundColor: '#D63384' },
+  stepDotActive: { backgroundColor: '#F97316' },
   stepDotText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   stepBody: { flex: 1 },
   stepTitle: { fontSize: 13.5, fontWeight: '700', color: '#6B7280' },
@@ -534,7 +605,7 @@ const styles = StyleSheet.create({
   privacyText: { fontSize: 12.5, color: '#475569', lineHeight: 18 },
   loginInlineBtn: {
     alignSelf: 'flex-start',
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 9,
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -543,7 +614,7 @@ const styles = StyleSheet.create({
   liveCard: {
     backgroundColor: '#FFF9FC',
     borderWidth: 1,
-    borderColor: '#F5D5E5',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 14,
     gap: 6,
@@ -564,7 +635,7 @@ const styles = StyleSheet.create({
   },
   liveStatusMsg: { fontSize: 13, color: '#475569' },
   driverMeta: { fontSize: 13, fontWeight: '700', color: '#2B1F30' },
-  driverMetrics: { fontSize: 13, fontWeight: '800', color: '#BE185D' },
+  driverMetrics: { fontSize: 13, fontWeight: '800', color: '#0F2544' },
   coordsText: { fontSize: 12, color: '#64748B' },
   mapsBtn: {
     marginTop: 6,

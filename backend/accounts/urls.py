@@ -9,6 +9,7 @@ urlpatterns = [
     path("login/", views.login_view, name="login"),
     path("logout/", views.logout_view, name="logout"),
     path("dashboard/", views.dashboard_view, name="dashboard"),
+    path("switch-portal/", views.switch_portal_view, name="switch_portal"),
 
     # Email OTP Authentication & Password Reset endpoints
     path("auth/send-otp/", views.send_otp_view, name="send_otp"),

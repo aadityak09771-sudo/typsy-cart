@@ -72,7 +72,7 @@ export default function FaqsScreen() {
     >
       {loading ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#D63384" />
+          <ActivityIndicator size="large" color="#F97316" />
           <Text style={styles.muted}>Loading FAQs...</Text>
         </View>
       ) : error ? (
@@ -131,12 +131,12 @@ const styles = StyleSheet.create({
   faqCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#FCE7F3',
+    borderColor: '#FFF7ED',
     borderRadius: 15,
     padding: 15,
   },
   faqCardOpen: {
-    borderColor: '#F472B6',
+    borderColor: '#F97316',
     backgroundColor: '#FFFDFE',
   },
   questionRow: {
@@ -154,7 +154,7 @@ const styles = StyleSheet.create({
   chevron: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#BE185D',
+    color: '#0F2544',
     paddingHorizontal: 4,
   },
   answerText: {
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     color: '#475569',
   },
   retryBtn: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 10,
     paddingVertical: 10,
     alignItems: 'center',
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   contactBtn: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',

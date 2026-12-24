@@ -20,14 +20,32 @@ export async function registerForPushNotifications(
       return false;
     }
 
-    // Android notification channel
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('default', {
-        name: 'Tipsy Cart Notifications',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#D63384',
-      });
+    const isExpoGo =
+      Constants.executionEnvironment === 'storeClient' ||
+      Constants.appOwnership === 'expo';
+    if (Platform.OS === 'android' && isExpoGo) {
+      console.log('PUSH DEBUG: Skipping Android push channel setup in Expo Go.');
+      return false;
+    }
+
+    // Android notification channel (native standalone / dev-client builds only)
+    if (
+      Platform.OS === 'android' &&
+      typeof Notifications?.setNotificationChannelAsync === 'function'
+    ) {
+      try {
+        const notifNamespace = Notifications as unknown as {
+          AndroidImportance?: { MAX?: Notifications.AndroidImportance };
+        };
+        await Notifications.setNotificationChannelAsync('default', {
+          name: 'TipsyCart Notifications',
+          importance: notifNamespace.AndroidImportance?.MAX ?? 5,
+          vibrationPattern: [0, 250, 250, 250],
+          lightColor: '#F97316',
+        });
+      } catch (channelErr) {
+        console.warn('PUSH DEBUG: Channel setup skipped:', channelErr);
+      }
     }
 
     console.log('PUSH DEBUG: Checking notification permission');

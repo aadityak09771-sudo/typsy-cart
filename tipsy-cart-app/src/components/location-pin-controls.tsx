@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,6 +17,7 @@ import {
   hasValidCoords,
   KANPUR_AREA_PRESETS,
   KanpurAreaPreset,
+  LocationGpsError,
   reverseGeocodeLocation,
   STORE_COORDS,
   tryDeviceReverseGeocode,
@@ -42,32 +43,6 @@ type LocationPinControlsProps = {
   disabled?: boolean;
 };
 
-const TILE_SIZE = 256;
-const MAP_HEIGHT = 200;
-
-function latLngToWorld(lat: number, lng: number, zoom: number) {
-  const n = Math.pow(2, zoom);
-  const clampedLat = Math.max(-85, Math.min(85, lat));
-  const latRad = (clampedLat * Math.PI) / 180;
-  const x = ((lng + 180) / 360) * n * TILE_SIZE;
-  const y =
-    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) *
-    n *
-    TILE_SIZE;
-  return { x, y };
-}
-
-function worldToLatLng(x: number, y: number, zoom: number) {
-  const n = Math.pow(2, zoom);
-  const lng = (x / (n * TILE_SIZE)) * 360 - 180;
-  const expArg = Math.PI - (2 * Math.PI * y) / (n * TILE_SIZE);
-  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(expArg) - Math.exp(-expArg)));
-  return {
-    lat: Math.max(-85, Math.min(85, lat)),
-    lng: Math.max(-180, Math.min(180, lng)),
-  };
-}
-
 export function LocationPinControls({
   latitude,
   longitude,
@@ -80,17 +55,12 @@ export function LocationPinControls({
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [statusTone, setStatusTone] = useState<'info' | 'warn' | 'active' | 'error'>('info');
+  const [permissionPermanentlyDenied, setPermissionPermanentlyDenied] = useState(false);
   const [detectedAddress, setDetectedAddress] = useState('');
-  const [mapZoom, setMapZoom] = useState(15);
-  const [mapWidth, setMapWidth] = useState(300);
-  const [dragDelta, setDragDelta] = useState({ dx: 0, dy: 0 });
-  const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
-  const mapRevGeoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reverseGeocodeSeqRef = useRef(0);
 
   const busy = disabled || gpsLoading || geoLoading;
   const pinned = hasValidCoords(latitude, longitude);
-  const centerLat = pinned ? Number(latitude) : STORE_COORDS.latitude;
-  const centerLng = pinned ? Number(longitude) : STORE_COORDS.longitude;
   const distanceKm = pinned ? calculateDistanceKmToStore(latitude, longitude) : null;
   const outsideRadius =
     distanceKm !== null && distanceKm > STORE_COORDS.radiusKm;
@@ -100,6 +70,7 @@ export function LocationPinControls({
     lng: string,
     presetFallback?: KanpurAreaPreset
   ) {
+    const reqId = ++reverseGeocodeSeqRef.current;
     try {
       setGeoLoading(true);
       let resolved: ResolvedLocationFields | null = null;
@@ -107,6 +78,9 @@ export function LocationPinControls({
 
       try {
         const res = await reverseGeocodeLocation(lat, lng);
+        if (reqId !== reverseGeocodeSeqRef.current) {
+          return;
+        }
         const addr = res.address;
         if (res.success && res.available && addr) {
           const readableParts = [
@@ -132,7 +106,7 @@ export function LocationPinControls({
             pincode: verifiedPin,
             display_name: serverDisplay,
             areaLabel: presetFallback?.name || addr.locality || '',
-            overwriteEmptyFields: true,
+            overwriteEmptyFields: Boolean(presetFallback),
           };
         }
       } catch {
@@ -141,6 +115,9 @@ export function LocationPinControls({
 
       if (!resolved && !presetFallback) {
         const deviceAddr = await tryDeviceReverseGeocode(lat, lng);
+        if (reqId !== reverseGeocodeSeqRef.current) {
+          return;
+        }
         if (deviceAddr && (deviceAddr.city || deviceAddr.address_line || deviceAddr.pincode)) {
           serverDisplay = deviceAddr.display_name || deviceAddr.address_line;
           resolved = {
@@ -150,9 +127,13 @@ export function LocationPinControls({
             state: deviceAddr.state || 'Uttar Pradesh',
             pincode: deviceAddr.pincode,
             display_name: serverDisplay,
-            overwriteEmptyFields: true,
+            overwriteEmptyFields: false,
           };
         }
+      }
+
+      if (reqId !== reverseGeocodeSeqRef.current) {
+        return;
       }
 
       if (resolved) {
@@ -161,7 +142,7 @@ export function LocationPinControls({
           ...resolved,
           address_line: resolved.address_line || presetFallback?.name || '',
           pincode: pinToUse,
-          overwriteEmptyFields: true,
+          overwriteEmptyFields: Boolean(presetFallback),
         };
         const dist = calculateDistanceKmToStore(lat, lng);
         const distNote =
@@ -170,13 +151,13 @@ export function LocationPinControls({
         if (dist !== null && dist > STORE_COORDS.radiusKm) {
           setStatusTone('warn');
           setStatusMessage(
-            `Pinned location is ${dist} km away (outside ${STORE_COORDS.radiusKm} km Kanpur delivery limit).`
+            `Detected location is ${dist} km away (outside ${STORE_COORDS.radiusKm} km Kanpur delivery limit).`
           );
         } else {
           setStatusTone('active');
           setStatusMessage(
             presetFallback
-              ? `Pinned ${presetFallback.name}${distNote}. Review & edit PIN or address below.`
+              ? `Selected ${presetFallback.name}${distNote}. Review & edit PIN or address below.`
               : pinToUse
                 ? `Location address & PIN ${pinToUse} detected${distNote}.`
                 : `Address detected${distNote}. Please verify or enter your 6-digit PIN code below.`
@@ -191,7 +172,7 @@ export function LocationPinControls({
         setDetectedAddress(fallbackDisplay);
         setStatusTone('active');
         setStatusMessage(
-          `Pinned ${presetFallback.name} (${lat}, ${lng}).`
+          `Selected ${presetFallback.name} (${lat}, ${lng}).`
         );
         onResolvedAddress({
           address_line: presetFallback.name,
@@ -207,15 +188,18 @@ export function LocationPinControls({
         setDetectedAddress('');
         setStatusTone('info');
         setStatusMessage(
-          'Coordinates pinned — address lookup unavailable, please enter address & 6-digit PIN manually below.'
+          'GPS coordinates captured — address lookup unavailable, please enter address & 6-digit PIN manually below.'
         );
         onResolvedAddress({
           address_line: '',
           pincode: '',
-          overwriteEmptyFields: true,
+          overwriteEmptyFields: false,
         });
       }
     } catch (error) {
+      if (reqId !== reverseGeocodeSeqRef.current) {
+        return;
+      }
       const parsed = parseApiError(
         error,
         'Reverse geocoding unavailable — coordinates pinned.'
@@ -223,105 +207,21 @@ export function LocationPinControls({
       setStatusTone('error');
       setStatusMessage(parsed.message);
     } finally {
-      setGeoLoading(false);
-    }
-  }
-
-  function commitMapPin(newLat: number, newLng: number) {
-    const latFixed = newLat.toFixed(6);
-    const lngFixed = newLng.toFixed(6);
-    setActivePresetId(null);
-    onChangeCoords(latFixed, lngFixed);
-    if (mapRevGeoTimerRef.current) {
-      clearTimeout(mapRevGeoTimerRef.current);
-    }
-    mapRevGeoTimerRef.current = setTimeout(() => {
-      void runReverseGeocode(latFixed, lngFixed);
-    }, 300);
-  }
-
-  function handleMapTouchStart(pageX: number, pageY: number) {
-    if (busy) {
-      return;
-    }
-    setDragOrigin({ x: pageX, y: pageY });
-    setDragDelta({ dx: 0, dy: 0 });
-  }
-
-  function handleMapTouchMove(pageX: number, pageY: number) {
-    if (busy || !dragOrigin) {
-      return;
-    }
-    setDragDelta({ dx: pageX - dragOrigin.x, dy: pageY - dragOrigin.y });
-  }
-
-  function handleMapTouchEnd(pageX: number, pageY: number, locationX: number, locationY: number) {
-    const dx = dragOrigin ? pageX - dragOrigin.x : 0;
-    const dy = dragOrigin ? pageY - dragOrigin.y : 0;
-    setDragOrigin(null);
-    setDragDelta({ dx: 0, dy: 0 });
-    if (busy) {
-      return;
-    }
-    const worldCenter = latLngToWorld(centerLat, centerLng, mapZoom);
-
-    if (Math.abs(dx) < 5 && Math.abs(dy) < 5) {
-      const tapX = locationX - mapWidth / 2;
-      const tapY = locationY - MAP_HEIGHT / 2;
-      const nextPos = worldToLatLng(worldCenter.x + tapX, worldCenter.y + tapY, mapZoom);
-      commitMapPin(nextPos.lat, nextPos.lng);
-      return;
-    }
-
-    const nextCenter = worldToLatLng(worldCenter.x - dx, worldCenter.y - dy, mapZoom);
-    commitMapPin(nextCenter.lat, nextCenter.lng);
-  }
-
-  const mapTiles = useMemo(() => {
-    const worldCenter = latLngToWorld(centerLat, centerLng, mapZoom);
-    const centerTileX = Math.floor(worldCenter.x / TILE_SIZE);
-    const centerTileY = Math.floor(worldCenter.y / TILE_SIZE);
-    const subX = worldCenter.x - centerTileX * TILE_SIZE;
-    const subY = worldCenter.y - centerTileY * TILE_SIZE;
-    const maxTile = Math.pow(2, mapZoom) - 1;
-
-    const tiles: { key: string; uri: string; left: number; top: number }[] = [];
-    for (let dyTile = -1; dyTile <= 1; dyTile++) {
-      for (let dxTile = -1; dxTile <= 1; dxTile++) {
-        const tx = centerTileX + dxTile;
-        const ty = centerTileY + dyTile;
-        if (ty < 0 || ty > maxTile) continue;
-        const wrappedX = ((tx % (maxTile + 1)) + (maxTile + 1)) % (maxTile + 1);
-        const left = mapWidth / 2 - subX + dxTile * TILE_SIZE + dragDelta.dx;
-        const top = MAP_HEIGHT / 2 - subY + dyTile * TILE_SIZE + dragDelta.dy;
-        tiles.push({
-          key: `${mapZoom}-${wrappedX}-${ty}`,
-          uri: `https://tile.openstreetmap.org/${mapZoom}/${wrappedX}/${ty}.png`,
-          left,
-          top,
-        });
+      if (reqId === reverseGeocodeSeqRef.current) {
+        setGeoLoading(false);
       }
     }
-
-    const storeWorld = latLngToWorld(
-      STORE_COORDS.latitude,
-      STORE_COORDS.longitude,
-      mapZoom
-    );
-    const storeLeft = mapWidth / 2 + (storeWorld.x - worldCenter.x) + dragDelta.dx;
-    const storeTop = MAP_HEIGHT / 2 + (storeWorld.y - worldCenter.y) + dragDelta.dy;
-
-    return { tiles, storeLeft, storeTop };
-  }, [centerLat, centerLng, mapZoom, mapWidth, dragDelta.dx, dragDelta.dy]);
+  }
 
   async function handleGpsPress() {
     if (busy) {
       return;
     }
     setActivePresetId(null);
+    setPermissionPermanentlyDenied(false);
     setGpsLoading(true);
     setStatusTone('info');
-    setStatusMessage('Requesting high-accuracy device GPS...');
+    setStatusMessage('Requesting device GPS...');
     try {
       const coords = await tryGetCurrentCoordinates();
       onChangeCoords(coords.latitude, coords.longitude);
@@ -330,19 +230,25 @@ export function LocationPinControls({
       if (coords.isLowAccuracy) {
         setStatusTone('warn');
         setStatusMessage(
-          `Low GPS accuracy${acc}. Checking address — please verify pin on the map.`
+          `Approximate GPS accuracy${acc}. Checking address — retry outdoors or verify your Kanpur address & PIN manually below.`
         );
       } else {
         setStatusTone('active');
-        setStatusMessage(`Fresh GPS locked${acc}. Looking up street & PIN...`);
+        setStatusMessage(`Precise GPS locked${acc}. Looking up street & PIN...`);
       }
       await runReverseGeocode(coords.latitude, coords.longitude);
     } catch (error) {
       setStatusTone('error');
+      if (
+        error instanceof LocationGpsError &&
+        error.code === 'PERMISSION_PERMANENTLY_DENIED'
+      ) {
+        setPermissionPermanentlyDenied(true);
+      }
       setStatusMessage(
         error instanceof Error
           ? error.message
-          : 'GPS unavailable. Please tap the map or select a Kanpur area below.'
+          : 'GPS unavailable. Please select a Kanpur area or enter your Kanpur address manually below.'
       );
     } finally {
       setGpsLoading(false);
@@ -388,92 +294,7 @@ export function LocationPinControls({
         )}
       </Pressable>
 
-      {/* Interactive OSM Map Pin Picker */}
-      <View style={styles.mapFrame}>
-        <View
-          style={styles.mapViewport}
-          onLayout={(e) => setMapWidth(e.nativeEvent.layout.width)}
-          onStartShouldSetResponder={() => !busy}
-          onMoveShouldSetResponder={() => !busy}
-          onResponderTerminationRequest={() => false}
-          onResponderGrant={(e) =>
-            handleMapTouchStart(e.nativeEvent.pageX, e.nativeEvent.pageY)
-          }
-          onResponderMove={(e) =>
-            handleMapTouchMove(e.nativeEvent.pageX, e.nativeEvent.pageY)
-          }
-          onResponderRelease={(e) =>
-            handleMapTouchEnd(
-              e.nativeEvent.pageX,
-              e.nativeEvent.pageY,
-              e.nativeEvent.locationX,
-              e.nativeEvent.locationY
-            )
-          }
-          onResponderTerminate={() => {
-            setDragOrigin(null);
-            setDragDelta({ dx: 0, dy: 0 });
-          }}
-        >
-          {mapTiles.tiles.map((t) => (
-            <Image
-              key={t.key}
-              source={{ uri: t.uri }}
-              style={[
-                styles.mapTile,
-                { left: t.left, top: t.top, width: TILE_SIZE, height: TILE_SIZE },
-              ]}
-              resizeMode="cover"
-            />
-          ))}
-
-          {/* Geeta Nagar Store Marker */}
-          <View
-            pointerEvents="none"
-            style={[
-              styles.storePinWrap,
-              { left: mapTiles.storeLeft - 14, top: mapTiles.storeTop - 14 },
-            ]}
-          >
-            <Text style={styles.storePinEmoji}>🏪</Text>
-          </View>
-
-          {/* Center Customer Pin */}
-          <View pointerEvents="none" style={styles.centerPinOverlay}>
-            <View style={styles.centerPinBubble}>
-              <Text style={styles.centerPinEmoji}>📍</Text>
-            </View>
-            <View style={styles.centerPinShadow} />
-          </View>
-        </View>
-
-        {/* Map Controls */}
-        <View style={styles.mapControlsCol}>
-          <Pressable
-            style={styles.mapCtrlBtn}
-            onPress={() => setMapZoom((z) => Math.min(17, z + 1))}
-            accessibilityLabel="Zoom in map"
-          >
-            <Text style={styles.mapCtrlText}>+</Text>
-          </Pressable>
-          <Pressable
-            style={styles.mapCtrlBtn}
-            onPress={() => setMapZoom((z) => Math.max(12, z - 1))}
-            accessibilityLabel="Zoom out map"
-          >
-            <Text style={styles.mapCtrlText}>−</Text>
-          </Pressable>
-          <Pressable
-            style={styles.mapCtrlBtn}
-            onPress={() =>
-              commitMapPin(STORE_COORDS.latitude, STORE_COORDS.longitude)
-            }
-            accessibilityLabel="Recenter to Geeta Nagar store"
-          >
-            <Text style={styles.mapCtrlStoreText}>🏪</Text>
-          </Pressable>
-        </View>
-
+      {distanceKm !== null ? (
         <View
           style={[
             styles.distanceBadgeBar,
@@ -486,14 +307,12 @@ export function LocationPinControls({
               outsideRadius && styles.distanceBadgeTextOut,
             ]}
           >
-            {distanceKm !== null
-              ? outsideRadius
-                ? `⚠️ ${distanceKm} km from Geeta Nagar Store (Max ${STORE_COORDS.radiusKm} km)`
-                : `✓ ${distanceKm} km from Geeta Nagar Store • Serviceable`
-              : 'Tap or drag map to drop your exact delivery pin'}
+            {outsideRadius
+              ? `⚠️ ${distanceKm} km from Geeta Nagar Store (Max ${STORE_COORDS.radiusKm} km)`
+              : `✓ ${distanceKm} km from Geeta Nagar Store • Serviceable`}
           </Text>
         </View>
-      </View>
+      ) : null}
 
       <Text style={styles.sectionMiniLabel}>
         Quick Pin Kanpur Areas (10 km radius):
@@ -561,8 +380,8 @@ export function LocationPinControls({
       <View style={styles.lookupRow}>
         <Text style={styles.pinBadgeText}>
           {pinned
-            ? `📍 Pin: ${formatCoordFixed(latitude)}, ${formatCoordFixed(longitude)}`
-            : '⚠️ Pin coordinates required for 10 km Kanpur check'}
+            ? `📍 GPS: ${formatCoordFixed(latitude)}, ${formatCoordFixed(longitude)}`
+            : 'ℹ️ Optional GPS coords (or use 208xxx Kanpur PIN manually)'}
         </Text>
         <Pressable
           style={[styles.lookupBtn, busy && styles.disabled]}
@@ -570,7 +389,7 @@ export function LocationPinControls({
           onPress={handleLookupFromInputs}
         >
           {geoLoading ? (
-            <ActivityIndicator size="small" color="#BE185D" />
+            <ActivityIndicator size="small" color="#0F2544" />
           ) : (
             <Text style={styles.lookupBtnText}>Lookup Address</Text>
           )}
@@ -578,16 +397,26 @@ export function LocationPinControls({
       </View>
 
       {!!statusMessage && (
-        <Text
-          style={[
-            styles.statusText,
-            statusTone === 'error' && styles.statusError,
-            statusTone === 'warn' && styles.statusWarn,
-            statusTone === 'active' && styles.statusActive,
-          ]}
-        >
-          {statusMessage}
-        </Text>
+        <View style={styles.statusWrap}>
+          <Text
+            style={[
+              styles.statusText,
+              statusTone === 'error' && styles.statusError,
+              statusTone === 'warn' && styles.statusWarn,
+              statusTone === 'active' && styles.statusActive,
+            ]}
+          >
+            {statusMessage}
+          </Text>
+          {permissionPermanentlyDenied ? (
+            <Pressable
+              style={styles.settingsBtn}
+              onPress={() => void Linking.openSettings()}
+            >
+              <Text style={styles.settingsBtnText}>Open App Settings</Text>
+            </Pressable>
+          ) : null}
+        </View>
       )}
 
       {!!detectedAddress && (
@@ -602,7 +431,7 @@ export function LocationPinControls({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
     borderColor: '#F3D1E2',
     borderRadius: 14,
@@ -610,7 +439,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   gpsButton: {
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 11,
     paddingVertical: 11,
     paddingHorizontal: 14,
@@ -624,98 +453,18 @@ const styles = StyleSheet.create({
   disabled: {
     opacity: 0.6,
   },
-  mapFrame: {
-    marginTop: 10,
-    borderRadius: 12,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#E9D4E0',
-    backgroundColor: '#E2E8F0',
-    position: 'relative',
-  },
-  mapViewport: {
-    width: '100%',
-    height: MAP_HEIGHT,
-    overflow: 'hidden',
-    backgroundColor: '#F1F5F9',
-    position: 'relative',
-  },
-  mapTile: {
-    position: 'absolute',
-  },
-  storePinWrap: {
-    position: 'absolute',
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#FEF3C7',
-    borderWidth: 2,
-    borderColor: '#1E3A8A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  storePinEmoji: {
-    fontSize: 14,
-  },
-  centerPinOverlay: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    marginLeft: -16,
-    marginTop: -30,
-    alignItems: 'center',
-  },
-  centerPinBubble: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  centerPinEmoji: {
-    fontSize: 28,
-  },
-  centerPinShadow: {
-    width: 10,
-    height: 4,
-    borderRadius: 5,
-    backgroundColor: 'rgba(15, 23, 42, 0.35)',
-    marginTop: -4,
-  },
-  mapControlsCol: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    gap: 6,
-  },
-  mapCtrlBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#FFFFFFEE',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mapCtrlText: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: '#0F172A',
-    lineHeight: 20,
-  },
-  mapCtrlStoreText: {
-    fontSize: 14,
-  },
   distanceBadgeBar: {
+    marginTop: 8,
+    borderRadius: 10,
     backgroundColor: '#ECFDF5',
-    borderTopWidth: 1,
-    borderTopColor: '#A7F3D0',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
   },
   distanceBadgeBarOut: {
     backgroundColor: '#FEF2F2',
-    borderTopColor: '#FECACA',
+    borderColor: '#FECACA',
   },
   distanceBadgeText: {
     fontSize: 11,
@@ -747,15 +496,15 @@ const styles = StyleSheet.create({
   },
   presetChipActive: {
     backgroundColor: '#FCE4EF',
-    borderColor: '#BE185D',
+    borderColor: '#0F2544',
   },
   presetChipText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#513347',
+    color: '#1E293B',
   },
   presetChipTextActive: {
-    color: '#9D174D',
+    color: '#0F2544',
     fontWeight: '800',
   },
   coordRow: {
@@ -775,12 +524,12 @@ const styles = StyleSheet.create({
   coordInput: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E9D4E0',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
     fontSize: 12.5,
-    color: '#351B2A',
+    color: '#0F2544',
   },
   lookupRow: {
     flexDirection: 'row',
@@ -806,13 +555,28 @@ const styles = StyleSheet.create({
   lookupBtnText: {
     fontSize: 11.5,
     fontWeight: '800',
-    color: '#BE185D',
+    color: '#0F2544',
+  },
+  statusWrap: {
+    marginTop: 7,
+    gap: 6,
   },
   statusText: {
-    marginTop: 7,
     fontSize: 11.5,
-    color: '#513347',
+    color: '#1E293B',
     fontWeight: '600',
+  },
+  settingsBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#0F2544',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  settingsBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
   },
   statusError: {
     color: '#B91C1C',

@@ -32,13 +32,21 @@ def _format_location_display(address_line: str, city: str, pincode: str) -> str:
 
 
 def serialize_address(addr: CustomerAddress) -> dict:
+    lbl = addr.label or "Home"
+    display_lbl = "House" if lbl in ("Home", "House") else ("Office" if lbl in ("Work", "Office") else lbl)
     return {
         "id": addr.id,
         "label": addr.label,
+        "address_type_display": display_lbl,
         "full_name": addr.full_name,
         "phone": addr.phone,
+        "house_flat_number": addr.house_flat_number or "",
+        "floor_number": addr.floor_number or "",
+        "building_street": addr.building_street or "",
+        "area_locality": addr.area_locality or "",
         "address_line": addr.address_line,
         "landmark": addr.landmark or "",
+        "delivery_instructions": addr.delivery_instructions or "",
         "city": addr.city,
         "state": addr.state,
         "pincode": addr.pincode,
@@ -50,9 +58,62 @@ def serialize_address(addr: CustomerAddress) -> dict:
     }
 
 
-def _validate_address_payload(data: dict, partial: bool = False):
+def _compose_structured_address_line(
+    *,
+    house_flat: str = "",
+    floor_no: str = "",
+    building_street: str = "",
+    area_locality: str = "",
+    fallback_line: str = "",
+) -> str:
+    if fallback_line:
+        return fallback_line
+    floor_part = f"Floor {floor_no}" if floor_no and "floor" not in floor_no.lower() else floor_no
+    parts = [p.strip() for p in (house_flat, floor_part, building_street, area_locality) if p and p.strip()]
+    return ", ".join(dict.fromkeys(parts))[:255]
+
+
+def _validate_address_payload(data: dict, partial: bool = False, existing_addr=None):
     cleaned = {}
-    required = ("full_name", "phone", "address_line", "city", "state", "pincode")
+    for opt_field, max_len in (
+        ("house_flat_number", 100),
+        ("floor_number", 50),
+        ("building_street", 200),
+        ("area_locality", 150),
+        ("delivery_instructions", 255),
+    ):
+        if opt_field in data:
+            cleaned[opt_field] = str(data.get(opt_field) or "").strip()[:max_len]
+
+    has_structured_parts = any(
+        cleaned.get(k) or (existing_addr and getattr(existing_addr, k, ""))
+        for k in ("house_flat_number", "building_street", "area_locality")
+    )
+
+    if "address_line" in data:
+        raw_addr = str(data.get("address_line") or "").strip()
+        if not raw_addr and has_structured_parts:
+            raw_addr = _compose_structured_address_line(
+                house_flat=cleaned.get("house_flat_number", existing_addr.house_flat_number if existing_addr else ""),
+                floor_no=cleaned.get("floor_number", existing_addr.floor_number if existing_addr else ""),
+                building_street=cleaned.get("building_street", existing_addr.building_street if existing_addr else ""),
+                area_locality=cleaned.get("area_locality", existing_addr.area_locality if existing_addr else ""),
+            )
+        if not raw_addr:
+            return None, "Address Line is required."
+        cleaned["address_line"] = raw_addr[:255]
+    elif not partial:
+        composed = _compose_structured_address_line(
+            house_flat=cleaned.get("house_flat_number", ""),
+            floor_no=cleaned.get("floor_number", ""),
+            building_street=cleaned.get("building_street", ""),
+            area_locality=cleaned.get("area_locality", ""),
+        )
+        if not composed:
+            return None, "Address Line is required."
+        cleaned["address_line"] = composed
+
+    required = ("full_name", "phone", "city", "state", "pincode")
 
     for field in required:
         if field in data:
@@ -69,7 +130,7 @@ def _validate_address_payload(data: dict, partial: bool = False):
         return None, "Enter a valid 6-digit PIN code."
     if "label" in data:
         lbl = str(data.get("label") or "Home").strip()
-        cleaned["label"] = lbl if lbl in ("Home", "Work", "Other") else "Other"
+        cleaned["label"] = lbl if lbl in ("Home", "Work", "House", "Office", "Other") else "Other"
     elif not partial:
         cleaned["label"] = "Home"
     if "landmark" in data:
@@ -83,13 +144,14 @@ def _validate_address_payload(data: dict, partial: bool = False):
         cleaned["latitude"] = lat
         cleaned["longitude"] = lng
 
-    if not partial or "latitude" in cleaned or "longitude" in cleaned:
-        from accounts.serviceability import validate_delivery_coordinates
+    if not partial or "latitude" in cleaned or "longitude" in cleaned or "city" in cleaned or "pincode" in cleaned:
+        from accounts.serviceability import validate_manual_delivery_location
 
-        ok, err_msg, _ = validate_delivery_coordinates(
-            cleaned.get("latitude"),
-            cleaned.get("longitude"),
-        )
+        eff_city = cleaned.get("city", existing_addr.city if existing_addr else "")
+        eff_pin = cleaned.get("pincode", existing_addr.pincode if existing_addr else "")
+        eff_lat = cleaned["latitude"] if "latitude" in cleaned else (existing_addr.latitude if existing_addr else None)
+        eff_lng = cleaned["longitude"] if "longitude" in cleaned else (existing_addr.longitude if existing_addr else None)
+        ok, err_msg, _ = validate_manual_delivery_location(eff_city, eff_pin, eff_lat, eff_lng)
         if not ok:
             return None, err_msg
 
@@ -140,7 +202,7 @@ class CustomerAddressDetailAPIView(APIView):
 
     def patch(self, request, address_id):
         addr = get_object_or_404(CustomerAddress, pk=address_id, user=request.user)
-        cleaned, err = _validate_address_payload(request.data, partial=True)
+        cleaned, err = _validate_address_payload(request.data, partial=True, existing_addr=addr)
         if err:
             return Response({"success": False, "error": err}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -196,9 +258,14 @@ def select_delivery_location(request):
         if not request.user.is_authenticated:
             return JsonResponse({"success": False, "error": "Authentication required for saved addresses."}, status=401)
         addr = get_object_or_404(CustomerAddress, pk=address_id, user=request.user)
-        from accounts.serviceability import validate_delivery_coordinates
+        from accounts.serviceability import validate_manual_delivery_location
 
-        ok, err_msg, dist_km = validate_delivery_coordinates(addr.latitude, addr.longitude)
+        ok, err_msg, dist_km = validate_manual_delivery_location(
+            addr.city,
+            addr.pincode,
+            addr.latitude,
+            addr.longitude,
+        )
         if not ok:
             return JsonResponse(
                 {"success": False, "serviceable": False, "error": err_msg, "distance_km": dist_km},
@@ -209,7 +276,13 @@ def select_delivery_location(request):
             "label": addr.label,
             "full_name": addr.full_name,
             "phone": addr.phone,
+            "house_flat_number": addr.house_flat_number or "",
+            "floor_number": addr.floor_number or "",
+            "building_street": addr.building_street or "",
+            "area_locality": addr.area_locality or "",
+            "delivery_instructions": addr.delivery_instructions or "",
             "address_line": addr.address_line,
+            "landmark": addr.landmark or "",
             "city": addr.city,
             "state": addr.state,
             "pincode": addr.pincode,
@@ -232,9 +305,20 @@ def select_delivery_location(request):
     except ValidationError as exc:
         return JsonResponse({"success": False, "serviceable": False, "error": exc.messages[0]}, status=400)
 
-    from accounts.serviceability import validate_delivery_coordinates
+    manual_street = str(
+        data.get("address_line") or data.get("building_street") or data.get("area_locality") or ""
+    ).strip()
+    if (lat is None or lng is None) and not manual_street:
+        from accounts.serviceability import MISSING_COORDINATES_MESSAGE
 
-    ok, err_msg, dist_km = validate_delivery_coordinates(lat, lng)
+        return JsonResponse(
+            {"success": False, "serviceable": False, "error": MISSING_COORDINATES_MESSAGE, "distance_km": None},
+            status=400,
+        )
+
+    from accounts.serviceability import validate_manual_delivery_location
+
+    ok, err_msg, dist_km = validate_manual_delivery_location(city, pincode, lat, lng)
     if not ok:
         return JsonResponse(
             {"success": False, "serviceable": False, "error": err_msg, "distance_km": dist_km},
@@ -247,6 +331,7 @@ def select_delivery_location(request):
         "full_name": str(data.get("full_name") or "").strip()[:150],
         "phone": str(data.get("phone") or "").strip()[:15],
         "address_line": str(data.get("address_line") or "").strip()[:255],
+        "landmark": str(data.get("landmark") or "").strip()[:150],
         "city": city,
         "state": state,
         "pincode": pincode,
@@ -284,8 +369,9 @@ def reverse_geocode_location(request):
     if lat is None or lng is None:
         return JsonResponse({"success": False, "error": "Both lat and lng are required."}, status=400)
 
+    fresh = str(request.GET.get("fresh") or "").strip().lower() in ("1", "true", "yes")
     cache_key = f"tc_revgeo_v2_{round(float(lat), 5)}_{round(float(lng), 5)}"
-    cached = cache.get(cache_key)
+    cached = None if fresh else cache.get(cache_key)
     if cached is not None:
         return JsonResponse(cached)
 
@@ -316,7 +402,7 @@ def reverse_geocode_location(request):
             if resp.ok:
                 j = resp.json()
                 addr = j.get("address") or {}
-                parsed = _extract_geo_fields(j.get("display_name", ""), addr)
+                parsed = _extract_geo_fields(j.get("display_name", ""), addr, float(lat), float(lng))
                 available = True
         elif provider == "opencage" and api_key:
             resp = requests.get(
@@ -329,7 +415,7 @@ def reverse_geocode_location(request):
                 results = (resp.json() or {}).get("results") or []
                 if results:
                     r0 = results[0]
-                    parsed = _extract_geo_fields(r0.get("formatted", ""), r0.get("components") or {})
+                    parsed = _extract_geo_fields(r0.get("formatted", ""), r0.get("components") or {}, float(lat), float(lng))
                     available = True
         else:
             resp = requests.get(
@@ -341,7 +427,7 @@ def reverse_geocode_location(request):
             if resp.ok:
                 j = resp.json()
                 addr = j.get("address") or {}
-                parsed = _extract_geo_fields(j.get("display_name", ""), addr)
+                parsed = _extract_geo_fields(j.get("display_name", ""), addr, float(lat), float(lng))
                 available = bool(parsed.get("city") or parsed.get("locality") or parsed.get("address_line") or parsed.get("pincode"))
     except Exception:
         available = False
@@ -350,6 +436,8 @@ def reverse_geocode_location(request):
         "success": True,
         "available": available,
         "provider": provider,
+        "latitude": str(lat),
+        "longitude": str(lng),
         "address": parsed,
     }
     if available:
@@ -357,32 +445,48 @@ def reverse_geocode_location(request):
     return JsonResponse(payload)
 
 
-def _extract_geo_fields(display_name: str, addr: dict) -> dict:
-    locality = (
+def _extract_geo_fields(display_name: str, addr: dict, lat: float | None = None, lng: float | None = None) -> dict:
+    from accounts.serviceability import get_store_coordinates
+    from delivery.tracking_service import haversine_km
+
+    # Detect whether coordinates sit inside the Geeta Nagar core (~1.8 km around store)
+    # where coarse OSM ward/suburb polygons sometimes mislabel pins as "Armapur".
+    near_geeta_nagar_core = False
+    if lat is not None and lng is not None:
+        store_coords = get_store_coordinates()
+        if store_coords is not None:
+            near_geeta_nagar_core = haversine_km(store_coords[0], store_coords[1], lat, lng) <= 1.8
+
+    raw_neighbourhood = (
         addr.get("neighbourhood")
-        or addr.get("suburb")
         or addr.get("residential")
         or addr.get("quarter")
         or addr.get("hamlet")
-        or addr.get("road")
         or ""
-    )
-    raw_area = (
-        addr.get("suburb")
-        or addr.get("town")
-        or addr.get("city_district")
-        or ""
-    )
-    city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district") or ""
+    ).strip()
+    raw_suburb = (addr.get("suburb") or addr.get("town") or addr.get("city_district") or "").strip()
+    road = (addr.get("road") or "").strip()
+
+    if near_geeta_nagar_core:
+        if "armapur" in raw_neighbourhood.lower():
+            raw_neighbourhood = ""
+        if "armapur" in raw_suburb.lower():
+            raw_suburb = ""
+
+    locality = raw_neighbourhood or raw_suburb or road or ("Geeta Nagar" if near_geeta_nagar_core else "")
+    city = (addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district") or "").strip()
+    if not city and near_geeta_nagar_core:
+        city = "Kanpur"
+
     area = ""
-    if raw_area and raw_area.lower() != locality.lower() and raw_area.lower() != city.lower():
-        if "district" not in raw_area.lower():
-            area = raw_area
-    road = addr.get("road") or ""
-    house = addr.get("house_number") or ""
+    if raw_suburb and raw_suburb.lower() != locality.lower() and raw_suburb.lower() != city.lower():
+        if "district" not in raw_suburb.lower():
+            area = raw_suburb
+
+    house = (addr.get("house_number") or "").strip()
     parts = [p for p in (house, road, locality, area) if p]
     dedup_parts = list(dict.fromkeys(parts))
-    state = addr.get("state") or ""
+    state = (addr.get("state") or "").strip()
     raw_pin = re.sub(r"\D", "", str(addr.get("postcode") or ""))
     pincode = raw_pin if len(raw_pin) == 6 else ""
     readable_parts = list(dict.fromkeys(p for p in (locality, area, city, state) if p))

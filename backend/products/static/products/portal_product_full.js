@@ -54,7 +54,7 @@
     }
 
     input.addEventListener("input", function () {
-      var q = input.value.trim();
+      var q = input.value.replace(/\s+/g, " ").trim();
       clearTimeout(timer);
       if (!q || (q.length < 2 && !/^\d+$/.test(q)) || !searchUrl) {
         dropdown.classList.remove("open");
@@ -62,10 +62,19 @@
         return;
       }
       timer = setTimeout(function () {
-        fetch(searchUrl + "?q=" + encodeURIComponent(q), { credentials: "same-origin" })
-          .then(function (r) { return r.json(); })
+        var sep = searchUrl.indexOf("?") === -1 ? "?" : "&";
+        fetch(searchUrl + sep + "q=" + encodeURIComponent(q), { credentials: "same-origin" })
+          .then(function (r) {
+            if (!r.ok) {
+              throw new Error("HTTP " + r.status);
+            }
+            return r.json();
+          })
           .then(function (data) { renderResults(data.products || [], q); })
-          .catch(function () { dropdown.classList.remove("open"); });
+          .catch(function () {
+            dropdown.innerHTML = '<div style="padding:12px;font-size:13px;color:#b91c1c;">Could not load catalog search results right now. Please try again.</div>';
+            dropdown.classList.add("open");
+          });
       }, 200);
     });
 

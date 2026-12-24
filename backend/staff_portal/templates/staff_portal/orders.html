@@ -5,8 +5,8 @@
 <div class="tc-card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
         <h1 style="margin:0;font-size:21px;">Orders</h1>
-        <form method="get" style="display:flex;gap:6px;">
-            <select name="status" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;">
+        <form method="get" style="display:flex;gap:6px;flex-wrap:wrap;">
+            <select name="status" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;min-height:40px;">
                 <option value="">All Statuses</option>
                 {% for st in allowed_statuses %}
                     <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ st }}</option>
@@ -17,7 +17,7 @@
     </div>
 
     <div class="tc-table-wrap">
-        <table>
+        <table class="tc-responsive-table">
             <thead>
                 <tr>
                     <th>Order #</th>
@@ -31,19 +31,19 @@
             <tbody>
                 {% for o in page_obj %}
                 <tr>
-                    <td><strong>#{{ o.id }}</strong></td>
-                    <td>{{ o.city }} - {{ o.pincode }}</td>
-                    <td>₹{{ o.total_amount }} ({{ o.payment_method }})</td>
-                    <td><strong>{{ o.status }}</strong></td>
-                    <td>
+                    <td data-label="Order #"><strong>#{{ o.id }}</strong></td>
+                    <td data-label="City / PIN">{{ o.city }} - {{ o.pincode }}</td>
+                    <td data-label="Total">₹{{ o.total_amount }} ({{ o.payment_method }})</td>
+                    <td data-label="Status"><strong>{{ o.status }}</strong></td>
+                    <td data-label="Items">
                         {% for it in o.items.all %}
                             <div>{{ it.product_name }} &times; {{ it.quantity }}</div>
                         {% endfor %}
                     </td>
                     {% if staff_profile.can_process_orders %}
-                    <td>
+                    <td data-label="Process">
                         {% if o.status in allowed_statuses %}
-                        <form method="post" action="{% url 'staff_portal:order_status' o.id %}" style="display:flex;gap:6px;">
+                        <form method="post" action="{% url 'staff_portal:order_status' o.id %}" style="display:flex;gap:6px;flex-wrap:wrap;">
                             {% csrf_token %}
                             <select name="status" style="padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;">
                                 {% for st in allowed_statuses %}

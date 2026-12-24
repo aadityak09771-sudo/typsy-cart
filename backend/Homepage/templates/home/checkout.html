@@ -1,4 +1,3 @@
-
 {% extends "home/base.html" %}
 {% load static %}
 
@@ -10,325 +9,244 @@
 
 {% block extra_css %}
 <link rel="stylesheet" href="{% static 'home/css/checkout.css' %}">
-<style>
-.order-success-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(48, 36, 44, 0.72);
-    backdrop-filter: blur(4px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-    padding: 16px;
-}
-.order-success-dialog {
-    background: white;
-    border-radius: 22px;
-    max-width: 520px;
-    width: 100%;
-    padding: 28px 24px;
-    box-shadow: 0 20px 60px rgba(0,0,0,0.25);
-    max-height: 92vh;
-    overflow-y: auto;
-    animation: modalPop 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes modalPop {
-    0% { transform: scale(0.9); opacity: 0; }
-    100% { transform: scale(1); opacity: 1; }
-}
-.order-success-header {
-    text-align: center;
-    margin-bottom: 18px;
-}
-.order-success-icon {
-    font-size: 46px;
-    margin-bottom: 6px;
-}
-.order-success-header h2 {
-    margin: 0 0 6px 0;
-    color: #137333;
-    font-size: 22px;
-}
-.order-success-header p {
-    margin: 0;
-    color: #666;
-    font-size: 13px;
-}
-.modal-eta-banner {
-    background: #fdf5f8;
-    border: 1px solid #f6dbe6;
-    border-radius: 12px;
-    padding: 12px 16px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 16px;
-}
-.modal-eta-icon {
-    font-size: 26px;
-}
-.modal-items-section {
-    background: #faf7f9;
-    border: 1px solid #f2e6ed;
-    border-radius: 12px;
-    padding: 14px 16px;
-    margin-bottom: 14px;
-}
-.modal-items-section h4 {
-    margin: 0 0 8px 0;
-    font-size: 12px;
-    font-weight: 800;
-    color: #a52d55;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-.modal-items-list {
-    max-height: 140px;
-    overflow-y: auto;
-}
-.modal-item-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 6px 0;
-    border-bottom: 1px dashed #eee;
-    font-size: 13px;
-}
-.modal-total-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 2px solid #ebdbe2;
-    font-size: 14px;
-}
-.modal-address-section {
-    background: #f8f9fa;
-    border: 1px solid #eee;
-    border-radius: 12px;
-    padding: 12px 16px;
-    margin-bottom: 20px;
-}
-.modal-address-section h4 {
-    margin: 0 0 4px 0;
-    font-size: 11px;
-    font-weight: 800;
-    color: #666;
-    text-transform: uppercase;
-}
-.modal-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-.modal-step-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: #eef9f2;
-    color: #137333;
-    border: 1px solid #c7eed5;
-    padding: 6px 14px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 800;
-    margin-bottom: 12px;
-    letter-spacing: 0.3px;
-}
-.modal-steps-mini {
-    display: flex;
-    justify-content: space-between;
-    margin: 8px 0 16px;
-    padding: 10px 8px;
-    background: #fbfbfc;
-    border: 1px solid #eee;
-    border-radius: 12px;
-}
-.mini-step {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    font-size: 10px;
-    color: #888;
-    text-align: center;
-    position: relative;
-    flex: 1;
-}
-.mini-step.done {
-    color: #137333;
-    font-weight: 700;
-}
-.mini-step.active {
-    color: #a52d55;
-    font-weight: 800;
-}
-.mini-step-icon {
-    font-size: 16px;
-    margin-bottom: 2px;
-}
-.mini-step-text {
-    font-size: 9px;
-    line-height: 1.1;
-}
-.modal-item-thumb {
-    width: 38px;
-    height: 38px;
-    object-fit: cover;
-    border-radius: 6px;
-    background: #fff;
-    border: 1px solid #eee;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 18px;
-    flex-shrink: 0;
-}
-.modal-item-meta {
-    flex-grow: 1;
-    padding: 0 10px;
-}
-.modal-item-meta strong {
-    display: block;
-    color: #222;
-    font-size: 13px;
-    line-height: 1.2;
-}
-.modal-item-meta small {
-    color: #666;
-    font-size: 11px;
-}
-.btn-track-order {
-    background: linear-gradient(135deg, #a52d55, #63213d);
-    color: white !important;
-    text-decoration: none;
-    padding: 13px 20px;
-    border-radius: 10px;
-    font-weight: 700;
-    font-size: 14px;
-    text-align: center;
-    box-shadow: 0 4px 14px rgba(165, 45, 85, 0.25);
-    transition: transform 0.2s, box-shadow 0.2s;
-    cursor: pointer;
-}
-.btn-track-order:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 18px rgba(165, 45, 85, 0.35);
-}
-.btn-continue-shop {
-    background: transparent;
-    color: #666 !important;
-    text-decoration: none;
-    padding: 10px 20px;
-    border-radius: 10px;
-    font-weight: 600;
-    font-size: 13px;
-    text-align: center;
-    border: 1px solid #ddd;
-}
-.btn-continue-shop:hover {
-    background: #f8f9fa;
-    color: #333 !important;
-}
-</style>
 {% endblock %}
 
 {% block content %}
 <div class="checkout-container">
     <section class="checkout-hero">
-        <p class="eyebrow">CARE THAT COMES TO YOU</p>
+        <p class="eyebrow">FAST &amp; RELIABLE KANPUR DELIVERY</p>
         <h1>Secure Checkout</h1>
-        <p>Almost there! Confirm your details for a caring delivery.</p>
+        <p>Confirm your doorstep details, delivery instructions, and payment option.</p>
     </section>
 
     <div class="checkout-layout">
         <section class="checkout-card">
-            <h2>Delivery Details</h2>
+            <div class="tc-section-head">
+                <h2>Delivery Details</h2>
+                <span class="tc-badge-navy">Geeta Nagar • 10 km Zone</span>
+            </div>
 
             {% if user.is_authenticated %}
-            <div id="checkout-saved-addresses" style="margin-bottom:12px;display:none;background:#fff9fb;border:1px solid #f1dde6;border-radius:10px;padding:10px 12px;">
-                <div style="font-size:12px;font-weight:700;color:#9d174d;margin-bottom:6px;">Quick Fill from Saved Addresses</div>
-                <div id="checkout-saved-addresses-list" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+            <div id="checkout-saved-addresses" class="tc-saved-addresses-box" style="display:none;">
+                <div class="tc-saved-addresses-title">Saved Addresses (Tap to Fill)</div>
+                <div id="checkout-saved-addresses-list" class="tc-saved-addresses-list"></div>
             </div>
             {% endif %}
 
-            <form id="checkout-form">
+            <form id="checkout-form" novalidate>
                 {% csrf_token %}
                 <input id="saved_address_id" name="saved_address_id" type="hidden" value="{{ selected_location.address_id|default:'' }}">
                 <input id="delivery_latitude" name="delivery_latitude" type="hidden" value="{{ selected_location.latitude|default:'' }}">
                 <input id="delivery_longitude" name="delivery_longitude" type="hidden" value="{{ selected_location.longitude|default:'' }}">
+                <input id="address_label" name="address_label" type="hidden" value="{{ selected_location.label|default:'House' }}">
+                <input id="building_photo_token" name="building_photo_token" type="hidden" value="">
 
-                <label for="full_name">Full Name</label>
-                <input id="full_name" name="full_name"
-                       type="text" maxlength="150" required
-                       autocomplete="name" placeholder="Enter your full name">
-
-                <label for="phone">Mobile Number</label>
-                <input id="phone" name="phone" type="tel"
-                       inputmode="numeric" maxlength="10" required
-                       autocomplete="tel" pattern="[0-9]{10}"
-                       placeholder="10-digit mobile number">
-
-                <label for="address">Full Address</label>
-                <textarea id="address" name="address" required
-                          autocomplete="street-address"
-                          placeholder="House number, street, area"></textarea>
-
-                <div class="form-row">
-                    <div>
-                        <label for="city">City</label>
-                        <input id="city" name="city" type="text"
-                               maxlength="100" required autocomplete="address-level2">
-                    </div>
-
-                    <div>
-                        <label for="state">State</label>
-                        <input id="state" name="state" type="text"
-                               maxlength="100" required autocomplete="address-level1">
+                <div class="tc-field-group">
+                    <span class="tc-field-label">Address Type</span>
+                    <div class="tc-addr-type-pills" id="tc-addr-type-pills" role="group" aria-label="Address Type">
+                        <button type="button" class="tc-type-pill active" data-type="House">🏠 House</button>
+                        <button type="button" class="tc-type-pill" data-type="Office">🏢 Office</button>
+                        <button type="button" class="tc-type-pill" data-type="Other">📍 Other</button>
                     </div>
                 </div>
 
-                <label for="pincode">PIN Code</label>
-                <input id="pincode" name="pincode" type="text"
-                       inputmode="numeric" maxlength="6" required
-                       pattern="[0-9]{6}" autocomplete="postal-code"
-                       placeholder="6-digit PIN code">
-
-                <div style="margin:10px 0 12px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                        <span style="font-size:12.5px;color:#334155;font-weight:600;">Optional GPS Pin for Accurate Doorstep Delivery</span>
-                        <button type="button" id="checkout-gps-pin-btn" style="background:#fff0f5;border:1px solid #f472b6;color:#9d174d;padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">
-                            📍 Share Current GPS Pin
-                        </button>
+                <div class="form-row">
+                    <div>
+                        <label for="full_name">Receiver Full Name *</label>
+                        <input id="full_name" name="full_name"
+                               type="text" maxlength="150" required
+                               autocomplete="name" placeholder="Receiver's full name"
+                               value="{{ selected_location.full_name|default:'' }}">
                     </div>
-                    <div id="checkout-gps-status" style="font-size:11.5px;color:#0f766e;margin-top:4px;"></div>
+                    <div>
+                        <label for="phone">10-Digit Mobile Number *</label>
+                        <input id="phone" name="phone" type="tel"
+                               inputmode="numeric" maxlength="10" required
+                               autocomplete="tel" pattern="[0-9]{10}"
+                               placeholder="10-digit mobile number"
+                               value="{{ selected_location.phone|default:'' }}">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div>
+                        <label for="house_flat_number">House / Flat Number *</label>
+                        <input id="house_flat_number" name="house_flat_number"
+                               type="text" maxlength="120" required
+                               placeholder="e.g. 117/426/14 O Block"
+                               value="{{ selected_location.house_flat_number|default:'' }}">
+                    </div>
+                    <div>
+                        <label for="floor_number">Floor Number</label>
+                        <input id="floor_number" name="floor_number"
+                               type="text" maxlength="60"
+                               placeholder="e.g. 1st Floor, Ground"
+                               value="{{ selected_location.floor_number|default:'' }}">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div>
+                        <label for="building_street">Building / Street (Recommended)</label>
+                        <input id="building_street" name="building_street"
+                               type="text" maxlength="180"
+                               placeholder="Apartment, lane or landmark"
+                               value="{{ selected_location.building_street|default:'' }}">
+                    </div>
+                    <div>
+                        <label for="area_locality">Area / Locality *</label>
+                        <input id="area_locality" name="area_locality"
+                               type="text" maxlength="180" required
+                               placeholder="e.g. Geeta Nagar, Kakadeo"
+                               value="{{ selected_location.area_locality|default:'' }}">
+                    </div>
+                </div>
+
+                <label for="address">Full Address Summary *</label>
+                <textarea id="address" name="address" required
+                          autocomplete="street-address"
+                          placeholder="Auto-filled from fields above, or type full address">{{ selected_location.address_line|default:'' }}</textarea>
+
+                <div class="form-row">
+                    <div>
+                        <label for="city">City *</label>
+                        <input id="city" name="city" type="text"
+                               maxlength="100" required autocomplete="address-level2"
+                               value="{{ selected_location.city|default:'Kanpur' }}">
+                    </div>
+
+                    <div>
+                        <label for="state">State *</label>
+                        <input id="state" name="state" type="text"
+                               maxlength="100" required autocomplete="address-level1"
+                               value="{{ selected_location.state|default:'Uttar Pradesh' }}">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div>
+                        <label for="pincode">PIN Code *</label>
+                        <input id="pincode" name="pincode" type="text"
+                               inputmode="numeric" maxlength="6" required
+                               pattern="[0-9]{6}" autocomplete="postal-code"
+                               placeholder="6-digit PIN code"
+                               value="{{ selected_location.pincode|default:'' }}">
+                    </div>
+                    <div>
+                        <label for="delivery_instructions">Delivery Instructions (Optional)</label>
+                        <input id="delivery_instructions" name="delivery_instructions" type="text"
+                               maxlength="250"
+                               placeholder="e.g. Leave at door, avoid ringing bell"
+                               value="{{ selected_location.delivery_instructions|default:'' }}">
+                    </div>
+                </div>
+
+                <div class="tc-instruction-chips" id="tc-instruction-chips" aria-label="Quick delivery instructions">
+                    <button type="button" class="tc-instr-chip" data-text="Leave at door">🚪 Leave at door</button>
+                    <button type="button" class="tc-instr-chip" data-text="Avoid ringing bell">🔕 Avoid ringing bell</button>
+                    <button type="button" class="tc-instr-chip" data-text="Avoid calling unnecessarily">📵 Avoid calling</button>
+                    <button type="button" class="tc-instr-chip" data-text="Leave with security guard">🛡️ Leave with guard</button>
+                </div>
+
+                <!-- Optional Door / Building Reference Photo -->
+                <div class="tc-photo-card">
+                    <div class="tc-photo-card-row">
+                        <div>
+                            <strong class="tc-photo-title">Door / Building Reference Photo (Optional)</strong>
+                            <p class="tc-photo-sub">Helps your rider locate your entrance faster. Automatically deleted after delivery.</p>
+                        </div>
+                        <div class="tc-photo-actions">
+                            <input type="file" id="building-photo-input" accept="image/jpeg,image/png,image/webp" hidden>
+                            <button type="button" id="building-photo-pick-btn" class="tc-btn-outline-orange">
+                                📷 Upload Photo
+                            </button>
+                        </div>
+                    </div>
+                    <div id="building-photo-preview-wrap" class="tc-photo-preview-wrap" style="display:none;">
+                        <img id="building-photo-preview-img" src="" alt="Door photo preview" class="tc-photo-thumb">
+                        <div class="tc-photo-meta">
+                            <span id="building-photo-status" class="tc-photo-status">Uploaded safely</span>
+                            <button type="button" id="building-photo-remove-btn" class="tc-btn-link-danger">Remove Photo</button>
+                        </div>
+                    </div>
+                    <div id="building-photo-error" class="tc-photo-error" style="display:none;"></div>
+                </div>
+
+                <!-- Delivery Pin (GPS or Kanpur Area Selection) & Save Address -->
+                <div class="tc-gps-card">
+                    <div class="tc-gps-card-row">
+                        <span class="tc-gps-label">Delivery Location Pin (Required for 10 km Kanpur Verification)</span>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="button" id="checkout-gps-pin-btn" class="tc-btn-outline-navy">
+                                📍 Capture Current GPS Pin
+                            </button>
+                            <button type="button" id="checkout-open-loc-btn" class="tc-btn-outline-orange">
+                                🗺️ Choose Kanpur Area / Pin
+                            </button>
+                        </div>
+                    </div>
+                    <div id="checkout-gps-status" class="tc-gps-status">
+                        {% if selected_location.latitude and selected_location.longitude %}
+                        Pinned coordinates attached: {{ selected_location.latitude }}, {{ selected_location.longitude }}
+                        {% else %}
+                        No delivery pin attached yet. Capture GPS or choose a Kanpur area above (your manual address fields remain editable).
+                        {% endif %}
+                    </div>
                     {% if user.is_authenticated %}
-                    <label style="display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:12px;font-weight:600;color:#475569;cursor:pointer;">
-                        <input id="save_address_for_later" name="save_address_for_later" type="checkbox" style="width:auto;margin:0;">
+                    <label class="tc-save-addr-check">
+                        <input id="save_address_for_later" name="save_address_for_later" type="checkbox">
                         <span>Save this address to my account for future orders</span>
                     </label>
                     {% endif %}
                 </div>
 
-                <h3>Payment Method</h3>
-                <div class="payment-option">
-                    <input type="radio" id="cod" name="payment_method"
-                           value="COD" checked>
-                    <label for="cod">Cash on Delivery (COD)</label>
+                <h3>Payment Options</h3>
+                <div class="tc-payment-methods">
+                    <label class="payment-option payment-option-active" for="cod">
+                        <input type="radio" id="cod" name="payment_method" value="COD" checked>
+                        <div class="tc-pay-info">
+                            <strong>💵 Cash on Delivery (COD)</strong>
+                            <small>Pay with cash or UPI scanner at doorstep</small>
+                        </div>
+                        <span class="tc-pay-badge-active">ACTIVE</span>
+                    </label>
+
+                    <div class="payment-option payment-option-disabled" aria-disabled="true">
+                        <input type="radio" disabled>
+                        <div class="tc-pay-info">
+                            <strong>📱 UPI (GPay / PhonePe / Paytm)</strong>
+                            <small>Instant UPI checkout</small>
+                        </div>
+                        <span class="tc-pay-badge-soon">Coming Soon</span>
+                    </div>
+
+                    <div class="payment-option payment-option-disabled" aria-disabled="true">
+                        <input type="radio" disabled>
+                        <div class="tc-pay-info">
+                            <strong>💳 Credit &amp; Debit Cards</strong>
+                            <small>Visa, Mastercard, RuPay</small>
+                        </div>
+                        <span class="tc-pay-badge-soon">Coming Soon</span>
+                    </div>
+
+                    <div class="payment-option payment-option-disabled" aria-disabled="true">
+                        <input type="radio" disabled>
+                        <div class="tc-pay-info">
+                            <strong>👛 Wallets &amp; Netbanking</strong>
+                            <small>Popular wallets &amp; major banks</small>
+                        </div>
+                        <span class="tc-pay-badge-soon">Coming Soon</span>
+                    </div>
                 </div>
 
                 <p class="privacy-note">
-                    Your delivery details are used to process your order.
+                    Your delivery details are shared with the store and assigned rider only to complete your order.
                 </p>
 
                 <p id="checkout-message" role="status" aria-live="polite"></p>
 
                 <button id="place-order-button" type="submit">
-                    Place Order
+                    Review &amp; Place COD Order
                 </button>
             </form>
         </section>
@@ -339,90 +257,142 @@
                 <p>Loading your cart...</p>
             </div>
 
-            <!-- Coupon Box -->
-            <div class="coupon-box" style="margin: 16px 0; padding: 12px; background: #fdf2f8; border: 1px dashed #f472b6; border-radius: 10px;">
-                <label for="coupon-code-input" style="display: block; font-size: 12px; font-weight: 700; color: #a51655; margin-bottom: 6px;">🎟️ Have a Discount Coupon?</label>
-                <div style="display: flex; gap: 6px;">
-                    <input type="text" id="coupon-code-input" placeholder="e.g. FIRST50" style="flex: 1; padding: 7px 10px; font-size: 13px; text-transform: uppercase; border: 1px solid #fbcfe8; border-radius: 6px; font-weight: 700;">
-                    <button type="button" id="apply-coupon-btn" style="background: #a51655; color: #fff; border: none; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 700; cursor: pointer;">Apply</button>
+            <!-- Delivery Partner Tip Section -->
+            <div class="tc-tip-box">
+                <div class="tc-tip-header">
+                    <strong>🙏 Tip Your Delivery Partner</strong>
+                    <span>100% goes to your rider</span>
                 </div>
-                <div id="coupon-feedback" style="font-size: 12px; margin-top: 6px; font-weight: 600;"></div>
+                <div class="tc-tip-pills" id="tc-tip-pills">
+                    <button type="button" class="tc-tip-pill active" data-tip="0">No Tip</button>
+                    <button type="button" class="tc-tip-pill" data-tip="10">₹10</button>
+                    <button type="button" class="tc-tip-pill" data-tip="20">₹20</button>
+                    <button type="button" class="tc-tip-pill" data-tip="30">₹30</button>
+                    <button type="button" class="tc-tip-pill" data-tip="custom">Custom</button>
+                </div>
+                <div id="tc-tip-custom-wrap" class="tc-tip-custom-wrap" style="display:none;">
+                    <input type="number" id="tc-tip-custom-input" min="0" max="500" step="1" placeholder="Enter tip amount (max ₹500)">
+                </div>
+                <div id="tc-tip-error" class="tc-tip-error" style="display:none;"></div>
             </div>
 
-            <div id="discount-row" style="display: none; justify-content: space-between; align-items: center; padding: 6px 0; color: #16a34a; font-size: 14px; font-weight: 700; border-bottom: 1px dashed #e5e7eb; margin-bottom: 8px;">
-                <span>Coupon Discount (<span id="discount-code-badge"></span>):</span>
-                <span>-₹<span id="discount-amount-val">0.00</span></span>
+            <!-- Coupon Box -->
+            <div class="coupon-box">
+                <label for="coupon-code-input" class="tc-coupon-label">🎟️ Apply Promo Coupon</label>
+                <div class="tc-coupon-row">
+                    <input type="text" id="coupon-code-input" placeholder="e.g. FIRST50">
+                    <button type="button" id="apply-coupon-btn">Apply</button>
+                </div>
+                <div id="coupon-feedback" class="tc-coupon-feedback"></div>
             </div>
 
-            <div class="summary-total">
-                <span>Total Amount</span>
-                <strong>₹<span id="checkout-total">0.00</span></strong>
+            <!-- Itemized Bill Breakdown -->
+            <div class="tc-bill-details">
+                <h4>Bill Summary</h4>
+                <div class="tc-bill-row">
+                    <span>Item Total</span>
+                    <span>₹<span id="bill-item-total">0.00</span></span>
+                </div>
+                <div class="tc-bill-row">
+                    <span>GST &amp; Taxes</span>
+                    <span>₹<span id="bill-tax-total">0.00</span></span>
+                </div>
+                <div class="tc-bill-row">
+                    <span>Delivery Fee</span>
+                    <span class="tc-bill-free">FREE (₹0.00)</span>
+                </div>
+                <div id="discount-row" class="tc-bill-row tc-bill-discount" style="display:none;">
+                    <span>Coupon Discount (<span id="discount-code-badge"></span>)</span>
+                    <span>-₹<span id="discount-amount-val">0.00</span></span>
+                </div>
+                <div id="bill-tip-row" class="tc-bill-row" style="display:none;">
+                    <span>Rider Tip</span>
+                    <span>₹<span id="bill-tip-val">0.00</span></span>
+                </div>
+                <div class="summary-total">
+                    <span>To Pay (COD)</span>
+                    <strong>₹<span id="checkout-total">0.00</span></strong>
+                </div>
             </div>
 
             <p class="summary-note">
-                Please review your cart before placing your order.
+                Please verify your items, tip, and delivery address before confirming.
             </p>
         </aside>
+    </div>
+
+    <!-- Pre-Order Address Confirmation Popup -->
+    <div id="address-confirm-modal" class="order-success-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="confirm-addr-heading">
+        <div class="order-success-dialog tc-confirm-dialog">
+            <div class="tc-confirm-badge">CONFIRM DELIVERY DETAILS</div>
+            <h3 id="confirm-addr-heading">Delivering to <span id="confirm-addr-type">House</span></h3>
+            <p id="confirm-addr-text" class="tc-confirm-address-box"></p>
+            <div id="confirm-receiver-line" class="tc-confirm-meta"></div>
+            <div id="confirm-instr-line" class="tc-confirm-instr" style="display:none;"></div>
+            <div id="confirm-photo-line" class="tc-confirm-meta" style="display:none;">📷 Door reference photo attached</div>
+            <div class="tc-confirm-bill">
+                <span>Total Payable (Cash on Delivery):</span>
+                <strong id="confirm-total-text">₹0.00</strong>
+            </div>
+            <div class="tc-confirm-actions">
+                <button type="button" id="confirm-addr-edit-btn" class="tc-btn-edit-modal">Edit Details</button>
+                <button type="button" id="confirm-addr-submit-btn" class="tc-btn-confirm-modal">Confirm &amp; Place Order</button>
+            </div>
+        </div>
     </div>
 
     <!-- Order Success Modal / Screen -->
     <div id="order-success-modal" class="order-success-overlay" style="display: none;">
         <div class="order-success-dialog">
             <div class="order-success-header">
-                <div class="order-success-icon">🎉</div>
-                <h2>Order Placed Successfully!</h2>
-                <p>Thank you! Your order <strong id="modal-order-id">#--</strong> has been received.</p>
+                <div class="order-success-icon">✓</div>
+                <h2>Order Received!</h2>
+                <p>Thank you! Your order <strong id="modal-order-id">#--</strong> is now confirmed in our queue.</p>
             </div>
 
-            <!-- Step Progress Indicator -->
             <div style="text-align: center; margin-bottom: 14px;">
                 <span class="modal-step-badge" id="modal-step-badge">
-                    📍 Step 1 of 6 Completed • ⏳ 5 Steps Remaining
+                    Stage 1 of 6 • Order Received
                 </span>
                 <div class="modal-steps-mini">
-                    <div class="mini-step done"><span class="mini-step-icon">🛍️</span><span class="mini-step-text">Placed<br><b style="color:#137333;">✓ Done</b></span></div>
-                    <div class="mini-step active"><span class="mini-step-icon">📋</span><span class="mini-step-text">Confirm<br><b style="color:#a52d55;">Next</b></span></div>
-                    <div class="mini-step"><span class="mini-step-icon">🛵</span><span class="mini-step-text">Assign<br>Waiting</span></div>
-                    <div class="mini-step"><span class="mini-step-icon">📦</span><span class="mini-step-text">Pickup<br>Waiting</span></div>
-                    <div class="mini-step"><span class="mini-step-icon">🚚</span><span class="mini-step-text">Out<br>Waiting</span></div>
-                    <div class="mini-step"><span class="mini-step-icon">🎉</span><span class="mini-step-text">Delivered<br>Waiting</span></div>
+                    <div class="mini-step done"><span class="mini-step-icon">✓</span><span class="mini-step-text">Order<br>Received</span></div>
+                    <div class="mini-step active"><span class="mini-step-icon">🏪</span><span class="mini-step-text">Store<br>Confirmed</span></div>
+                    <div class="mini-step"><span class="mini-step-icon">📦</span><span class="mini-step-text">Preparing</span></div>
+                    <div class="mini-step"><span class="mini-step-icon">🛵</span><span class="mini-step-text">Rider<br>Assigned</span></div>
+                    <div class="mini-step"><span class="mini-step-icon">🚚</span><span class="mini-step-text">Out for<br>Delivery</span></div>
+                    <div class="mini-step"><span class="mini-step-icon">🏠</span><span class="mini-step-text">Delivered</span></div>
                 </div>
             </div>
 
             <div class="modal-eta-banner">
-                <span class="modal-eta-icon">🕒</span>
+                <span class="modal-eta-icon">⏱️</span>
                 <div>
-                    <strong style="color: #222; font-size: 13px; display: block;">Estimated Delivery (Kab Tak Aayega)</strong>
-                    <div id="modal-eta-time" style="font-size: 17px; font-weight: 800; color: #a52d55;">Within 30 - 45 Minutes</div>
-                    <small style="color: #666;">Store dispatch is preparing your items right now.</small>
+                    <strong style="color: #0F2544; font-size: 13px; display: block;">Estimated Delivery Window</strong>
+                    <div id="modal-eta-time" style="font-size: 17px; font-weight: 800; color: #EA580C;">Within 30 - 45 mins</div>
+                    <small style="color: #475569;">TipsyCart store team is reviewing your order right now.</small>
                 </div>
             </div>
 
-            <!-- Ordered Items Details Section -->
             <div class="modal-items-section">
-                <h4>🛍️ Ordered Items Details</h4>
-                <div id="modal-items-list" class="modal-items-list">
-                    <!-- Populated dynamically by JS -->
-                </div>
+                <h4>Ordered Items &amp; Bill</h4>
+                <div id="modal-items-list" class="modal-items-list"></div>
                 <div class="modal-total-row">
                     <span>Total Amount to Pay (COD):</span>
-                    <strong id="modal-order-total" style="color: #a52d55; font-size: 17px;">₹0.00</strong>
+                    <strong id="modal-order-total" style="color: #0F2544; font-size: 17px;">₹0.00</strong>
                 </div>
             </div>
 
-            <!-- Delivery Address -->
             <div class="modal-address-section">
-                <h4>📍 Delivering To</h4>
-                <p id="modal-delivery-address" style="margin: 0; font-size: 13px; color: #333; line-height: 1.4;"></p>
+                <h4>Delivering To</h4>
+                <p id="modal-delivery-address" style="margin: 0; font-size: 13px; color: #1E293B; line-height: 1.45;"></p>
             </div>
 
-            <!-- Action Buttons -->
             <div class="modal-actions">
                 <a id="modal-track-btn" href="/dashboard/" class="btn-track-order">
-                    📦 Track in My Orders →
+                    Track Order Live →
                 </a>
                 <a href="/shop/" class="btn-continue-shop">
-                    🛍️ Continue Shopping
+                    Continue Shopping
                 </a>
             </div>
         </div>

@@ -1,0 +1,507 @@
+import { Ionicons } from '@expo/vector-icons';
+import React, { useEffect, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+export type BrandToastTone = 'success' | 'info' | 'error';
+
+export type BrandToastState = {
+  id: number;
+  title: string;
+  message?: string;
+  tone: BrandToastTone;
+};
+
+export type BrandDialogButton = {
+  text: string;
+  style?: 'default' | 'cancel' | 'destructive';
+  onPress?: () => void;
+};
+
+export type BrandDialogConfig = {
+  title: string;
+  message: string;
+  tone?: 'info' | 'warning' | 'error' | 'success';
+  buttons?: BrandDialogButton[];
+};
+
+export type OrderSuccessInfo = {
+  orderId: string | number;
+  amountText: string;
+  paymentStatus: string;
+  itemTotalText?: string;
+  tipText?: string;
+  addressText?: string;
+  etaText?: string;
+  stepLabel?: string;
+  discountLine?: string;
+  noteLine?: string;
+};
+
+export function BrandedToast({
+  toast,
+  onDismiss,
+}: {
+  toast: BrandToastState | null;
+  onDismiss: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [anim] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    if (!toast) {
+      return;
+    }
+    anim.setValue(0);
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+
+    const timer = setTimeout(() => {
+      Animated.timing(anim, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        onDismiss();
+      });
+    }, 2200);
+
+    return () => clearTimeout(timer);
+  }, [toast, anim, onDismiss]);
+
+  if (!toast) {
+    return null;
+  }
+
+  const translateY = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-24, 0],
+  });
+
+  const iconName =
+    toast.tone === 'error'
+      ? 'alert-circle'
+      : toast.tone === 'info'
+        ? 'information-circle'
+        : 'checkmark-circle';
+  const iconColor =
+    toast.tone === 'error'
+      ? '#FCA5A5'
+      : toast.tone === 'info'
+        ? '#93C5FD'
+        : '#4ADE80';
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.toastHost, { top: Math.max(insets.top + 8, 18) }]}
+    >
+      <Animated.View
+        style={[
+          styles.toastCard,
+          toast.tone === 'error' && styles.toastCardError,
+          { opacity: anim, transform: [{ translateY }] },
+        ]}
+      >
+        <Ionicons name={iconName} size={20} color={iconColor} />
+        <View style={styles.toastTextCol}>
+          <Text style={styles.toastTitle} numberOfLines={1}>
+            {toast.title}
+          </Text>
+          {toast.message ? (
+            <Text style={styles.toastMessage} numberOfLines={2}>
+              {toast.message}
+            </Text>
+          ) : null}
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
+export function BrandedDialogModal({
+  dialog,
+  onClose,
+}: {
+  dialog: BrandDialogConfig | null;
+  onClose: () => void;
+}) {
+  if (!dialog) {
+    return null;
+  }
+
+  const buttons =
+    dialog.buttons && dialog.buttons.length > 0
+      ? dialog.buttons
+      : [{ text: 'OK', style: 'default' as const }];
+
+  const tone = dialog.tone || 'info';
+  const iconName =
+    tone === 'error'
+      ? 'alert-circle'
+      : tone === 'warning'
+        ? 'warning'
+        : tone === 'success'
+          ? 'checkmark-circle'
+          : 'information-circle';
+  const iconBg =
+    tone === 'error'
+      ? '#FEE2E2'
+      : tone === 'warning'
+        ? '#FFEDD5'
+        : tone === 'success'
+          ? '#DCFCE7'
+          : '#EFF6FF';
+  const iconColor =
+    tone === 'error'
+      ? '#DC2626'
+      : tone === 'warning'
+        ? '#EA580C'
+        : tone === 'success'
+          ? '#16A34A'
+          : '#0F2544';
+
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <View style={styles.backdrop}>
+        <View style={styles.dialogCard}>
+          <View style={[styles.dialogIconCircle, { backgroundColor: iconBg }]}>
+            <Ionicons name={iconName} size={26} color={iconColor} />
+          </View>
+          <Text style={styles.dialogTitle}>{dialog.title}</Text>
+          <Text style={styles.dialogMessage}>{dialog.message}</Text>
+
+          <View style={styles.dialogBtnRow}>
+            {buttons.map((btn, idx) => {
+              const isCancel = btn.style === 'cancel';
+              const isDestructive = btn.style === 'destructive';
+              return (
+                <Pressable
+                  key={`${btn.text}-${idx}`}
+                  style={[
+                    styles.dialogBtn,
+                    isCancel
+                      ? styles.dialogBtnCancel
+                      : isDestructive
+                        ? styles.dialogBtnDestructive
+                        : styles.dialogBtnPrimary,
+                  ]}
+                  onPress={() => {
+                    onClose();
+                    btn.onPress?.();
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.dialogBtnText,
+                      isCancel && styles.dialogBtnCancelText,
+                    ]}
+                  >
+                    {btn.text}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export function OrderSuccessModal({
+  info,
+  onViewOrder,
+  onContinueShopping,
+}: {
+  info: OrderSuccessInfo | null;
+  onViewOrder: () => void;
+  onContinueShopping: () => void;
+}) {
+  if (!info) {
+    return null;
+  }
+
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onContinueShopping}
+    >
+      <View style={styles.backdrop}>
+        <View style={styles.dialogCard}>
+          <View style={[styles.dialogIconCircle, { backgroundColor: '#DCFCE7' }]}>
+            <Ionicons name="checkmark-circle" size={32} color="#16A34A" />
+          </View>
+          <Text style={styles.dialogTitle}>Order Confirmed!</Text>
+          <Text style={styles.dialogMessage}>
+            Thank you for shopping with TipsyCart. Your order has been placed successfully.
+          </Text>
+
+          <View style={styles.orderMetaBox}>
+            <View style={styles.orderMetaRow}>
+              <Text style={styles.orderMetaLabel}>Order ID</Text>
+              <Text style={styles.orderMetaValue}>#{info.orderId}</Text>
+            </View>
+            {info.stepLabel ? (
+              <View style={styles.orderMetaRow}>
+                <Text style={styles.orderMetaLabel}>Current Stage</Text>
+                <Text style={styles.orderMetaStatus}>{info.stepLabel}</Text>
+              </View>
+            ) : null}
+            {info.etaText ? (
+              <View style={styles.orderMetaRow}>
+                <Text style={styles.orderMetaLabel}>Estimated Delivery</Text>
+                <Text style={styles.orderMetaValue}>{info.etaText}</Text>
+              </View>
+            ) : null}
+            {info.itemTotalText ? (
+              <View style={styles.orderMetaRow}>
+                <Text style={styles.orderMetaLabel}>Item Total</Text>
+                <Text style={styles.orderMetaValue}>{info.itemTotalText}</Text>
+              </View>
+            ) : null}
+            {info.tipText ? (
+              <View style={styles.orderMetaRow}>
+                <Text style={styles.orderMetaLabel}>Rider Tip</Text>
+                <Text style={styles.orderMetaValue}>{info.tipText}</Text>
+              </View>
+            ) : null}
+            <View style={styles.orderMetaRow}>
+              <Text style={styles.orderMetaLabel}>Total Payable</Text>
+              <Text style={styles.orderMetaValue}>{info.amountText}</Text>
+            </View>
+            <View style={styles.orderMetaRow}>
+              <Text style={styles.orderMetaLabel}>Payment Mode</Text>
+              <Text style={styles.orderMetaStatus}>{info.paymentStatus}</Text>
+            </View>
+            {info.addressText ? (
+              <Text style={styles.orderMetaExtra}>📍 {info.addressText}</Text>
+            ) : null}
+            {info.discountLine ? (
+              <Text style={styles.orderMetaExtra}>{info.discountLine}</Text>
+            ) : null}
+            {info.noteLine ? (
+              <Text style={styles.orderMetaExtra}>{info.noteLine}</Text>
+            ) : null}
+          </View>
+
+          <View style={styles.dialogBtnCol}>
+            <Pressable style={styles.orderPrimaryBtn} onPress={onViewOrder}>
+              <Text style={styles.dialogBtnText}>View Order</Text>
+            </Pressable>
+            <Pressable
+              style={styles.orderSecondaryBtn}
+              onPress={onContinueShopping}
+            >
+              <Text style={styles.orderSecondaryBtnText}>Continue Shopping</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  toastHost: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 2000,
+    alignItems: 'center',
+  },
+  toastCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#0F2544',
+    borderWidth: 1.5,
+    borderColor: '#F97316',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    maxWidth: 420,
+    width: '100%',
+    shadowColor: '#000000',
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  toastCardError: {
+    backgroundColor: '#7F1D1D',
+    borderColor: '#FCA5A5',
+  },
+  toastTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  toastTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  toastMessage: {
+    color: '#E2E8F0',
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  dialogCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F2544',
+    shadowOpacity: 0.2,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
+  },
+  dialogIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  dialogTitle: {
+    fontSize: 17.5,
+    fontWeight: '900',
+    color: '#0F2544',
+    textAlign: 'center',
+  },
+  dialogMessage: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: '#475569',
+    textAlign: 'center',
+    marginTop: 6,
+    fontWeight: '500',
+  },
+  dialogBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+    width: '100%',
+  },
+  dialogBtn: {
+    flex: 1,
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dialogBtnPrimary: {
+    backgroundColor: '#F97316',
+  },
+  dialogBtnDestructive: {
+    backgroundColor: '#DC2626',
+  },
+  dialogBtnCancel: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  dialogBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  dialogBtnCancelText: {
+    color: '#0F2544',
+  },
+  orderMetaBox: {
+    width: '100%',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginTop: 14,
+    gap: 6,
+  },
+  orderMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  orderMetaLabel: {
+    fontSize: 12.5,
+    color: '#64748B',
+    fontWeight: '700',
+  },
+  orderMetaValue: {
+    fontSize: 13.5,
+    color: '#0F2544',
+    fontWeight: '900',
+  },
+  orderMetaStatus: {
+    fontSize: 12.5,
+    color: '#EA580C',
+    fontWeight: '800',
+  },
+  orderMetaExtra: {
+    fontSize: 11.5,
+    color: '#0F766E',
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  dialogBtnCol: {
+    width: '100%',
+    gap: 8,
+    marginTop: 16,
+  },
+  orderPrimaryBtn: {
+    backgroundColor: '#0F2544',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  orderSecondaryBtn: {
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  orderSecondaryBtnText: {
+    color: '#EA580C',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+});

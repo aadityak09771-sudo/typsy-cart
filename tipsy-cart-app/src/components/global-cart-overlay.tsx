@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -14,37 +13,49 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
 
+import {
+  BrandedDialogModal,
+  BrandedToast,
+  OrderSuccessInfo,
+  OrderSuccessModal,
+} from '@/components/branded-feedback';
 import { LocationPickerModal } from '@/components/location-picker-modal';
 import { useStore } from '@/context/store-context';
-import {
-  API_BASE_URL,
-  createRazorpayOrder,
-  parseApiError,
-  verifyRazorpayPayment,
-} from '@/services/api';
+import { API_BASE_URL } from '@/services/api';
 import { getAuthToken } from '@/services/auth-storage';
 import {
   CustomerAddressRecord,
   hasValidCoords,
+  normalizeAddressLabel,
   SelectedDeliveryLocation,
 } from '@/services/location';
+import {
+  pickDoorPhoto,
+  removeStagedDoorPhoto,
+  uploadStagedDoorPhoto,
+} from '@/services/photo-picker';
 
 const GUEST_CHECKOUT_API_URL = `${API_BASE_URL}/orders/checkout/guest-order/`;
 const MOBILE_CHECKOUT_API_URL = `${API_BASE_URL}/orders/checkout/mobile-order/`;
-const RAZORPAY_CALLBACK_URL = 'tipsycartapp://payment-result';
 
-type PaymentMethod = 'COD' | 'UPI';
+type CheckoutAddressType = 'House' | 'Office' | 'Other';
 
 type CheckoutForm = {
+  address_label: CheckoutAddressType;
   full_name: string;
   phone: string;
+  house_flat_number: string;
+  floor_number: string;
+  building_street: string;
+  area_locality: string;
   address: string;
   city: string;
   state: string;
   pincode: string;
+  delivery_instructions: string;
 };
 
 type CheckoutCoords = {
@@ -53,12 +64,18 @@ type CheckoutCoords = {
 };
 
 const EMPTY_FORM: CheckoutForm = {
+  address_label: 'House',
   full_name: '',
   phone: '',
+  house_flat_number: '',
+  floor_number: '',
+  building_street: '',
+  area_locality: '',
   address: '',
   city: 'Kanpur',
   state: 'Uttar Pradesh',
   pincode: '',
+  delivery_instructions: '',
 };
 
 const EMPTY_COORDS: CheckoutCoords = {
@@ -66,25 +83,24 @@ const EMPTY_COORDS: CheckoutCoords = {
   longitude: '',
 };
 
+const INSTRUCTION_CHIPS = [
+  'Leave at door',
+  'Avoid ringing bell',
+  'Avoid calling',
+  'Leave with guard',
+];
+
+const TIP_OPTIONS = [0, 10, 20, 30] as const;
+
 function formatPrice(value: number) {
   return `₹${Number(value).toFixed(2)}`;
 }
 
-function parsePaymentCallbackParams(url: string): Record<string, string> {
-  const queryStart = url.indexOf('?');
-  if (queryStart === -1) return {};
-  const queryStr = url.slice(queryStart + 1).split('#')[0];
-  const out: Record<string, string> = {};
-  for (const part of queryStr.split('&')) {
-    if (!part) continue;
-    const eqIdx = part.indexOf('=');
-    const rawKey = eqIdx === -1 ? part : part.slice(0, eqIdx);
-    const rawVal = eqIdx === -1 ? '' : part.slice(eqIdx + 1);
-    const key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
-    const val = decodeURIComponent(rawVal.replace(/\+/g, ' '));
-    if (key) out[key] = val;
-  }
-  return out;
+function toCheckoutType(raw: unknown): CheckoutAddressType {
+  const norm = normalizeAddressLabel(raw);
+  if (norm === 'Office' || norm === 'Work') return 'Office';
+  if (norm === 'Other') return 'Other';
+  return 'House';
 }
 
 /**
@@ -128,15 +144,31 @@ export function GlobalCartOverlay() {
     openLocationPicker,
     closeLocationPicker,
     clearReopenCheckoutAfterLocation,
+    toastState,
+    dialogState,
+    showToast,
+    dismissToast,
+    showDialog,
+    closeDialog,
   } = useStore();
 
   const [form, setForm] = useState<CheckoutForm>(EMPTY_FORM);
   const [checkoutCoords, setCheckoutCoords] = useState<CheckoutCoords>(EMPTY_COORDS);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
   const [couponInput, setCouponInput] = useState('');
+  const [riderTip, setRiderTip] = useState<number>(0);
+  const [customTipSelected, setCustomTipSelected] = useState(false);
+  const [customTipInput, setCustomTipInput] = useState('');
+  const [buildingPhotoToken, setBuildingPhotoToken] = useState('');
+  const [buildingPhotoPreviewUrl, setBuildingPhotoPreviewUrl] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [confirmModalVisible, setConfirmModalVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [selectedAddressId, setSelectedAddressId] = useState<number | null>(null);
+  const [orderSuccessInfo, setOrderSuccessInfo] = useState<OrderSuccessInfo | null>(null);
   const wasCheckoutOpenRef = useRef(false);
+  const idempotencyKeyRef = useRef<string>('');
+
+  const payableTotalWithTip = Math.max(cartFinalTotal, 0) + riderTip;
 
   useEffect(() => {
     if (!checkoutVisible) {
@@ -158,12 +190,18 @@ export function GlobalCartOverlay() {
               ? `${matched.address_line}, ${matched.landmark}`
               : matched.address_line;
             setForm({
+              address_label: toCheckoutType(matched.address_type_display || matched.label),
               full_name: matched.full_name,
               phone: matched.phone.replace(/\D/g, '').slice(0, 10),
+              house_flat_number: matched.house_flat_number || '',
+              floor_number: matched.floor_number || '',
+              building_street: matched.building_street || '',
+              area_locality: matched.area_locality || '',
               address: combined.slice(0, 255),
               city: matched.city,
               state: matched.state,
               pincode: matched.pincode,
+              delivery_instructions: matched.delivery_instructions || '',
             });
             setCheckoutCoords({
               latitude: matched.latitude ?? '',
@@ -172,14 +210,21 @@ export function GlobalCartOverlay() {
           } else {
             setSelectedAddressId(selectedLocation.address_id);
             setForm((current) => ({
+              ...current,
+              address_label: toCheckoutType(selectedLocation.label),
               full_name: selectedLocation.full_name || current.full_name,
               phone: selectedLocation.phone
                 ? selectedLocation.phone.replace(/\D/g, '').slice(0, 10)
                 : current.phone,
+              house_flat_number: selectedLocation.house_flat_number || current.house_flat_number,
+              floor_number: selectedLocation.floor_number || current.floor_number,
+              building_street: selectedLocation.building_street || current.building_street,
+              area_locality: selectedLocation.area_locality || current.area_locality,
               address: selectedLocation.address_line || current.address,
               city: selectedLocation.city || current.city || 'Kanpur',
               state: selectedLocation.state || current.state || 'Uttar Pradesh',
               pincode: selectedLocation.pincode || current.pincode,
+              delivery_instructions: selectedLocation.delivery_instructions || current.delivery_instructions,
             }));
             setCheckoutCoords({
               latitude: selectedLocation.latitude || '',
@@ -189,14 +234,21 @@ export function GlobalCartOverlay() {
         } else {
           setSelectedAddressId(null);
           setForm((current) => ({
+            ...current,
+            address_label: toCheckoutType(selectedLocation.label),
             full_name: selectedLocation.full_name || current.full_name,
             phone: selectedLocation.phone
               ? selectedLocation.phone.replace(/\D/g, '').slice(0, 10)
               : current.phone,
+            house_flat_number: selectedLocation.house_flat_number || current.house_flat_number,
+            floor_number: selectedLocation.floor_number || current.floor_number,
+            building_street: selectedLocation.building_street || current.building_street,
+            area_locality: selectedLocation.area_locality || current.area_locality,
             address: selectedLocation.address_line || current.address,
             city: selectedLocation.city || current.city || 'Kanpur',
             state: selectedLocation.state || current.state || 'Uttar Pradesh',
             pincode: selectedLocation.pincode || current.pincode,
+            delivery_instructions: selectedLocation.delivery_instructions || current.delivery_instructions,
           }));
           setCheckoutCoords({
             latitude: selectedLocation.latitude || '',
@@ -211,12 +263,18 @@ export function GlobalCartOverlay() {
             ? `${defaultAddress.address_line}, ${defaultAddress.landmark}`
             : defaultAddress.address_line;
           setForm({
+            address_label: toCheckoutType(defaultAddress.address_type_display || defaultAddress.label),
             full_name: defaultAddress.full_name,
             phone: defaultAddress.phone.replace(/\D/g, '').slice(0, 10),
+            house_flat_number: defaultAddress.house_flat_number || '',
+            floor_number: defaultAddress.floor_number || '',
+            building_street: defaultAddress.building_street || '',
+            area_locality: defaultAddress.area_locality || '',
             address: combined.slice(0, 255),
             city: defaultAddress.city,
             state: defaultAddress.state,
             pincode: defaultAddress.pincode,
+            delivery_instructions: defaultAddress.delivery_instructions || '',
           });
           setCheckoutCoords({
             latitude: defaultAddress.latitude ?? '',
@@ -230,24 +288,34 @@ export function GlobalCartOverlay() {
     return () => clearTimeout(timer);
   }, [checkoutVisible, selectedLocation, addresses, refreshAddresses]);
 
-  function updateForm(field: keyof CheckoutForm, value: string) {
+  function updateForm<K extends keyof CheckoutForm>(field: K, value: CheckoutForm[K]) {
+    idempotencyKeyRef.current = '';
     setForm((current) => ({ ...current, [field]: value }));
-    setSelectedAddressId(null);
+    if (field !== 'delivery_instructions' && field !== 'address_label') {
+      setSelectedAddressId(null);
+    }
   }
 
   function applySavedAddress(address: CustomerAddressRecord) {
+    idempotencyKeyRef.current = '';
     setSelectedAddressId(address.id);
     const combinedAddress = address.landmark
       ? `${address.address_line}, ${address.landmark}`
       : address.address_line;
 
     setForm({
+      address_label: toCheckoutType(address.address_type_display || address.label),
       full_name: address.full_name,
       phone: address.phone.replace(/\D/g, '').slice(0, 10),
+      house_flat_number: address.house_flat_number || '',
+      floor_number: address.floor_number || '',
+      building_street: address.building_street || '',
+      area_locality: address.area_locality || '',
       address: combinedAddress.slice(0, 255),
       city: address.city,
       state: address.state,
       pincode: address.pincode,
+      delivery_instructions: address.delivery_instructions || '',
     });
     setCheckoutCoords({
       latitude: address.latitude ?? '',
@@ -256,16 +324,24 @@ export function GlobalCartOverlay() {
   }
 
   function applySelectedDeliveryLocation(loc: SelectedDeliveryLocation) {
+    idempotencyKeyRef.current = '';
     setSelectedAddressId(loc.address_id);
     setForm((current) => ({
+      ...current,
+      address_label: toCheckoutType(loc.label),
       full_name: loc.full_name || current.full_name,
       phone: loc.phone
         ? loc.phone.replace(/\D/g, '').slice(0, 10)
         : current.phone,
+      house_flat_number: loc.house_flat_number || current.house_flat_number,
+      floor_number: loc.floor_number || current.floor_number,
+      building_street: loc.building_street || current.building_street,
+      area_locality: loc.area_locality || current.area_locality,
       address: loc.address_line || current.address,
       city: loc.city || current.city || 'Kanpur',
       state: loc.state || current.state || 'Uttar Pradesh',
       pincode: loc.pincode || current.pincode,
+      delivery_instructions: loc.delivery_instructions || current.delivery_instructions,
     }));
     setCheckoutCoords({
       latitude: loc.latitude || '',
@@ -275,7 +351,7 @@ export function GlobalCartOverlay() {
 
   function handleProceedToCheckout() {
     if (!cartLoaded || cart.length === 0) {
-      Alert.alert('Empty cart', 'Checkout se pehle products add karo.');
+      showToast('Empty Cart', 'Please add products before proceeding to checkout.', 'info');
       return;
     }
 
@@ -312,75 +388,159 @@ export function GlobalCartOverlay() {
     openLocationPicker({ returnToCheckout: true });
   }
 
+  function composedCheckoutAddress(): string {
+    const manual = form.address.trim();
+    if (manual) return manual.slice(0, 255);
+    const floorPart = form.floor_number.trim()
+      ? form.floor_number.toLowerCase().includes('floor')
+        ? form.floor_number.trim()
+        : `Floor ${form.floor_number.trim()}`
+      : '';
+    return [
+      form.house_flat_number.trim(),
+      floorPart,
+      form.building_street.trim(),
+      form.area_locality.trim(),
+    ]
+      .filter(Boolean)
+      .join(', ')
+      .slice(0, 255);
+  }
+
   function validateCheckout(): boolean {
     const name = form.full_name.trim();
     const phone = form.phone.replace(/\D/g, '');
-    const address = form.address.trim();
+    const address = composedCheckoutAddress();
     const city = form.city.trim();
     const state = form.state.trim();
     const pincode = form.pincode.trim();
 
     if (!name || !phone || !address || !city || !state || !pincode) {
-      Alert.alert(
-        'Missing details',
-        'Please fill name, phone, address, city, state aur pincode.'
-      );
+      showDialog({
+        title: 'Missing Details',
+        message: 'Please fill in receiver name, mobile, house/street/area address, city, state, and PIN code.',
+        tone: 'warning',
+      });
       return false;
     }
 
     if (name.length > 150) {
-      Alert.alert('Invalid name', 'Name 150 characters se chhota hona chahiye.');
+      showDialog({
+        title: 'Invalid Name',
+        message: 'Name must be 150 characters or fewer.',
+        tone: 'warning',
+      });
       return false;
     }
 
     if (!/^[6-9]\d{9}$/.test(phone)) {
-      Alert.alert(
-        'Invalid phone',
-        'Valid 10-digit Indian mobile number enter karo.'
-      );
+      showDialog({
+        title: 'Invalid Phone Number',
+        message: 'Please enter a valid 10-digit Indian mobile number.',
+        tone: 'warning',
+      });
       return false;
     }
 
     if (!/^\d{6}$/.test(pincode)) {
-      Alert.alert('Invalid pincode', '6-digit pincode enter karo.');
+      showDialog({
+        title: 'Invalid PIN Code',
+        message: 'Please enter a valid 6-digit PIN code.',
+        tone: 'warning',
+      });
       return false;
     }
 
-    if (address.length > 255) {
-      Alert.alert('Address too long', 'Address 255 characters se chhota rakho.');
+    if (riderTip < 0 || riderTip > 500) {
+      showDialog({
+        title: 'Invalid Tip',
+        message: 'Rider tip must be between ₹0 and ₹500.',
+        tone: 'warning',
+      });
       return false;
     }
 
     return true;
   }
 
-  async function handleContinueCheckout() {
+  async function handlePickDoorPhoto() {
+    if (uploadingPhoto || submitting) return;
+    try {
+      setUploadingPhoto(true);
+      const picked = await pickDoorPhoto();
+      if (!picked) return;
+      const authToken = await getAuthToken();
+      const staged = await uploadStagedDoorPhoto(picked, {
+        replaceToken: buildingPhotoToken || undefined,
+        authToken: authToken ?? undefined,
+      });
+      setBuildingPhotoToken(staged.token);
+      setBuildingPhotoPreviewUrl(staged.previewUrl || picked.uri);
+      showToast('Photo Uploaded', 'Door photo attached for faster delivery.', 'success');
+    } catch (err) {
+      showDialog({
+        title: 'Photo Upload',
+        message: err instanceof Error ? err.message : 'Could not attach door photo.',
+        tone: 'warning',
+      });
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  async function handleRemoveDoorPhoto() {
+    if (uploadingPhoto || submitting) return;
+    const tokenToDelete = buildingPhotoToken;
+    setBuildingPhotoToken('');
+    setBuildingPhotoPreviewUrl('');
+    if (tokenToDelete) {
+      const authToken = await getAuthToken();
+      void removeStagedDoorPhoto(tokenToDelete, authToken ?? undefined).catch(() => undefined);
+    }
+  }
+
+  function handleContinueCheckout() {
     if (submitting) return;
     if (!validateCheckout()) return;
 
     if (!cartLoaded || cart.length === 0) {
-      Alert.alert('Empty cart', 'Checkout se pehle products add karo.');
+      showToast('Empty Cart', 'Please add products before proceeding to checkout.', 'info');
       return;
     }
+
+    const coordsPinned = hasValidCoords(
+      checkoutCoords.latitude,
+      checkoutCoords.longitude
+    );
+    const hasPinnedAddressRef = selectedAddressId !== null && coordsPinned;
+
+    if (!coordsPinned && !hasPinnedAddressRef) {
+      showDialog({
+        title: 'Delivery Pin Required',
+        message: 'Please select your delivery location pin to verify 10 km Kanpur delivery eligibility.',
+        tone: 'info',
+        buttons: [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Select Location', onPress: openLocationPickerFromCheckout },
+        ],
+      });
+      return;
+    }
+
+    setConfirmModalVisible(true);
+  }
+
+  async function executePlaceCodOrder() {
+    if (submitting) return;
+    setConfirmModalVisible(false);
 
     const token = await getAuthToken();
     const coordsPinned = hasValidCoords(
       checkoutCoords.latitude,
       checkoutCoords.longitude
     );
-    const hasPinnedAddressRef =
-      Boolean(token) && selectedAddressId !== null && coordsPinned;
-
-    if (!coordsPinned && !hasPinnedAddressRef) {
-      Alert.alert(
-        'Delivery Pin Required',
-        '10 km Kanpur delivery eligibility check karne ke liye pehle delivery location pin select karein.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Select Location', onPress: openLocationPickerFromCheckout },
-        ]
-      );
-      return;
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = `tc_mob_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     }
 
     const orderItems = cart.map((item) => ({
@@ -392,13 +552,23 @@ export function GlobalCartOverlay() {
     setSubmitting(true);
 
     try {
-      const baseDeliveryPayload = {
+      const payload = {
+        address_label: form.address_label,
         full_name: form.full_name.trim(),
         phone: form.phone.replace(/\D/g, ''),
-        address: form.address.trim(),
+        house_flat_number: form.house_flat_number.trim(),
+        floor_number: form.floor_number.trim(),
+        building_street: form.building_street.trim(),
+        area_locality: form.area_locality.trim(),
+        address: composedCheckoutAddress(),
         city: form.city.trim(),
         state: form.state.trim(),
         pincode: form.pincode.trim(),
+        delivery_instructions: form.delivery_instructions.trim(),
+        rider_tip: riderTip.toFixed(2),
+        ...(buildingPhotoToken ? { building_photo_token: buildingPhotoToken } : {}),
+        idempotency_key: idempotencyKeyRef.current,
+        payment_method: 'COD',
         ...(appliedCoupon?.code ? { coupon_code: appliedCoupon.code } : {}),
         ...(token && selectedAddressId !== null
           ? { delivery_address_id: selectedAddressId }
@@ -412,206 +582,107 @@ export function GlobalCartOverlay() {
         items: orderItems,
       };
 
-      let result: any = null;
-
-      if (paymentMethod === 'UPI') {
-        let initRes;
-        try {
-          initRes = await createRazorpayOrder(
-            {
-              ...baseDeliveryPayload,
-              callback_url: RAZORPAY_CALLBACK_URL,
-              clear_cart: true,
-            },
-            token ?? undefined
-          );
-        } catch (rpErr) {
-          const parsedErr = parseApiError(
-            rpErr,
-            'Online UPI / Razorpay gateway start nahi ho paaya.'
-          );
-          if (parsedErr.status === 503) {
-            Alert.alert('Online Payment Unavailable', parsedErr.message);
-            return;
-          }
-          throw new Error(parsedErr.message);
-        }
-
-        if (!initRes?.success || !initRes?.checkout_url) {
-          throw new Error(
-            initRes?.error || 'Razorpay checkout URL server se receive nahi hua.'
-          );
-        }
-
-        const browserResult = await WebBrowser.openAuthSessionAsync(
-          initRes.checkout_url,
-          RAZORPAY_CALLBACK_URL
-        );
-
-        if (browserResult.type !== 'success' || !browserResult.url) {
-          Alert.alert(
-            'Payment Cancelled',
-            'Online payment complete nahi hui. Aapka cart safe hai.'
-          );
-          return;
-        }
-
-        const cbParams = parsePaymentCallbackParams(browserResult.url);
-        if (cbParams.status === 'cancelled') {
-          Alert.alert(
-            'Payment Cancelled',
-            'Aapne payment cancel ki. Aapka cart safe hai.'
-          );
-          return;
-        }
-
-        if (cbParams.status !== 'success') {
-          throw new Error(
-            cbParams.error || 'UPI / Razorpay payment complete nahi ho paayi.'
-          );
-        }
-
-        if (
-          !cbParams.razorpay_order_id ||
-          !cbParams.razorpay_payment_id ||
-          !cbParams.razorpay_signature
-        ) {
-          throw new Error('Payment verification fields gateway se incomplete mile.');
-        }
-
-        try {
-          result = await verifyRazorpayPayment(
-            {
-              razorpay_order_id: cbParams.razorpay_order_id,
-              razorpay_payment_id: cbParams.razorpay_payment_id,
-              razorpay_signature: cbParams.razorpay_signature,
-            },
-            token ?? undefined
-          );
-        } catch (verifyErr) {
-          const parsedVerify = parseApiError(
-            verifyErr,
-            'Payment verification fail ho gaya. Agar amount kata ho to Payment ID support ke saath share karein.'
-          );
-          throw new Error(parsedVerify.message);
-        }
-
-        if (!result?.success || !result?.order_id) {
-          throw new Error(
-            result?.error || 'Server se payment verification confirmation nahi mila.'
-          );
-        }
-      } else {
-        const payload = {
-          ...baseDeliveryPayload,
-          payment_method: 'COD',
-        };
-
-        const checkoutUrl = token ? MOBILE_CHECKOUT_API_URL : GUEST_CHECKOUT_API_URL;
-        const headers: Record<string, string> = {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        };
-
-        if (token) {
-          headers.Authorization = `Token ${token}`;
-        }
-
-        const response = await fetch(checkoutUrl, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(payload),
-        });
-
-        const responseText = await response.text();
-        try {
-          result = responseText ? JSON.parse(responseText) : null;
-        } catch {
-          throw new Error(
-            'Server ka response samajh nahi aaya. Order status verify karke hi dobara try karo.'
-          );
-        }
-
-        if (token && response.status === 401) {
-          Alert.alert(
-            'Login expired',
-            'Aapka login session expire ho gaya hai. Please dobara login karke order place karo. Aapka cart safe hai.'
-          );
-          return;
-        }
-
-        if (!response.ok) {
-          const message =
-            typeof result?.error === 'string'
-              ? result.error
-              : typeof result?.message === 'string'
-              ? result.message
-              : `Order place nahi hua. Server error: ${response.status}`;
-          throw new Error(message);
-        }
-
-        if (result?.success !== true || !result?.order_id) {
-          throw new Error(
-            'Server se order confirmation nahi mila. Dobara try karne se pehle order status verify karo.'
-          );
-        }
+      const checkoutUrl = token ? MOBILE_CHECKOUT_API_URL : GUEST_CHECKOUT_API_URL;
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers.Authorization = `Token ${token}`;
       }
 
+      const response = await fetch(checkoutUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+
+      const responseText = await response.text();
+      let result: any = null;
+      try {
+        result = responseText ? JSON.parse(responseText) : null;
+      } catch {
+        throw new Error(
+          'Unexpected server response. Please check your order history before trying again.'
+        );
+      }
+
+      if (token && response.status === 401) {
+        showDialog({
+          title: 'Session Expired',
+          message: 'Your login session has expired. Please sign in again to place your order. Your cart is safe.',
+          tone: 'warning',
+        });
+        return;
+      }
+
+      if (!response.ok) {
+        const msg =
+          typeof result?.error === 'string'
+            ? result.error
+            : typeof result?.message === 'string'
+              ? result.message
+              : `Could not place order (Server ${response.status}).`;
+        throw new Error(msg);
+      }
+
+      if (result?.success !== true || !result?.order_id) {
+        throw new Error(
+          'Order confirmation was not received from the server. Please check your order history before retrying.'
+        );
+      }
+
+      idempotencyKeyRef.current = '';
       const orderId = result.order_id;
       const serverTotal = result.total_amount ?? result.total;
+      const serverItemTotal = result.item_total ?? result.subtotal;
+      const serverTip = Number(result.rider_tip ?? riderTip);
       const serverDiscount = Number(result.discount_amount ?? 0);
       const serverCouponCode =
         typeof result.coupon_code === 'string' ? result.coupon_code : '';
-      const paidViaUpi = result.payment_method === 'UPI';
-      const paymentRefLine =
-        paidViaUpi &&
-        typeof result.razorpay_payment_id === 'string' &&
-        result.razorpay_payment_id
-          ? `\nPayment: UPI Paid (${result.razorpay_payment_id})`
-          : '';
 
       await replaceCartEmpty();
       setCouponInput('');
+      setRiderTip(0);
+      setCustomTipSelected(false);
+      setCustomTipInput('');
+      setBuildingPhotoToken('');
+      setBuildingPhotoPreviewUrl('');
       void refreshNotifications();
 
       closeCheckout();
       setForm(EMPTY_FORM);
       setCheckoutCoords(EMPTY_COORDS);
       setSelectedAddressId(null);
-      setPaymentMethod('COD');
 
       const discountLine =
         serverDiscount > 0
-          ? `\nDiscount${serverCouponCode ? ` (${serverCouponCode})` : ''}: -${formatPrice(serverDiscount)}`
-          : '';
+          ? `Discount${serverCouponCode ? ` (${serverCouponCode})` : ''}: -${formatPrice(serverDiscount)}`
+          : undefined;
 
-      Alert.alert(
-        paidViaUpi ? 'Payment verified & Order confirmed!' : 'Order received!',
-        `Order number: #${orderId}${paymentRefLine}${discountLine}\nTotal: ${formatPrice(
-          Number(serverTotal ?? 0)
-        )}\nStatus: ${result.status ?? 'Pending'}\nPayment: ${
-          paidViaUpi ? 'UPI / Razorpay (Paid)' : 'Cash on Delivery'
-        }\n\n${result.message ?? 'Your order has been received.'}`,
-        [
-          { text: 'OK' },
-          ...(token
-            ? [
-                {
-                  text: 'View Order',
-                  onPress: () =>
-                    router.push({
-                      pathname: '/orders',
-                      params: { orderId: String(orderId) },
-                    }),
-                },
-              ]
-            : []),
-        ]
-      );
+      setOrderSuccessInfo({
+        orderId,
+        amountText: formatPrice(Number(serverTotal ?? 0)),
+        itemTotalText: serverItemTotal ? formatPrice(Number(serverItemTotal)) : undefined,
+        tipText: serverTip > 0 ? formatPrice(serverTip) : undefined,
+        addressText: result.delivery_address || `${payload.address}, ${payload.city} - ${payload.pincode}`,
+        etaText: result.eta || 'Within 30-45 mins',
+        stepLabel: result.step_info?.stage_title || 'Stage 1 of 6 • Order Received',
+        paymentStatus: 'Cash on Delivery (Pay on Delivery)',
+        discountLine,
+        noteLine:
+          typeof result.message === 'string' && result.message.trim()
+            ? result.message.trim()
+            : undefined,
+      });
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : 'Network error. Please try again.';
-      Alert.alert('Checkout failed', errorMessage);
+      showDialog({
+        title: 'Checkout Failed',
+        message: errorMessage,
+        tone: 'error',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -630,7 +701,7 @@ export function GlobalCartOverlay() {
             <View style={styles.modalTitleRow}>
               <Text style={styles.modalTitle}>Your Cart</Text>
               {cartLoading && cartLoaded ? (
-                <ActivityIndicator size="small" color="#D63384" />
+                <ActivityIndicator size="small" color="#F97316" />
               ) : null}
             </View>
             <Pressable onPress={closeCart}>
@@ -650,7 +721,7 @@ export function GlobalCartOverlay() {
           ) : null}
 
           {!cartLoaded || (cartLoading && cart.length === 0) ? (
-            <ActivityIndicator size="large" color="#D63384" style={styles.modalLoader} />
+            <ActivityIndicator size="large" color="#F97316" style={styles.modalLoader} />
           ) : cart.length === 0 ? (
             <View style={styles.emptyCart}>
               <Text style={styles.emptyCartEmoji}>🛒</Text>
@@ -658,7 +729,7 @@ export function GlobalCartOverlay() {
                 {cartError ? 'Could not load cart' : 'Your cart is empty'}
               </Text>
               <Text style={styles.emptyCartText}>
-                {cartError || 'Products add karo aur shopping continue karo.'}
+                {cartError || 'Add products to your cart and continue shopping.'}
               </Text>
               {cartError ? (
                 <Pressable style={styles.retryButton} onPress={() => void refreshCart()}>
@@ -800,7 +871,7 @@ export function GlobalCartOverlay() {
 
               {addressesLoading ? (
                 <View style={styles.addressLoading}>
-                  <ActivityIndicator size="small" color="#D63384" />
+                  <ActivityIndicator size="small" color="#F97316" />
                   <Text style={styles.addressLoadingText}>
                     Loading saved addresses...
                   </Text>
@@ -855,8 +926,8 @@ export function GlobalCartOverlay() {
                 <View style={styles.noSavedAddress}>
                   <Text style={styles.noSavedAddressText}>
                     {addressesAuthRequired
-                      ? 'Guest checkout ke liye neeche location pin select karein aur details fill karein.'
-                      : 'Abhi koi saved address nahi hai. Aap neeche location pin select karke details enter kar sakte hain.'}
+                      ? 'Select a delivery location pin below and fill in your details for guest checkout.'
+                      : 'No saved addresses yet. Select a delivery location pin below and enter your details.'}
                   </Text>
 
                   {!addressesAuthRequired ? (
@@ -894,16 +965,34 @@ export function GlobalCartOverlay() {
                 </Pressable>
               </View>
 
-              <Text style={styles.fieldLabel}>Full name *</Text>
+              <Text style={styles.fieldLabel}>Address Type</Text>
+              <View style={styles.chipRow}>
+                {(['House', 'Office', 'Other'] as const).map((t) => {
+                  const active = form.address_label === t;
+                  return (
+                    <Pressable
+                      key={t}
+                      style={[styles.typeChip, active && styles.typeChipActive]}
+                      onPress={() => updateForm('address_label', t)}
+                    >
+                      <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>
+                        {t === 'House' ? '🏠 House' : t === 'Office' ? '🏢 Office' : '📍 Other'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.fieldLabel}>Receiver Full Name *</Text>
               <TextInput
                 style={styles.fieldInput}
                 value={form.full_name}
                 onChangeText={(value) => updateForm('full_name', value)}
-                placeholder="Customer name"
+                placeholder="Receiver's full name"
                 maxLength={100}
               />
 
-              <Text style={styles.fieldLabel}>Phone number *</Text>
+              <Text style={styles.fieldLabel}>10-Digit Mobile Number *</Text>
               <TextInput
                 style={styles.fieldInput}
                 value={form.phone}
@@ -915,24 +1004,82 @@ export function GlobalCartOverlay() {
                 maxLength={10}
               />
 
-              <Text style={styles.fieldLabel}>Delivery address *</Text>
+              <View style={styles.rowTwoCol}>
+                <View style={styles.halfField}>
+                  <Text style={styles.fieldLabel}>House / Flat No. *</Text>
+                  <TextInput
+                    style={styles.fieldInput}
+                    value={form.house_flat_number}
+                    onChangeText={(value) => updateForm('house_flat_number', value)}
+                    placeholder="e.g. 117/426 O Block"
+                    maxLength={120}
+                  />
+                </View>
+                <View style={styles.halfField}>
+                  <Text style={styles.fieldLabel}>Floor Number</Text>
+                  <TextInput
+                    style={styles.fieldInput}
+                    value={form.floor_number}
+                    onChangeText={(value) => updateForm('floor_number', value)}
+                    placeholder="e.g. 1st Floor"
+                    maxLength={60}
+                  />
+                </View>
+              </View>
+
+              <Text style={styles.fieldLabel}>Building / Street (Recommended)</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={form.building_street}
+                onChangeText={(value) => updateForm('building_street', value)}
+                placeholder="Apartment, street, or landmark"
+                maxLength={180}
+              />
+
+              <Text style={styles.fieldLabel}>Area / Locality *</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={form.area_locality}
+                onChangeText={(value) => updateForm('area_locality', value)}
+                placeholder="e.g. Geeta Nagar, Kakadeo"
+                maxLength={180}
+              />
+
+              <Text style={styles.fieldLabel}>Full Address Summary *</Text>
               <TextInput
                 style={[styles.fieldInput, styles.addressInput]}
                 value={form.address}
                 onChangeText={(value) => updateForm('address', value)}
-                placeholder="House / flat, street, area, landmark"
+                placeholder="Auto-composed if left blank, or type full address"
                 multiline
                 maxLength={255}
               />
 
-              <Text style={styles.fieldLabel}>City *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.city}
-                onChangeText={(value) => updateForm('city', value)}
-                placeholder="City"
-                maxLength={100}
-              />
+              <View style={styles.rowTwoCol}>
+                <View style={styles.halfField}>
+                  <Text style={styles.fieldLabel}>City *</Text>
+                  <TextInput
+                    style={styles.fieldInput}
+                    value={form.city}
+                    onChangeText={(value) => updateForm('city', value)}
+                    placeholder="City"
+                    maxLength={100}
+                  />
+                </View>
+                <View style={styles.halfField}>
+                  <Text style={styles.fieldLabel}>Pincode *</Text>
+                  <TextInput
+                    style={styles.fieldInput}
+                    value={form.pincode}
+                    onChangeText={(value) =>
+                      updateForm('pincode', value.replace(/\D/g, '').slice(0, 6))
+                    }
+                    placeholder="6-digit pincode"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                  />
+                </View>
+              </View>
 
               <Text style={styles.fieldLabel}>State *</Text>
               <TextInput
@@ -943,43 +1090,179 @@ export function GlobalCartOverlay() {
                 maxLength={100}
               />
 
-              <Text style={styles.fieldLabel}>Pincode *</Text>
+              <Text style={styles.fieldLabel}>Delivery Instructions (Optional)</Text>
+              <View style={styles.chipRow}>
+                {INSTRUCTION_CHIPS.map((instr) => {
+                  const selected = form.delivery_instructions
+                    .toLowerCase()
+                    .includes(instr.toLowerCase());
+                  return (
+                    <Pressable
+                      key={instr}
+                      style={[styles.instrChip, selected && styles.instrChipActive]}
+                      onPress={() => {
+                        const existing = form.delivery_instructions
+                          .split(';')
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        const idx = existing.findIndex(
+                          (item) => item.toLowerCase() === instr.toLowerCase()
+                        );
+                        if (idx >= 0) existing.splice(idx, 1);
+                        else existing.push(instr);
+                        updateForm('delivery_instructions', existing.join('; ').slice(0, 250));
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.instrChipText,
+                          selected && styles.instrChipTextActive,
+                        ]}
+                      >
+                        {instr}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
               <TextInput
                 style={styles.fieldInput}
-                value={form.pincode}
-                onChangeText={(value) =>
-                  updateForm('pincode', value.replace(/\D/g, '').slice(0, 6))
-                }
-                placeholder="6-digit pincode"
-                keyboardType="number-pad"
-                maxLength={6}
+                value={form.delivery_instructions}
+                onChangeText={(value) => updateForm('delivery_instructions', value)}
+                placeholder="Any custom instructions for rider..."
+                maxLength={250}
               />
 
-              <Text style={styles.fieldLabel}>Payment method</Text>
+              {/* Optional Door / Building Photo */}
+              <View style={styles.doorPhotoCard}>
+                <View style={styles.doorPhotoHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.doorPhotoTitle}>📷 Door / Building Photo (Optional)</Text>
+                    <Text style={styles.doorPhotoSub}>
+                      Helps your rider find your doorstep faster. Auto-deleted after delivery.
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={styles.doorPhotoPickBtn}
+                    disabled={uploadingPhoto || submitting}
+                    onPress={() => void handlePickDoorPhoto()}
+                  >
+                    <Text style={styles.doorPhotoPickText}>
+                      {uploadingPhoto
+                        ? 'Uploading...'
+                        : buildingPhotoToken
+                          ? 'Change'
+                          : 'Upload'}
+                    </Text>
+                  </Pressable>
+                </View>
 
-              <Pressable
-                style={[
-                  styles.paymentOption,
-                  paymentMethod === 'COD' && styles.paymentOptionActive,
-                ]}
-                onPress={() => setPaymentMethod('COD')}
-              >
-                <Text style={styles.paymentOptionText}>
-                  {paymentMethod === 'COD' ? '◉' : '○'} Cash on Delivery
-                </Text>
-              </Pressable>
+                {buildingPhotoPreviewUrl ? (
+                  <View style={styles.doorPreviewRow}>
+                    <Image
+                      source={{ uri: buildingPhotoPreviewUrl }}
+                      style={styles.doorPreviewImg}
+                      contentFit="cover"
+                    />
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={styles.doorPreviewReady}>Photo attached for rider</Text>
+                      <Pressable onPress={() => void handleRemoveDoorPhoto()}>
+                        <Text style={styles.doorRemoveText}>Remove Photo</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
 
-              <Pressable
-                style={[
-                  styles.paymentOption,
-                  paymentMethod === 'UPI' && styles.paymentOptionActive,
-                ]}
-                onPress={() => setPaymentMethod('UPI')}
-              >
-                <Text style={styles.paymentOptionText}>
-                  {paymentMethod === 'UPI' ? '◉' : '○'} UPI / Razorpay (GPay, PhonePe, Paytm, Cards)
-                </Text>
-              </Pressable>
+              {/* Rider Tip Section */}
+              <View style={styles.tipCard}>
+                <View style={styles.tipHeaderRow}>
+                  <Text style={styles.tipTitle}>🙏 Tip Your Delivery Partner</Text>
+                  <Text style={styles.tipSubtitle}>100% goes to your rider</Text>
+                </View>
+                <View style={styles.chipRow}>
+                  {TIP_OPTIONS.map((amt) => {
+                    const active = !customTipSelected && riderTip === amt;
+                    return (
+                      <Pressable
+                        key={amt}
+                        style={[styles.tipChip, active && styles.tipChipActive]}
+                        onPress={() => {
+                          setCustomTipSelected(false);
+                          setRiderTip(amt);
+                        }}
+                      >
+                        <Text style={[styles.tipChipText, active && styles.tipChipTextActive]}>
+                          {amt === 0 ? 'No Tip' : `₹${amt}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  <Pressable
+                    style={[styles.tipChip, customTipSelected && styles.tipChipActive]}
+                    onPress={() => {
+                      setCustomTipSelected(true);
+                      const parsed = Number(customTipInput || 0);
+                      setRiderTip(
+                        Number.isFinite(parsed) && parsed >= 0 && parsed <= 500
+                          ? parsed
+                          : 0
+                      );
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.tipChipText,
+                        customTipSelected && styles.tipChipTextActive,
+                      ]}
+                    >
+                      Custom
+                    </Text>
+                  </Pressable>
+                </View>
+                {customTipSelected ? (
+                  <TextInput
+                    style={[styles.fieldInput, { marginTop: 8 }]}
+                    value={customTipInput}
+                    onChangeText={(val) => {
+                      const clean = val.replace(/[^0-9]/g, '');
+                      setCustomTipInput(clean);
+                      const n = Number(clean || 0);
+                      setRiderTip(n > 500 ? 500 : n);
+                    }}
+                    placeholder="Enter custom tip (max ₹500)"
+                    keyboardType="number-pad"
+                    maxLength={3}
+                  />
+                ) : null}
+              </View>
+
+              <Text style={styles.fieldLabel}>Payment Options</Text>
+
+              <View style={[styles.paymentOption, styles.paymentOptionActive]}>
+                <View style={styles.payRowBetween}>
+                  <Text style={styles.paymentOptionText}>
+                    ◉ 💵 Cash on Delivery (COD)
+                  </Text>
+                  <Text style={styles.payActiveBadge}>ACTIVE</Text>
+                </View>
+              </View>
+
+              {[
+                '📱 UPI (GPay / PhonePe / Paytm)',
+                '💳 Credit & Debit Cards',
+                '👛 Wallets & Netbanking',
+              ].map((label) => (
+                <View
+                  key={label}
+                  style={[styles.paymentOption, styles.paymentOptionDisabled]}
+                >
+                  <View style={styles.payRowBetween}>
+                    <Text style={styles.paymentOptionDisabledText}>○ {label}</Text>
+                    <Text style={styles.paySoonBadge}>Coming Soon</Text>
+                  </View>
+                </View>
+              ))}
 
               <View style={styles.couponBox}>
                 <Text style={styles.couponTitle}>🎟️ Have a Discount Coupon?</Text>
@@ -1059,8 +1342,18 @@ export function GlobalCartOverlay() {
 
               <View style={styles.checkoutSummaryBlock}>
                 <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Items subtotal</Text>
+                  <Text style={styles.summaryLabel}>Item Total</Text>
                   <Text style={styles.summaryValue}>{formatPrice(subtotal)}</Text>
+                </View>
+
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>GST &amp; Taxes</Text>
+                  <Text style={styles.summaryValue}>₹0.00</Text>
+                </View>
+
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Delivery Fee</Text>
+                  <Text style={styles.discountValue}>FREE (₹0.00)</Text>
                 </View>
 
                 {appliedCoupon && couponDiscountAmount > 0 ? (
@@ -1074,34 +1367,82 @@ export function GlobalCartOverlay() {
                   </View>
                 ) : null}
 
+                {riderTip > 0 ? (
+                  <View style={styles.summaryRow}>
+                    <Text style={styles.summaryLabel}>Rider Tip</Text>
+                    <Text style={styles.summaryValue}>{formatPrice(riderTip)}</Text>
+                  </View>
+                ) : null}
+
                 <View style={[styles.checkoutTotal, styles.checkoutTotalTight]}>
-                  <Text style={styles.summaryLabel}>Total Payable</Text>
-                  <Text style={styles.summaryTotal}>{formatPrice(cartFinalTotal)}</Text>
+                  <Text style={styles.summaryLabel}>Total Payable (COD)</Text>
+                  <Text style={styles.summaryTotal}>{formatPrice(payableTotalWithTip)}</Text>
                 </View>
               </View>
 
               <Pressable
                 style={[styles.primaryButton, submitting && styles.disabledButton]}
                 disabled={submitting}
-                onPress={() => void handleContinueCheckout()}
+                onPress={handleContinueCheckout}
               >
                 <Text style={styles.primaryButtonText}>
                   {submitting
-                    ? 'Please wait...'
-                    : paymentMethod === 'UPI'
-                    ? `Pay ${formatPrice(cartFinalTotal)} via Razorpay`
-                    : 'Place COD Order'}
+                    ? 'Placing Order...'
+                    : `Review & Place COD Order (${formatPrice(payableTotalWithTip)})`}
                 </Text>
               </Pressable>
 
               <Text style={styles.checkoutDisclaimer}>
-                {paymentMethod === 'UPI'
-                  ? 'Razorpay secure checkout khulega jahan aap GPay, PhonePe, Paytm, UPI ID ya Card se pay kar sakte hain. Server verification ke baad hi order confirm hoga.'
-                  : 'Order submit hone par server stock, delivery zone aur price verify karega.'}
+                Server verifies stock, delivery zone, coupon &amp; bill before confirming your COD order.
               </Text>
             </ScrollView>
           </KeyboardAvoidingView>
         </SafeAreaView>
+      </Modal>
+
+      <Modal
+        visible={confirmModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConfirmModalVisible(false)}
+      >
+        <View style={styles.confirmBackdrop}>
+          <View style={styles.confirmCard}>
+            <Text style={styles.confirmBadge}>CONFIRM DELIVERY DETAILS</Text>
+            <Text style={styles.confirmTitle}>
+              Delivering to {form.address_label}
+            </Text>
+            <Text style={styles.confirmAddrText}>
+              {composedCheckoutAddress()}, {form.city.trim()}, {form.state.trim()} - {form.pincode.trim()}
+            </Text>
+            <Text style={styles.confirmMeta}>
+              {form.full_name.trim()} • +91 {form.phone.replace(/\D/g, '')}
+            </Text>
+            {form.delivery_instructions.trim() ? (
+              <Text style={styles.confirmInstr}>
+                Instructions: {form.delivery_instructions.trim()}
+              </Text>
+            ) : null}
+            <View style={styles.confirmBillRow}>
+              <Text style={styles.summaryLabel}>To Pay (Cash on Delivery)</Text>
+              <Text style={styles.summaryTotal}>{formatPrice(payableTotalWithTip)}</Text>
+            </View>
+            <View style={styles.confirmActionsRow}>
+              <Pressable
+                style={styles.confirmEditBtn}
+                onPress={() => setConfirmModalVisible(false)}
+              >
+                <Text style={styles.confirmEditBtnText}>Edit Details</Text>
+              </Pressable>
+              <Pressable
+                style={styles.confirmPlaceBtn}
+                onPress={() => void executePlaceCodOrder()}
+              >
+                <Text style={styles.confirmPlaceBtnText}>Confirm &amp; Place</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
       </Modal>
 
       <LocationPickerModal
@@ -1126,6 +1467,27 @@ export function GlobalCartOverlay() {
           }
         }}
       />
+
+      <OrderSuccessModal
+        info={orderSuccessInfo}
+        onViewOrder={() => {
+          const idStr = orderSuccessInfo ? String(orderSuccessInfo.orderId) : '';
+          setOrderSuccessInfo(null);
+          if (idStr) {
+            router.push({
+              pathname: '/orders',
+              params: { orderId: idStr },
+            });
+          } else {
+            router.push('/orders');
+          }
+        }}
+        onContinueShopping={() => setOrderSuccessInfo(null)}
+      />
+
+      <BrandedDialogModal dialog={dialogState} onClose={closeDialog} />
+
+      <BrandedToast toast={toastState} onDismiss={dismissToast} />
     </>
   );
 }
@@ -1134,7 +1496,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   modalSafeArea: {
     flex: 1,
-    backgroundColor: '#FFF8FA',
+    backgroundColor: '#F8FAFC',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -1180,7 +1542,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   retryInlineText: {
-    color: '#A51655',
+    color: '#0F2544',
     fontWeight: '800',
     fontSize: 12.5,
   },
@@ -1210,14 +1572,14 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   retryButton: {
-    backgroundColor: '#FCE7F3',
+    backgroundColor: '#FFF7ED',
     borderRadius: 12,
     paddingHorizontal: 18,
     paddingVertical: 10,
     marginBottom: 12,
   },
   retryButtonText: {
-    color: '#A51655',
+    color: '#0F2544',
     fontWeight: '800',
   },
   cartList: {
@@ -1244,7 +1606,7 @@ const styles = StyleSheet.create({
   },
   cartItemVariant: {
     fontSize: 12,
-    color: '#A51655',
+    color: '#0F2544',
     fontWeight: '600',
     marginTop: 2,
   },
@@ -1268,16 +1630,16 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 9,
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     alignItems: 'center',
     justifyContent: 'center',
   },
   quantityButtonText: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#A51655',
+    color: '#0F2544',
   },
   quantityValue: {
     fontSize: 14,
@@ -1325,7 +1687,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   primaryButton: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 13,
     paddingVertical: 14,
     alignItems: 'center',
@@ -1373,7 +1735,7 @@ const styles = StyleSheet.create({
   manageAddressText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#D63384',
+    color: '#F97316',
   },
   addressLoading: {
     flexDirection: 'row',
@@ -1397,8 +1759,8 @@ const styles = StyleSheet.create({
     borderColor: '#E5E7EB',
   },
   savedAddressCardActive: {
-    borderColor: '#D63384',
-    backgroundColor: '#FFF5F9',
+    borderColor: '#F97316',
+    backgroundColor: '#F8FAFC',
   },
   savedAddressTop: {
     flexDirection: 'row',
@@ -1416,14 +1778,14 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
   },
   addressRadioActive: {
-    color: '#D63384',
+    color: '#F97316',
   },
   defaultAddressBadge: {
     alignSelf: 'flex-start',
     marginTop: 4,
     marginBottom: 4,
-    backgroundColor: '#FCE7F3',
-    color: '#A51655',
+    backgroundColor: '#FFF7ED',
+    color: '#0F2544',
     fontSize: 10,
     fontWeight: '800',
     paddingHorizontal: 8,
@@ -1457,12 +1819,12 @@ const styles = StyleSheet.create({
     marginTop: 8,
     fontSize: 13,
     fontWeight: '800',
-    color: '#D63384',
+    color: '#F97316',
   },
   checkoutPinBox: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 12,
     padding: 12,
     flexDirection: 'row',
@@ -1477,7 +1839,7 @@ const styles = StyleSheet.create({
   checkoutPinLabel: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#9D174D',
+    color: '#0F2544',
   },
   checkoutPinCoords: {
     fontSize: 11.5,
@@ -1485,7 +1847,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   checkoutPinBtn: {
-    backgroundColor: '#A51655',
+    backgroundColor: '#0F2544',
     borderRadius: 9,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -1525,8 +1887,8 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   paymentOptionActive: {
-    borderColor: '#D63384',
-    backgroundColor: '#FFF5F9',
+    borderColor: '#F97316',
+    backgroundColor: '#F8FAFC',
   },
   paymentOptionText: {
     fontSize: 14,
@@ -1536,29 +1898,29 @@ const styles = StyleSheet.create({
   couponBox: {
     marginTop: 18,
     padding: 13,
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderColor: '#F472B6',
+    borderColor: '#F97316',
     borderRadius: 13,
   },
   couponTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#A51655',
+    color: '#0F2544',
     marginBottom: 8,
   },
   welcomeCouponPill: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 9,
     paddingHorizontal: 10,
     paddingVertical: 7,
     marginBottom: 9,
   },
   welcomeCouponPillText: {
-    color: '#9D174D',
+    color: '#0F2544',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1574,7 +1936,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   couponApplyBtn: {
-    backgroundColor: '#A51655',
+    backgroundColor: '#0F2544',
     borderRadius: 11,
     paddingHorizontal: 16,
     paddingVertical: 14,
@@ -1624,7 +1986,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#FFF5F9',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -1649,5 +2011,293 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     lineHeight: 18,
     textAlign: 'center',
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  typeChip: {
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  typeChipActive: {
+    backgroundColor: '#0F2544',
+    borderColor: '#0F2544',
+  },
+  typeChipText: {
+    color: '#0F2544',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  typeChipTextActive: {
+    color: '#FFFFFF',
+  },
+  rowTwoCol: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  halfField: {
+    flex: 1,
+  },
+  instrChip: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  instrChipActive: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#F97316',
+  },
+  instrChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  instrChipTextActive: {
+    color: '#C2410C',
+    fontWeight: '800',
+  },
+  doorPhotoCard: {
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#FB923C',
+    backgroundColor: '#FFF7ED',
+  },
+  doorPhotoHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  doorPhotoTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F2544',
+  },
+  doorPhotoSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  doorPhotoPickBtn: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#F97316',
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  doorPhotoPickText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#EA580C',
+  },
+  doorPreviewRow: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  doorPreviewImg: {
+    width: 56,
+    height: 56,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+  },
+  doorPreviewReady: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  doorRemoveText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#DC2626',
+    textDecorationLine: 'underline',
+  },
+  tipCard: {
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+  },
+  tipHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  tipTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F2544',
+  },
+  tipSubtitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#EA580C',
+  },
+  tipChip: {
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  tipChipActive: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#F97316',
+  },
+  tipChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#0F2544',
+  },
+  tipChipTextActive: {
+    color: '#C2410C',
+  },
+  payRowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  paymentOptionDisabled: {
+    opacity: 0.6,
+    backgroundColor: '#F8FAFC',
+  },
+  paymentOptionDisabledText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  payActiveBadge: {
+    backgroundColor: '#16A34A',
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  paySoonBadge: {
+    backgroundColor: '#E2E8F0',
+    color: '#475569',
+    fontSize: 10,
+    fontWeight: '800',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  confirmBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 37, 68, 0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 18,
+  },
+  confirmCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
+  },
+  confirmBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFF7ED',
+    color: '#EA580C',
+    fontSize: 10.5,
+    fontWeight: '800',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    marginBottom: 8,
+    overflow: 'hidden',
+  },
+  confirmTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#0F2544',
+    marginBottom: 8,
+  },
+  confirmAddrText: {
+    fontSize: 13,
+    color: '#1E293B',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 10,
+    lineHeight: 19,
+  },
+  confirmMeta: {
+    marginTop: 8,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F2544',
+  },
+  confirmInstr: {
+    marginTop: 6,
+    fontSize: 12,
+    color: '#C2410C',
+    backgroundColor: '#FFF7ED',
+    borderRadius: 8,
+    padding: 7,
+  },
+  confirmBillRow: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  confirmActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 16,
+  },
+  confirmEditBtn: {
+    flex: 1,
+    borderWidth: 1.5,
+    borderColor: '#0F2544',
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  confirmEditBtnText: {
+    color: '#0F2544',
+    fontWeight: '800',
+    fontSize: 13.5,
+  },
+  confirmPlaceBtn: {
+    flex: 1.3,
+    backgroundColor: '#F97316',
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  confirmPlaceBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '900',
+    fontSize: 13.5,
   },
 });

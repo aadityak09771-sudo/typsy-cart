@@ -15,9 +15,14 @@ urlpatterns = [
     path("cart/", views.cart_view, name="cart"),
     path("wishlist/", views.wishlist_view, name="wishlist"),
 
-    # Product Details
+    # Product Details & Live Stock
     path("product/<int:pk>/", views.product_detail, name="product_detail"),
     path("products/<int:pk>/", views.product_detail, name="product_detail_plural"),
+    path("api/product/<int:pk>/stock/", views.product_stock_api, name="product_stock_api"),
+
+    # Google Branding & PWA Manifest
+    path("favicon.ico", views.favicon_ico, name="favicon_ico"),
+    path("site.webmanifest", views.site_webmanifest, name="site_webmanifest"),
 
     # Customer Support & Legal Pages
     path("help-center/", views.help_center, name="help_center"),

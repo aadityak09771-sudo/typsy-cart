@@ -672,3 +672,92 @@ class StaffPortalSecurityAndRoleTests(TestCase):
         # 4. Bulk ZIP Import endpoint renders cleanly
         zip_get = web.get(reverse("staff_portal:product_import_zip"))
         self.assertEqual(zip_get.status_code, 200)
+
+
+class MultiPickerQueueAndShiftTests(TestCase):
+    """Tests for multi-picker claim locking, shift availability, auto-assignment, and responsive login UI."""
+
+    def setUp(self):
+        cache.clear()
+        self.picker1_user = User.objects.create_user(username="picker_one", password="PickerPass!123")
+        self.picker1 = StaffProfile.objects.create(
+            user=self.picker1_user,
+            full_name="Ankit Picker",
+            phone="9876501111",
+            role="packer",
+            is_active=True,
+            can_pack_orders=True,
+        )
+        self.picker2_user = User.objects.create_user(username="picker_two", password="PickerPass!123")
+        self.picker2 = StaffProfile.objects.create(
+            user=self.picker2_user,
+            full_name="Sonia Picker",
+            phone="9876502222",
+            role="packer",
+            is_active=True,
+            can_pack_orders=True,
+        )
+        self.order = Order.objects.create(
+            full_name="Karan Mehta",
+            phone="9876001122",
+            address="21 Mall Road, Kanpur",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208001",
+            total_amount=Decimal("240.00"),
+            payment_method="COD",
+            status="Pending",
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_staff_login_renders_real_tipsycart_logo(self):
+        res = self.client.get(reverse("staff_portal:login"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "tipsycart-logo.png")
+
+    def test_multi_picker_claim_lock_release_and_packed_pin(self):
+        p1_c = Client()
+        p1_c.force_login(self.picker1_user)
+        p2_c = Client()
+        p2_c.force_login(self.picker2_user)
+
+        # Picker 1 claims order -> transitions to Processing & locks
+        res1 = p1_c.post(reverse("staff_portal:packing_claim", args=[self.order.id]))
+        self.assertEqual(res1.status_code, 302)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, "Processing")
+
+        # Picker 2 cannot steal claimed order
+        p2_c.post(reverse("staff_portal:packing_claim", args=[self.order.id]))
+        q2 = p2_c.get(reverse("staff_portal:packing_queue"))
+        self.assertContains(q2, "Packing by Ankit Picker")
+
+        # Picker 1 releases -> Picker 2 claims and marks Packed
+        p1_c.post(reverse("staff_portal:packing_release", args=[self.order.id]))
+        p2_c.post(reverse("staff_portal:packing_claim", args=[self.order.id]))
+        p2_c.post(reverse("staff_portal:packing_status", args=[self.order.id]), {"status": "Packed"})
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, "Packed")
+        packed_page = p2_c.get(reverse("staff_portal:packing_queue"))
+        self.assertContains(packed_page, "Pickup PIN:")
+
+    def test_auto_assign_free_picker_prefers_available_picker(self):
+        from orders.models import PortalNotification
+        from staff_portal.services import auto_assign_free_picker, set_picker_shift_status
+
+        set_picker_shift_status(self.picker1, "busy")
+        set_picker_shift_status(self.picker2, "available")
+
+        assigned = auto_assign_free_picker(self.order)
+        self.assertIsNotNone(assigned)
+        self.assertEqual(assigned.pk, self.picker2.pk)
+        self.assertTrue(
+            PortalNotification.objects.filter(
+                recipient=self.picker2_user,
+                role="staff",
+                event_type="staff_packing_assigned",
+                order=self.order,
+            ).exists()
+        )

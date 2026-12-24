@@ -127,7 +127,13 @@ class StaffProductsAPIView(APIView):
         return [perm() for perm in staff_api_permissions("can_view_products", "can_manage_inventory")]
 
     def get(self, request):
-        products = Product.objects.select_related("category_ref", "subcategory_ref", "vendor__shop").order_by("-created_at")[:100]
+        from products.services.admin_search import normalize_admin_search_query, search_products_queryset
+
+        q = normalize_admin_search_query(request.GET.get("q", ""))
+        qs = Product.objects.select_related("category_ref", "subcategory_ref", "vendor__shop").order_by("-created_at")
+        if q:
+            qs = search_products_queryset(qs, q)
+        products = qs[:100]
         return Response({
             "success": True,
             "products": [serialize_staff_product(p) for p in products],

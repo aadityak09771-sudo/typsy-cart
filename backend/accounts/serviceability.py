@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
+import re
 
 from accounts.models import validate_lat_lng_pair
 from delivery.tracking_service import haversine_km
@@ -9,6 +10,9 @@ KANPUR_RESTRICTION_MESSAGE = (
 )
 MISSING_COORDINATES_MESSAGE = (
     "Please pin your delivery location on the map or share GPS so we can verify 10 km Kanpur delivery eligibility."
+)
+MANUAL_PIN_REQUIRED_MESSAGE = (
+    "Please enter a valid 6-digit Kanpur PIN code (e.g. 208025) when GPS coordinates are unavailable."
 )
 
 
@@ -71,3 +75,26 @@ def validate_delivery_coordinates(latitude, longitude):
         return False, KANPUR_RESTRICTION_MESSAGE, rounded_km
 
     return True, "", rounded_km
+
+
+def validate_manual_delivery_location(city, pincode, latitude=None, longitude=None):
+    """
+    Validate delivery serviceability using exact 10 km coordinate geofencing when
+    coordinates are provided, or allow explicit manual Kanpur city + 6-digit 208xxx
+    PIN code entry when GPS coordinates are unavailable (without fabricating coordinates).
+    Returns `(is_eligible: bool, error_message: str, distance_km: float | None)`.
+    """
+    has_coords = latitude not in (None, "") or longitude not in (None, "")
+    if has_coords:
+        return validate_delivery_coordinates(latitude, longitude)
+
+    if not is_delivery_restriction_active():
+        return True, "", None
+
+    clean_city = str(city or "").strip().lower()
+    clean_pin = re.sub(r"\D", "", str(pincode or ""))
+    if not clean_pin or len(clean_pin) != 6:
+        return False, MANUAL_PIN_REQUIRED_MESSAGE, None
+    if "kanpur" not in clean_city or not clean_pin.startswith("208"):
+        return False, KANPUR_RESTRICTION_MESSAGE, None
+    return True, "", None

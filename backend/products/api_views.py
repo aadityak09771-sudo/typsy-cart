@@ -34,7 +34,10 @@ class AdminProductSubmissionsListAPIView(APIView):
     permission_classes = [IsAuthorizedAdminUser]
 
     def get(self, request):
+        from products.services.admin_search import normalize_admin_search_query, search_products_queryset
+
         status_filter = str(request.GET.get("approval_status") or "").strip().lower()
+        q = normalize_admin_search_query(request.GET.get("q", ""))
         qs = (
             Product.objects.select_related(
                 "category_ref",
@@ -49,6 +52,8 @@ class AdminProductSubmissionsListAPIView(APIView):
             qs = qs.filter(approval_status=status_filter)
         elif str(request.GET.get("only_submissions", "")).lower() in ("1", "true"):
             qs = qs.filter(approval_status__in=("pending", "rejected"))
+        if q:
+            qs = search_products_queryset(qs, q)
 
         return Response({
             "success": True,

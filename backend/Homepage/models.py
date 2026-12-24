@@ -7,7 +7,7 @@ class StoreSetting(models.Model):
     store_name = models.CharField(max_length=150, default="TipsyCart")
     tagline = models.CharField(max_length=200, default="Care • Comfort • Confidence")
     contact_email = models.EmailField(default="support@tipsycart.in")
-    contact_phone = models.CharField(max_length=20, default="+91 98765 43210")
+    contact_phone = models.CharField(max_length=20, default="+91 91518 55005")
     store_address = models.TextField(default="Kanpur, Uttar Pradesh, India - 208001")
     instagram_url = models.URLField(blank=True, default="https://www.instagram.com/tipsycart7/")
     facebook_url = models.URLField(blank=True, default="")
@@ -39,6 +39,38 @@ class StoreSetting(models.Model):
         null=True,
         help_text="Custom deal expiry date & time (used when Fixed End Date & Time is selected)"
     )
+
+    # Dedicated Mobile Welcome Card & Section Controls (independent of desktop hero banner)
+    mobile_welcome_badge = models.CharField(max_length=80, blank=True, default="KANPUR'S HYPERLOCAL STORE")
+    mobile_welcome_title = models.CharField(max_length=120, default="Welcome to TipsyCart")
+    mobile_welcome_subtitle = models.CharField(max_length=240, default="Everything you need delivered with ease.")
+    mobile_welcome_cta_text = models.CharField(max_length=50, blank=True, default="Shop Now")
+    mobile_welcome_cta_link = models.CharField(max_length=200, blank=True, default="/categories/")
+    mobile_welcome_image = models.ImageField(upload_to="banners/mobile_welcome/", max_length=500, blank=True, null=True)
+    mobile_welcome_image_url = models.CharField(max_length=500, blank=True, default="")
+    mobile_welcome_bg_color = models.CharField(max_length=32, default="#0F2544")
+    mobile_welcome_accent_color = models.CharField(max_length=32, default="#F59E0B")
+
+    show_mobile_welcome_card = models.BooleanField(default=True)
+    show_mobile_shop_by_category = models.BooleanField(default=True)
+    show_mobile_todays_deals = models.BooleanField(default=True)
+    show_mobile_promo_cards = models.BooleanField(default=True)
+    show_mobile_all_categories = models.BooleanField(default=True)
+    show_mobile_explore_categories = models.BooleanField(default=True)
+    show_mobile_category_sections = models.BooleanField(default=True)
+    mobile_section_order = models.CharField(
+        max_length=255,
+        default="welcome,shop_by_category,todays_deals,promo_cards,all_categories,explore_categories,category_sections",
+        help_text="Comma-separated section keys controlling mobile homepage order.",
+    )
+
+    def get_mobile_welcome_image_url(self):
+        if self.mobile_welcome_image:
+            try:
+                return self.mobile_welcome_image.url
+            except Exception:
+                pass
+        return (self.mobile_welcome_image_url or "").strip()
 
     class Meta:
         verbose_name = "Store Settings"

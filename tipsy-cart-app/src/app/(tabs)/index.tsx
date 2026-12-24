@@ -1,27 +1,36 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Image as ExpoImage } from "expo-image";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
-  ActivityIndicator,
+  BackHandler,
   FlatList,
-  Image,
+  Keyboard,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useStore } from "@/context/store-context";
 import { HomepageSections } from "@/components/homepage-sections";
+import { ProductCardGallery } from "@/components/product-card-gallery";
 import { StoreHeader } from "@/components/store-header";
+import { getStoredUser } from "@/services/auth-storage";
+import { getCategoryVectorIcon } from "@/utils/category-icons";
 import {
   CatalogProduct,
   fetchSearchSuggestions,
   formatINR,
-  resolveMediaUrl,
+  getProductGalleryImages,
+  normalizeCatalogLabel,
+  optimizeThumbnailUrl,
   searchProducts,
   SearchResponse,
   SearchSuggestionsResponse,
@@ -39,6 +48,8 @@ function formatPrice(price: number) {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const galleryCardWidth = Math.max(120, Math.floor((screenWidth - 28 - 10) / 2 - 20));
   const router = useRouter();
   const params = useLocalSearchParams<{
     categorySlug?: string;
@@ -63,11 +74,29 @@ export default function HomeScreen() {
     cartLoaded,
     refreshCart,
     addToCart,
+    changeQuantity,
     getProductInCartQty,
     wishlistTogglingIds,
     isWishlisted,
     toggleWishlist,
   } = useStore();
+
+  const [welcomeName, setWelcomeName] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void getStoredUser().then((u) => {
+      if (active && u) {
+        const first =
+          u.first_name?.trim().split(/\s+/)[0] ||
+          u.username?.trim().split(/\s+/)[0] ||
+          null;
+        setWelcomeName(first);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [search, setSearch] = useState("");
   const [selectedCategorySlug, setSelectedCategorySlug] = useState("all");
@@ -118,12 +147,33 @@ export default function HomeScreen() {
       return null;
     }
     const key = selectedCategorySlug.toLowerCase();
+    const normKey = normalizeCatalogLabel(selectedCategorySlug);
     return (
       categories.find(
-        (c) => c.slug.toLowerCase() === key || c.name.toLowerCase() === key
+        (c) =>
+          c.slug.toLowerCase() === key ||
+          c.name.toLowerCase() === key ||
+          normalizeCatalogLabel(c.name) === normKey
       ) ?? null
     );
   }, [categories, selectedCategorySlug]);
+
+  const selectedSubcategoryObj = useMemo(() => {
+    const raw = selectedSubcategory.trim();
+    if (!raw || !selectedCategoryObj) {
+      return null;
+    }
+    const key = raw.toLowerCase();
+    const normKey = normalizeCatalogLabel(raw);
+    return (
+      selectedCategoryObj.subcategories.find(
+        (sub) =>
+          sub.slug.toLowerCase() === key ||
+          sub.name.toLowerCase() === key ||
+          normalizeCatalogLabel(sub.name) === normKey
+      ) ?? null
+    );
+  }, [selectedCategoryObj, selectedSubcategory]);
 
   const trimmedSearch = search.trim();
   const paginationFilterKey = `${trimmedSearch}|${selectedCategorySlug}|${selectedSubcategory}|${sortMode}|${maxPriceFilter ?? ""}`;
@@ -205,20 +255,36 @@ export default function HomeScreen() {
             product.category_id === selectedCategoryObj.id ||
             product.category_slug.toLowerCase() ===
               selectedCategoryObj.slug.toLowerCase() ||
-            product.category.trim().toLowerCase() ===
-              selectedCategoryObj.name.trim().toLowerCase();
+            normalizeCatalogLabel(product.category) ===
+              normalizeCatalogLabel(selectedCategoryObj.name);
         } else {
           const target = selectedCategorySlug.toLowerCase();
+          const normTarget = normalizeCatalogLabel(selectedCategorySlug);
           matchesCategory =
             product.category_slug.toLowerCase() === target ||
-            product.category.trim().toLowerCase() === target;
+            normalizeCatalogLabel(product.category) === normTarget;
         }
       }
 
-      const matchesSubcategory =
-        !selectedSubcategory ||
-        product.subcategory.trim().toLowerCase() ===
-          selectedSubcategory.trim().toLowerCase();
+      let matchesSubcategory = true;
+      if (selectedSubcategory.trim()) {
+        if (selectedSubcategoryObj) {
+          matchesSubcategory =
+            product.subcategory_id === selectedSubcategoryObj.id ||
+            (Boolean(product.subcategory_slug) &&
+              product.subcategory_slug.toLowerCase() ===
+                selectedSubcategoryObj.slug.toLowerCase()) ||
+            normalizeCatalogLabel(product.subcategory) ===
+              normalizeCatalogLabel(selectedSubcategoryObj.name);
+        } else {
+          const subKey = selectedSubcategory.trim().toLowerCase();
+          const normSub = normalizeCatalogLabel(selectedSubcategory);
+          matchesSubcategory =
+            (Boolean(product.subcategory_slug) &&
+              product.subcategory_slug.toLowerCase() === subKey) ||
+            normalizeCatalogLabel(product.subcategory) === normSub;
+        }
+      }
 
       const matchesMaxPrice =
         maxPriceFilter === null || product.price <= maxPriceFilter;
@@ -253,6 +319,7 @@ export default function HomeScreen() {
     selectedCategorySlug,
     selectedCategoryObj,
     selectedSubcategory,
+    selectedSubcategoryObj,
     maxPriceFilter,
     sortMode,
   ]);
@@ -267,7 +334,53 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       void refreshCart(undefined, { throttleMs: 3000 });
+      void getStoredUser().then((u) => {
+        if (!u) {
+          setWelcomeName(null);
+          return;
+        }
+        const first =
+          u.first_name?.trim().split(/\s+/)[0] ||
+          u.username?.trim().split(/\s+/)[0] ||
+          null;
+        setWelcomeName(first);
+      });
     }, [refreshCart])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (selectedSubcategory) {
+          setSelectedSubcategory("");
+          return true;
+        }
+        if (selectedCategorySlug !== "all") {
+          setSelectedCategorySlug("all");
+          return true;
+        }
+        if (
+          trimmedSearch.length > 0 ||
+          sortMode !== "default" ||
+          maxPriceFilter !== null
+        ) {
+          setSelectedCategorySlug("all");
+          setSelectedSubcategory("");
+          setSortMode("default");
+          setMaxPriceFilter(null);
+          setSearch("");
+          return true;
+        }
+        return false;
+      });
+      return () => sub.remove();
+    }, [
+      selectedSubcategory,
+      selectedCategorySlug,
+      trimmedSearch,
+      sortMode,
+      maxPriceFilter,
+    ])
   );
 
   async function handleRefresh() {
@@ -378,7 +491,8 @@ export default function HomeScreen() {
     setSearch(parsed.searchQuery || "");
   }
 
-  function openProductDetail(item: CatalogProduct) {
+  const openProductDetail = useCallback((item: CatalogProduct) => {
+    Keyboard.dismiss();
     router.push({
       pathname: "/product/[id]",
       params: {
@@ -386,13 +500,47 @@ export default function HomeScreen() {
         ...(trimmedSearch ? { q: trimmedSearch } : {}),
       },
     });
-  }
+  }, [router, trimmedSearch]);
 
-  function renderProduct({ item }: { item: CatalogProduct }) {
+  const handleViewAllCategories = useCallback(() => {
+    router.push("/(tabs)/explore");
+  }, [router]);
+
+  const handleViewDeals = useCallback(() => {
+    router.push("/(tabs)/deals");
+  }, [router]);
+
+  const handleOpenInfoRoute = useCallback(
+    (route: "/about" | "/contact" | "/faqs" | "/help" | "/track-order") => {
+      router.push(route);
+    },
+    [router]
+  );
+
+  const handleOpenDealProduct = useCallback(
+    (id: number, variantId?: number | null) => {
+      router.push({
+        pathname: "/product/[id]",
+        params: {
+          id: String(id),
+          ...(variantId != null ? { variantId: String(variantId) } : {}),
+        },
+      });
+    },
+    [router]
+  );
+
+  const handleRetryHomepage = useCallback(() => {
+    void refreshHomepage();
+  }, [refreshHomepage]);
+
+  const keyExtractorProduct = useCallback((item: CatalogProduct) => String(item.id), []);
+
+  const renderProduct = useCallback(({ item }: { item: CatalogProduct }) => {
     const qtyInCart = getProductInCartQty(item.id, null);
     const wishlisted = isWishlisted(item.id);
     const wishlistBusy = Boolean(wishlistTogglingIds[item.id]);
-    const imageUri = resolveMediaUrl(item.image_url);
+    const galleryImages = getProductGalleryImages(item);
     const showDiscount =
       item.original_price > item.price && item.discount_percentage > 0;
     const priceDisplay =
@@ -407,15 +555,13 @@ export default function HomeScreen() {
         onPress={() => openProductDetail(item)}
       >
         <View style={styles.productIcon}>
-          {imageUri ? (
-            <Image
-              source={{ uri: imageUri }}
-              style={styles.productImage}
-              resizeMode="contain"
-            />
-          ) : (
-            <Text style={styles.productEmoji}>🛍️</Text>
-          )}
+          <ProductCardGallery
+            images={galleryImages}
+            height={112}
+            width={galleryCardWidth}
+            fallbackIconSize={30}
+            onPress={() => openProductDetail(item)}
+          />
           {showDiscount ? (
             <View style={styles.cardDiscountBadge}>
               <Text style={styles.cardDiscountText}>
@@ -436,14 +582,11 @@ export default function HomeScreen() {
               void toggleWishlist(item, null);
             }}
           >
-            <Text
-              style={[
-                styles.cardWishlistIcon,
-                wishlisted && styles.cardWishlistIconActive,
-              ]}
-            >
-              {wishlisted ? "♥" : "♡"}
-            </Text>
+            <Ionicons
+              name={wishlisted ? "heart" : "heart-outline"}
+              size={16}
+              color={wishlisted ? "#EF4444" : "#475569"}
+            />
           </Pressable>
         </View>
 
@@ -529,6 +672,30 @@ export default function HomeScreen() {
                 : "View Details"}
             </Text>
           </Pressable>
+        ) : qtyInCart > 0 ? (
+          <View style={styles.stepperRow}>
+            <Pressable
+              style={styles.stepperBtn}
+              disabled={!cartLoaded}
+              onPress={() => changeQuantity(item.id, null, -1)}
+              hitSlop={4}
+            >
+              <Ionicons name="remove" size={15} color="#FFFFFF" />
+            </Pressable>
+            <Text style={styles.stepperQtyText}>{qtyInCart}</Text>
+            <Pressable
+              style={[
+                styles.stepperBtn,
+                (!cartLoaded || !inStock || qtyInCart >= item.stock) &&
+                  styles.disabledButton,
+              ]}
+              disabled={!cartLoaded || !inStock || qtyInCart >= item.stock}
+              onPress={() => changeQuantity(item.id, null, 1)}
+              hitSlop={4}
+            >
+              <Ionicons name="add" size={15} color="#FFFFFF" />
+            </Pressable>
+          </View>
         ) : (
           <Pressable
             style={[
@@ -538,14 +705,15 @@ export default function HomeScreen() {
             disabled={!inStock || !cartLoaded}
             onPress={() => addToCart(item, null)}
           >
-            <Text style={styles.addButtonText}>
-              {qtyInCart > 0 ? `Add more (${qtyInCart})` : "Add to Cart 🛒"}
-            </Text>
+            <View style={styles.addBtnInner}>
+              <Ionicons name="cart-outline" size={14} color="#FFFFFF" />
+              <Text style={styles.addButtonText}>Add to Cart</Text>
+            </View>
           </Pressable>
         )}
       </Pressable>
     );
-  }
+  }, [addToCart, cartLoaded, changeQuantity, galleryCardWidth, getProductInCartQty, isWishlisted, openProductDetail, toggleWishlist, wishlistTogglingIds]);
 
   const isCatalogFiltered = Boolean(
     trimmedSearch ||
@@ -569,7 +737,7 @@ export default function HomeScreen() {
       <StoreHeader
         searchValue={search}
         onChangeSearch={setSearch}
-        onSubmitSearch={() => undefined}
+        onSubmitSearch={() => Keyboard.dismiss()}
         suggestions={suggestions}
         remoteSearch={remoteSearch}
         suggestionsLoading={suggestionsLoading || remoteSearchLoading}
@@ -594,14 +762,82 @@ export default function HomeScreen() {
         onPressLogo={resetAllFilters}
       />
 
+      {categories.length > 0 ? (
+        <View style={styles.topCategoryRailWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.categoryRow}
+          >
+            <Pressable
+              onPress={() => handleSelectCategory("all")}
+              style={[
+                styles.categoryChip,
+                selectedCategorySlug === "all" && styles.categoryChipActive,
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="apps"
+                size={15}
+                color={selectedCategorySlug === "all" ? "#FFFFFF" : "#0F2544"}
+              />
+              <Text
+                style={[
+                  styles.categoryText,
+                  selectedCategorySlug === "all" && styles.categoryTextActive,
+                ]}
+              >
+                All
+              </Text>
+            </Pressable>
+
+            {categories.map((cat) => {
+              const isActive =
+                selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase() ||
+                selectedCategorySlug.toLowerCase() === cat.name.toLowerCase();
+              const iconName = getCategoryVectorIcon(cat.slug || cat.name);
+              return (
+                <Pressable
+                  key={cat.id}
+                  onPress={() => handleSelectCategory(cat.slug)}
+                  style={[
+                    styles.categoryChip,
+                    isActive && styles.categoryChipActive,
+                  ]}
+                >
+                  <MaterialCommunityIcons
+                    name={iconName}
+                    size={15}
+                    color={isActive ? "#FFFFFF" : "#F97316"}
+                  />
+                  <Text
+                    style={[
+                      styles.categoryText,
+                      isActive && styles.categoryTextActive,
+                    ]}
+                  >
+                    {cat.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
       <FlatList
-        data={paginatedProducts}
-        keyExtractor={(item) => String(item.id)}
+        data={isCatalogFiltered ? paginatedProducts : []}
+        keyExtractor={keyExtractorProduct}
         renderItem={renderProduct}
         numColumns={2}
         columnWrapperStyle={styles.productRow}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === "android"}
         onEndReachedThreshold={0.4}
         onEndReached={() => {
           if (hasMoreProducts) {
@@ -618,8 +854,8 @@ export default function HomeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            colors={["#BE185D"]}
-            tintColor="#BE185D"
+            colors={["#0F2544", "#F97316"]}
+            tintColor="#0F2544"
           />
         }
         ListHeaderComponent={
@@ -629,33 +865,30 @@ export default function HomeScreen() {
                 homepage={homepage}
                 homepageLoading={homepageLoading}
                 homepageError={homepageError}
-                onRetryHomepage={() => void refreshHomepage()}
+                onRetryHomepage={handleRetryHomepage}
                 categories={categories}
                 categoriesLoading={categoriesLoading}
                 categoriesError={categoriesError}
                 selectedCategorySlug={selectedCategorySlug}
                 onSelectCategory={handleSelectCategory}
-                onViewAllCategories={() => router.push("/(tabs)/explore")}
+                onViewAllCategories={handleViewAllCategories}
+                onViewDeals={handleViewDeals}
                 onNavigateTarget={handleNavigateTarget}
-                onOpenInfoRoute={(route) => router.push(route)}
-                onOpenProduct={(id, variantId) =>
-                  router.push({
-                    pathname: "/product/[id]",
-                    params: {
-                      id: String(id),
-                      ...(variantId != null ? { variantId: String(variantId) } : {}),
-                    },
-                  })
-                }
+                onOpenInfoRoute={handleOpenInfoRoute}
+                onOpenProduct={handleOpenDealProduct}
                 onQuickAddDeal={(deal) =>
                   addToCart(buildCatalogAdapterFromDeal(deal), null)
                 }
                 onToggleDealWishlist={(deal) =>
                   void toggleWishlist(buildCatalogAdapterFromDeal(deal), null)
                 }
-                isWishlisted={(id) => isWishlisted(id)}
+                isWishlisted={isWishlisted}
                 wishlistTogglingIds={wishlistTogglingIds}
                 storeProducts={products}
+                getProductInCartQty={getProductInCartQty}
+                onChangeQuantity={changeQuantity}
+                cartLoaded={cartLoaded}
+                userName={welcomeName}
               />
             ) : null}
 
@@ -688,75 +921,12 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
-            {isCatalogFiltered ? (
-              <View>
-                <View style={styles.categoryHeaderRow}>
-                  <Text style={styles.sectionTitle}>Shop by category</Text>
-                  {categoriesLoading ? (
-                    <ActivityIndicator size="small" color="#BE185D" />
-                  ) : (
-                    <Pressable onPress={() => router.push("/(tabs)/explore")}>
-                      <Text style={styles.seeAllCatsLink}>See all ›</Text>
-                    </Pressable>
-                  )}
-                </View>
-
-                {categoriesError && categories.length === 0 ? (
-                  <View style={styles.catErrorBanner}>
-                    <Text style={styles.catErrorText}>{categoriesError}</Text>
-                    <Pressable onPress={() => void refreshCategories()}>
-                      <Text style={styles.catRetryText}>Retry</Text>
-                    </Pressable>
-                  </View>
-                ) : null}
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.categoryRow}
-                >
-                  <Pressable
-                    onPress={() => handleSelectCategory("all")}
-                    style={[
-                      styles.categoryChip,
-                      selectedCategorySlug === "all" && styles.categoryChipActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.categoryText,
-                        selectedCategorySlug === "all" && styles.categoryTextActive,
-                      ]}
-                    >
-                      All
-                    </Text>
-                  </Pressable>
-
-                  {categories.map((cat) => {
-                    const isActive =
-                      selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase() ||
-                      selectedCategorySlug.toLowerCase() === cat.name.toLowerCase();
-                    return (
-                      <Pressable
-                        key={cat.id}
-                        onPress={() => handleSelectCategory(cat.slug)}
-                        style={[
-                          styles.categoryChip,
-                          isActive && styles.categoryChipActive,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.categoryText,
-                            isActive && styles.categoryTextActive,
-                          ]}
-                        >
-                          {cat.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+            {categoriesError && categories.length === 0 ? (
+              <View style={styles.catErrorBanner}>
+                <Text style={styles.catErrorText}>{categoriesError}</Text>
+                <Pressable onPress={() => void refreshCategories()}>
+                  <Text style={styles.catRetryText}>Retry</Text>
+                </Pressable>
               </View>
             ) : null}
 
@@ -769,37 +939,79 @@ export default function HomeScreen() {
                 <Pressable
                   onPress={() => setSelectedSubcategory("")}
                   style={[
-                    styles.subcategoryChip,
-                    !selectedSubcategory && styles.subcategoryChipActive,
+                    styles.subcategoryCard,
+                    !selectedSubcategory && styles.subcategoryCardActive,
                   ]}
                 >
+                  <View style={styles.subcategoryCardImgBox}>
+                    {selectedCategoryObj.image_url ? (
+                      <ExpoImage
+                        source={{ uri: optimizeThumbnailUrl(selectedCategoryObj.image_url, 160) }}
+                        style={styles.subcategoryCardImg}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        recyclingKey={selectedCategoryObj.image_url}
+                      />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name={getCategoryVectorIcon(selectedCategoryObj.slug || selectedCategoryObj.name)}
+                        size={22}
+                        color="#0F2544"
+                      />
+                    )}
+                  </View>
                   <Text
                     style={[
-                      styles.subcategoryChipText,
-                      !selectedSubcategory && styles.subcategoryChipTextActive,
+                      styles.subcategoryCardText,
+                      !selectedSubcategory && styles.subcategoryCardTextActive,
                     ]}
+                    numberOfLines={2}
                   >
                     All {selectedCategoryObj.name}
                   </Text>
                 </Pressable>
 
                 {selectedCategoryObj.subcategories.map((sub) => {
-                  const activeSub =
-                    selectedSubcategory.toLowerCase() === sub.name.toLowerCase();
+                  const activeSub = selectedSubcategoryObj
+                    ? selectedSubcategoryObj.id === sub.id
+                    : selectedSubcategory.toLowerCase() === sub.name.toLowerCase() ||
+                      selectedSubcategory.toLowerCase() === sub.slug.toLowerCase();
+                  const subImgUri = optimizeThumbnailUrl(
+                    sub.image_url || selectedCategoryObj.image_url,
+                    160
+                  );
                   return (
                     <Pressable
                       key={sub.id}
                       onPress={() => setSelectedSubcategory(sub.name)}
                       style={[
-                        styles.subcategoryChip,
-                        activeSub && styles.subcategoryChipActive,
+                        styles.subcategoryCard,
+                        activeSub && styles.subcategoryCardActive,
                       ]}
                     >
+                      <View style={styles.subcategoryCardImgBox}>
+                        {subImgUri ? (
+                          <ExpoImage
+                            source={{ uri: subImgUri }}
+                            style={styles.subcategoryCardImg}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                            recyclingKey={subImgUri}
+                          />
+                        ) : (
+                          <MaterialCommunityIcons
+                            name={getCategoryVectorIcon(sub.slug || sub.name)}
+                            size={22}
+                            color="#0F2544"
+                          />
+                        )}
+                      </View>
                       <Text
                         style={[
-                          styles.subcategoryChipText,
-                          activeSub && styles.subcategoryChipTextActive,
+                          styles.subcategoryCardText,
+                          activeSub && styles.subcategoryCardTextActive,
                         ]}
+                        numberOfLines={2}
                       >
                         {sub.name}
                       </Text>
@@ -809,23 +1021,30 @@ export default function HomeScreen() {
               </ScrollView>
             ) : null}
 
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                {selectedSubcategory ||
-                  selectedCategoryObj?.name ||
-                  (trimmedSearch ? `Results for "${trimmedSearch}"` : "Our products")}
-              </Text>
-              <Text style={styles.productCount}>
-                {filteredProducts.length} items
-              </Text>
-            </View>
+            {isCatalogFiltered ? (
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>
+                  {selectedSubcategoryObj?.name ||
+                    selectedSubcategory ||
+                    selectedCategoryObj?.name ||
+                    (trimmedSearch ? `Results for "${trimmedSearch}"` : "Products")}
+                </Text>
+                <Text style={styles.productCount}>
+                  {filteredProducts.length} items
+                </Text>
+              </View>
+            ) : null}
 
             {productsLoading && products.length === 0 && !remoteSearch && (
-              <View style={styles.statusContainer}>
-                <ActivityIndicator size="large" color="#D63384" />
-                <Text style={styles.statusText}>
-                  Loading products...
-                </Text>
+              <View style={styles.skeletonGrid}>
+                {[0, 1, 2, 3].map((idx) => (
+                  <View key={idx} style={styles.skeletonProductCard}>
+                    <View style={styles.skeletonProductImage} />
+                    <View style={styles.skeletonLineShort} />
+                    <View style={styles.skeletonLineLong} />
+                    <View style={styles.skeletonButton} />
+                  </View>
+                ))}
               </View>
             )}
 
@@ -846,18 +1065,19 @@ export default function HomeScreen() {
               products.length === 0 &&
               !remoteSearch && (
                 <Text style={styles.emptyMessage}>
-                  Abhi koi product available nahi hai.
+                  No products are available right now.
                 </Text>
               )}
           </View>
         }
         ListEmptyComponent={
+          isCatalogFiltered &&
           !productsLoading &&
           (!productsError || remoteSearch !== null) &&
           (products.length > 0 || remoteSearch !== null) ? (
             <View style={styles.emptyFilterBox}>
               <Text style={styles.emptyMessage}>
-                Is search ya category mein product nahi mila.
+                No products matched this search or category.
               </Text>
               {(selectedCategorySlug !== "all" ||
                 selectedSubcategory ||
@@ -875,7 +1095,7 @@ export default function HomeScreen() {
           ) : undefined
         }
         ListFooterComponent={
-          hasMoreProducts ? (
+          isCatalogFiltered && hasMoreProducts ? (
             <Pressable
               style={styles.loadMoreBtn}
               onPress={() =>
@@ -904,12 +1124,12 @@ const styles = StyleSheet.create({
 
   safeArea: {
     flex: 1,
-    backgroundColor: "#FFFAFD",
+    backgroundColor: "#F8FAFC",
   },
 
   modalSafeArea: {
     flex: 1,
-    backgroundColor: "#FFF8FA",
+    backgroundColor: "#F8FAFC",
   },
 
   header: {
@@ -918,7 +1138,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 20,
     paddingVertical: 16,
-    backgroundColor: "#FFF8FA",
+    backgroundColor: "#F8FAFC",
     borderBottomWidth: 1,
     borderBottomColor: "#F1DFE8",
   },
@@ -926,18 +1146,18 @@ const styles = StyleSheet.create({
   brandName: {
     fontSize: 25,
     fontWeight: "900",
-    color: "#C21868",
+    color: "#0F2544",
     letterSpacing: 0.2,
   },
 
   brandTagline: {
     fontSize: 11,
-    color: "#806676",
+    color: "#64748B",
     marginTop: 3,
   },
 
   cartButton: {
-    backgroundColor: "#D63384",
+    backgroundColor: "#F97316",
     paddingVertical: 11,
     paddingHorizontal: 15,
     borderRadius: 15,
@@ -979,7 +1199,7 @@ const styles = StyleSheet.create({
 
   sectionSwitchCardActive: {
     backgroundColor: "#FCE4EF",
-    borderColor: "#D63384",
+    borderColor: "#F97316",
     borderWidth: 1.5,
   },
 
@@ -998,7 +1218,7 @@ const styles = StyleSheet.create({
   },
 
   sectionSwitchTitle: {
-    color: "#513347",
+    color: "#1E293B",
     fontWeight: "900",
     fontSize: 13,
   },
@@ -1040,7 +1260,7 @@ const styles = StyleSheet.create({
   },
 
   heroEyebrow: {
-    color: "#B51D65",
+    color: "#0F2544",
     fontSize: 10,
     fontWeight: "900",
     letterSpacing: 1.3,
@@ -1092,7 +1312,7 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     paddingHorizontal: 16,
     paddingVertical: 14,
-    color: "#351B2A",
+    color: "#0F2544",
     fontSize: 14,
     marginBottom: 21,
   },
@@ -1100,35 +1320,45 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: "900",
-    color: "#351B2A",
+    color: "#0F2544",
+  },
+
+  topCategoryRailWrap: {
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E2E8F0",
+    paddingVertical: 8,
   },
 
   categoryRow: {
-    paddingVertical: 14,
-    gap: 9,
+    paddingHorizontal: 14,
+    gap: 8,
   },
 
   categoryChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     borderWidth: 1,
-    borderColor: "#E8CBD9",
-    borderRadius: 22,
-    paddingHorizontal: 17,
-    paddingVertical: 10,
-    backgroundColor: "#FFFFFF",
+    borderColor: "#E2E8F0",
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    backgroundColor: "#F8FAFC",
   },
 
   categoryChipActive: {
-    backgroundColor: "#D63384",
-    borderColor: "#D63384",
+    backgroundColor: "#0F2544",
+    borderColor: "#0F2544",
   },
 
   groceryCategoryChipActive: {
-    backgroundColor: "#43894D",
-    borderColor: "#43894D",
+    backgroundColor: "#0F2544",
+    borderColor: "#0F2544",
   },
 
   categoryText: {
-    color: "#754B62",
+    color: "#0F2544",
     fontSize: 12,
     fontWeight: "700",
   },
@@ -1158,31 +1388,35 @@ const styles = StyleSheet.create({
   productCard: {
     width: "48.5%",
     backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 12,
-    marginBottom: 14,
+    borderRadius: 16,
+    padding: 10,
+    marginBottom: 12,
     borderWidth: 1,
-    borderColor: "#F0DFE8",
+    borderColor: "#E2E8F0",
+    shadowColor: "#0F2544",
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
 
   productIcon: {
     height: 112,
-    borderRadius: 15,
-    backgroundColor: "#FFF0F6",
+    borderRadius: 12,
+    backgroundColor: "#F8FAFC",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 11,
+    marginBottom: 9,
     overflow: "hidden",
   },
 
   groceryProductIcon: {
-    backgroundColor: "#F0F8ED",
+    backgroundColor: "#F0FDF4",
   },
 
   productImage: {
-    width: "100%",
-    height: "100%",
+    width: "92%",
+    height: "92%",
   },
 
   productEmoji: {
@@ -1190,38 +1424,40 @@ const styles = StyleSheet.create({
   },
 
   productCategory: {
-    color: "#C02770",
+    color: "#EA580C",
     fontSize: 10,
     fontWeight: "800",
     textTransform: "uppercase",
+    letterSpacing: 0.3,
   },
 
   productBrand: {
-    color: "#8A7782",
-    fontSize: 10,
-    marginTop: 4,
-    fontWeight: "700",
+    color: "#64748B",
+    fontSize: 10.5,
+    marginTop: 3,
+    fontWeight: "600",
   },
 
   productName: {
-    color: "#351B2A",
+    color: "#0F172A",
     fontWeight: "800",
-    fontSize: 14,
-    marginTop: 6,
+    fontSize: 13.5,
+    marginTop: 4,
     minHeight: 36,
+    lineHeight: 18,
   },
 
   productDescription: {
-    color: "#8A7782",
+    color: "#64748B",
     fontSize: 11,
     lineHeight: 15,
-    marginTop: 5,
+    marginTop: 4,
     minHeight: 30,
   },
 
   productPrice: {
-    color: "#BE185D",
-    fontSize: 16,
+    color: "#0F2544",
+    fontSize: 15.5,
     fontWeight: "900",
   },
 
@@ -1284,24 +1520,103 @@ const styles = StyleSheet.create({
   },
 
   stockText: {
-    color: "#9D174D",
+    color: "#0F2544",
     fontSize: 9.5,
     fontWeight: "700",
   },
 
   addButton: {
-    backgroundColor: "#BE185D",
-    borderRadius: 12,
-    paddingVertical: 11,
-    paddingHorizontal: 5,
+    backgroundColor: "#0F2544",
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
     alignItems: "center",
-    marginTop: 11,
+    justifyContent: "center",
+    marginTop: 10,
+  },
+
+  addBtnInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
   },
 
   addButtonText: {
     color: "#FFFFFF",
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "800",
+  },
+
+  stepperRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#0F2544",
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    marginTop: 10,
+  },
+
+  stepperBtn: {
+    width: 28,
+    height: 26,
+    borderRadius: 8,
+    backgroundColor: "#F97316",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  stepperQtyText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "900",
+  },
+
+  skeletonGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingVertical: 8,
+  },
+
+  skeletonProductCard: {
+    width: "48.5%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    padding: 10,
+    gap: 8,
+  },
+
+  skeletonProductImage: {
+    height: 112,
+    borderRadius: 12,
+    backgroundColor: "#E2E8F0",
+  },
+
+  skeletonLineShort: {
+    height: 11,
+    width: "55%",
+    borderRadius: 6,
+    backgroundColor: "#E2E8F0",
+  },
+
+  skeletonLineLong: {
+    height: 14,
+    width: "88%",
+    borderRadius: 6,
+    backgroundColor: "#E2E8F0",
+  },
+
+  skeletonButton: {
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: "#E2E8F0",
+    marginTop: 4,
   },
 
   disabledButton: {
@@ -1314,7 +1629,7 @@ const styles = StyleSheet.create({
   },
 
   statusText: {
-    color: "#806676",
+    color: "#64748B",
     marginTop: 10,
   },
 
@@ -1331,7 +1646,7 @@ const styles = StyleSheet.create({
   },
 
   retryButton: {
-    backgroundColor: "#D63384",
+    backgroundColor: "#F97316",
     alignSelf: "flex-start",
     paddingHorizontal: 18,
     paddingVertical: 10,
@@ -1345,7 +1660,7 @@ const styles = StyleSheet.create({
   },
 
   emptyMessage: {
-    color: "#806676",
+    color: "#64748B",
     textAlign: "center",
     padding: 25,
     lineHeight: 21,
@@ -1375,7 +1690,7 @@ const styles = StyleSheet.create({
     gap: 7,
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#F3DFE9",
+    borderColor: "#E2E8F0",
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 9,
@@ -1434,7 +1749,7 @@ const styles = StyleSheet.create({
   footerLinkPill: {
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#F3DFE9",
+    borderColor: "#E2E8F0",
     borderRadius: 999,
     paddingHorizontal: 11,
     paddingVertical: 6,
@@ -1443,17 +1758,17 @@ const styles = StyleSheet.create({
   footerLinkText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#9D174D",
+    color: "#0F2544",
   },
 
   footerTitle: {
     fontSize: 18,
     fontWeight: "900",
-    color: "#C21868",
+    color: "#0F2544",
   },
 
   footerText: {
-    color: "#806676",
+    color: "#64748B",
     marginTop: 6,
     fontSize: 12,
   },
@@ -1487,7 +1802,7 @@ const styles = StyleSheet.create({
   },
 
   modalTitle: {
-    color: "#351B2A",
+    color: "#0F2544",
     fontSize: 23,
     fontWeight: "900",
   },
@@ -1516,12 +1831,12 @@ const styles = StyleSheet.create({
   emptyCartTitle: {
     fontSize: 20,
     fontWeight: "900",
-    color: "#351B2A",
+    color: "#0F2544",
     marginTop: 15,
   },
 
   emptyCartText: {
-    color: "#806676",
+    color: "#64748B",
     textAlign: "center",
     marginTop: 8,
     marginBottom: 20,
@@ -1545,12 +1860,12 @@ const styles = StyleSheet.create({
 
   cartItemName: {
     fontSize: 15,
-    color: "#351B2A",
+    color: "#0F2544",
     fontWeight: "800",
   },
 
   cartItemPrice: {
-    color: "#8A7782",
+    color: "#64748B",
     marginTop: 4,
     fontSize: 12,
   },
@@ -1583,7 +1898,7 @@ const styles = StyleSheet.create({
   },
 
   quantityValue: {
-    color: "#351B2A",
+    color: "#0F2544",
     fontSize: 15,
     fontWeight: "800",
   },
@@ -1600,7 +1915,7 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
     borderTopWidth: 1,
     borderTopColor: "#F0E1E9",
-    backgroundColor: "#FFF8FA",
+    backgroundColor: "#F8FAFC",
   },
 
   summaryRow: {
@@ -1611,12 +1926,12 @@ const styles = StyleSheet.create({
   },
 
   summaryLabel: {
-    color: "#806676",
+    color: "#64748B",
     fontSize: 14,
   },
 
   summaryValue: {
-    color: "#351B2A",
+    color: "#0F2544",
     fontWeight: "800",
   },
 
@@ -1634,7 +1949,7 @@ const styles = StyleSheet.create({
   },
 
   primaryButton: {
-    backgroundColor: "#D63384",
+    backgroundColor: "#F97316",
     paddingVertical: 15,
     paddingHorizontal: 18,
     alignItems: "center",
@@ -1664,7 +1979,7 @@ const styles = StyleSheet.create({
   },
 
   checkoutIntro: {
-    color: "#806676",
+    color: "#64748B",
     lineHeight: 20,
     marginBottom: 16,
   },
@@ -1678,13 +1993,13 @@ const styles = StyleSheet.create({
   },
 
   savedAddressHeading: {
-    color: "#351B2A",
+    color: "#0F2544",
     fontSize: 16,
     fontWeight: "900",
   },
 
   manageAddressText: {
-    color: "#C21868",
+    color: "#0F2544",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -1697,7 +2012,7 @@ const styles = StyleSheet.create({
   },
 
   addressLoadingText: {
-    color: "#806676",
+    color: "#64748B",
     fontSize: 12,
   },
 
@@ -1709,13 +2024,13 @@ const styles = StyleSheet.create({
   savedAddressCard: {
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#E9D4E0",
+    borderColor: "#E2E8F0",
     borderRadius: 14,
     padding: 14,
   },
 
   savedAddressCardActive: {
-    borderColor: "#D63384",
+    borderColor: "#F97316",
     borderWidth: 2,
     backgroundColor: "#FFF4F8",
   },
@@ -1727,7 +2042,7 @@ const styles = StyleSheet.create({
   },
 
   savedAddressName: {
-    color: "#351B2A",
+    color: "#0F2544",
     fontWeight: "900",
     fontSize: 14,
     flex: 1,
@@ -1740,11 +2055,11 @@ const styles = StyleSheet.create({
   },
 
   addressRadioActive: {
-    color: "#D63384",
+    color: "#F97316",
   },
 
   defaultAddressBadge: {
-    color: "#B51D65",
+    color: "#0F2544",
     fontSize: 9,
     fontWeight: "900",
     marginTop: 5,
@@ -1752,40 +2067,40 @@ const styles = StyleSheet.create({
   },
 
   savedAddressDetails: {
-    color: "#806676",
+    color: "#64748B",
     fontSize: 12,
     lineHeight: 18,
     marginTop: 4,
   },
 
   savedAddressPhone: {
-    color: "#806676",
+    color: "#64748B",
     fontSize: 12,
     marginTop: 6,
   },
 
   noSavedAddress: {
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderRadius: 13,
     padding: 14,
     marginBottom: 12,
   },
 
   noSavedAddressText: {
-    color: "#806676",
+    color: "#64748B",
     fontSize: 12,
     lineHeight: 18,
   },
 
   addFirstAddressText: {
-    color: "#B51D65",
+    color: "#0F2544",
     fontSize: 12,
     fontWeight: "900",
     marginTop: 10,
   },
 
   fieldLabel: {
-    color: "#513347",
+    color: "#1E293B",
     fontSize: 13,
     fontWeight: "800",
     marginBottom: 7,
@@ -1795,11 +2110,11 @@ const styles = StyleSheet.create({
   fieldInput: {
     backgroundColor: "#FFFAFC",
     borderWidth: 1,
-    borderColor: "#E9D4E0",
+    borderColor: "#E2E8F0",
     borderRadius: 13,
     paddingHorizontal: 14,
     paddingVertical: 13,
-    color: "#351B2A",
+    color: "#0F2544",
     fontSize: 14,
   },
 
@@ -1811,19 +2126,19 @@ const styles = StyleSheet.create({
   paymentOption: {
     padding: 15,
     borderWidth: 1,
-    borderColor: "#E9D4E0",
+    borderColor: "#E2E8F0",
     borderRadius: 13,
     marginTop: 9,
     backgroundColor: "#FFFFFF",
   },
 
   paymentOptionActive: {
-    borderColor: "#D63384",
-    backgroundColor: "#FFF0F6",
+    borderColor: "#F97316",
+    backgroundColor: "#FFF7ED",
   },
 
   paymentOptionText: {
-    color: "#513347",
+    color: "#1E293B",
     fontWeight: "700",
   },
 
@@ -1852,16 +2167,16 @@ const styles = StyleSheet.create({
   },
 
   allCatsHeaderBtn: {
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderWidth: 1,
-    borderColor: "#F3C6D9",
+    borderColor: "#FED7AA",
     paddingHorizontal: 11,
     paddingVertical: 8,
     borderRadius: 999,
   },
 
   allCatsHeaderText: {
-    color: "#B51D65",
+    color: "#0F2544",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -1909,13 +2224,13 @@ const styles = StyleSheet.create({
 
   liveSuggestionMeta: {
     fontSize: 12,
-    color: "#806676",
+    color: "#64748B",
   },
 
   didYouMeanInline: {
     fontSize: 12.5,
     fontWeight: "800",
-    color: "#B51D65",
+    color: "#0F2544",
   },
 
   suggestionChipScroll: {
@@ -1923,9 +2238,9 @@ const styles = StyleSheet.create({
   },
 
   suggestionMiniChip: {
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderWidth: 1,
-    borderColor: "#F3C6D9",
+    borderColor: "#FED7AA",
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -1947,7 +2262,7 @@ const styles = StyleSheet.create({
   seeAllCatsLink: {
     fontSize: 13,
     fontWeight: "800",
-    color: "#B51D65",
+    color: "#0F2544",
   },
 
   catErrorBanner: {
@@ -1983,32 +2298,76 @@ const styles = StyleSheet.create({
   subcategoryChip: {
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#E9D4E0",
+    borderColor: "#E2E8F0",
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
 
   subcategoryChipActive: {
-    backgroundColor: "#351B2A",
-    borderColor: "#351B2A",
+    backgroundColor: "#F97316",
+    borderColor: "#F97316",
   },
 
   subcategoryChipText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#513347",
+    color: "#0F2544",
   },
 
   subcategoryChipTextActive: {
     color: "#FFFFFF",
   },
 
+  subcategoryCard: {
+    width: 82,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 14,
+    padding: 6,
+    alignItems: "center",
+    gap: 5,
+  },
+
+  subcategoryCardActive: {
+    borderColor: "#F97316",
+    backgroundColor: "#FFF7ED",
+  },
+
+  subcategoryCardImgBox: {
+    width: 52,
+    height: 52,
+    borderRadius: 10,
+    backgroundColor: "#F8FAFC",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+
+  subcategoryCardImg: {
+    width: "100%",
+    height: "100%",
+  },
+
+  subcategoryCardText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: "#0F2544",
+    textAlign: "center",
+    lineHeight: 13,
+  },
+
+  subcategoryCardTextActive: {
+    color: "#EA580C",
+    fontWeight: "800",
+  },
+
   cardDiscountBadge: {
     position: "absolute",
-    top: 8,
-    left: 8,
-    backgroundColor: "#DC2626",
+    top: 6,
+    left: 6,
+    backgroundColor: "#F97316",
     borderRadius: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
@@ -2040,7 +2399,7 @@ const styles = StyleSheet.create({
   },
 
   optionsButton: {
-    backgroundColor: "#9D174D",
+    backgroundColor: "#EA580C",
   },
 
   emptyFilterBox: {
@@ -2050,7 +2409,7 @@ const styles = StyleSheet.create({
   },
 
   resetFilterBtn: {
-    backgroundColor: "#D63384",
+    backgroundColor: "#0F2544",
     borderRadius: 999,
     paddingHorizontal: 18,
     paddingVertical: 9,
@@ -2065,16 +2424,16 @@ const styles = StyleSheet.create({
   loadMoreBtn: {
     marginTop: 8,
     marginBottom: 14,
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#0F2544",
     borderWidth: 1,
-    borderColor: "#F3C6D9",
-    borderRadius: 14,
+    borderColor: "#1E3A6D",
+    borderRadius: 12,
     paddingVertical: 12,
     alignItems: "center",
   },
 
   loadMoreBtnText: {
-    color: "#B51D65",
+    color: "#FFFFFF",
     fontSize: 13.5,
     fontWeight: "800",
   },
@@ -2082,29 +2441,29 @@ const styles = StyleSheet.create({
   cartItemVariant: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#B51D65",
+    color: "#0F2544",
     marginTop: 2,
   },
 
   wishlistHeaderBtn: {
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderWidth: 1,
-    borderColor: "#F3C6D9",
+    borderColor: "#FED7AA",
     paddingHorizontal: 11,
     paddingVertical: 8,
     borderRadius: 999,
   },
 
   wishlistHeaderText: {
-    color: "#D63384",
+    color: "#F97316",
     fontSize: 13,
     fontWeight: "900",
   },
 
   notifHeaderBtn: {
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderWidth: 1,
-    borderColor: "#F3C6D9",
+    borderColor: "#FED7AA",
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 999,
@@ -2122,7 +2481,7 @@ const styles = StyleSheet.create({
     minWidth: 17,
     height: 17,
     borderRadius: 9,
-    backgroundColor: "#D63384",
+    backgroundColor: "#F97316",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 4,
@@ -2149,8 +2508,8 @@ const styles = StyleSheet.create({
   },
 
   cardWishlistBtnActive: {
-    backgroundColor: "#FFF0F6",
-    borderColor: "#D63384",
+    backgroundColor: "#FFF7ED",
+    borderColor: "#F97316",
   },
 
   cardWishlistIcon: {
@@ -2160,16 +2519,16 @@ const styles = StyleSheet.create({
   },
 
   cardWishlistIconActive: {
-    color: "#D63384",
+    color: "#F97316",
   },
 
   activeFilterBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderWidth: 1,
-    borderColor: "#FBCFE8",
+    borderColor: "#FED7AA",
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -2184,7 +2543,7 @@ const styles = StyleSheet.create({
   },
 
   activeFilterChip: {
-    backgroundColor: "#BE185D",
+    backgroundColor: "#0F2544",
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -2197,7 +2556,7 @@ const styles = StyleSheet.create({
   },
 
   activeFilterClear: {
-    color: "#9D174D",
+    color: "#0F2544",
     fontSize: 12.5,
     fontWeight: "900",
     marginLeft: 10,
@@ -2209,7 +2568,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 20,
     paddingVertical: 10,
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderBottomWidth: 1,
     borderBottomColor: "#F3D1E2",
   },
@@ -2232,21 +2591,21 @@ const styles = StyleSheet.create({
   locationBarLabel: {
     fontSize: 9.5,
     fontWeight: "900",
-    color: "#9D174D",
+    color: "#0F2544",
     letterSpacing: 0.7,
   },
 
   locationBarValue: {
     fontSize: 13,
     fontWeight: "800",
-    color: "#351B2A",
+    color: "#0F2544",
     marginTop: 1,
   },
 
   locationBarAction: {
     fontSize: 12.5,
     fontWeight: "900",
-    color: "#C21868",
+    color: "#0F2544",
     marginLeft: 10,
   },
 
@@ -2254,9 +2613,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#FFF0F6",
+    backgroundColor: "#FFF7ED",
     borderWidth: 1,
-    borderColor: "#F3C6D9",
+    borderColor: "#FED7AA",
     borderRadius: 13,
     padding: 12,
     marginTop: 12,
@@ -2270,7 +2629,7 @@ const styles = StyleSheet.create({
   checkoutPinLabel: {
     fontSize: 12.5,
     fontWeight: "900",
-    color: "#351B2A",
+    color: "#0F2544",
   },
 
   checkoutPinCoords: {
@@ -2280,7 +2639,7 @@ const styles = StyleSheet.create({
   },
 
   checkoutPinBtn: {
-    backgroundColor: "#D63384",
+    backgroundColor: "#F97316",
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -2295,24 +2654,24 @@ const styles = StyleSheet.create({
   couponBox: {
     marginTop: 18,
     padding: 13,
-    backgroundColor: "#FDF2F8",
+    backgroundColor: "#FFF7ED",
     borderWidth: 1,
     borderStyle: "dashed",
-    borderColor: "#F472B6",
+    borderColor: "#F97316",
     borderRadius: 13,
   },
 
   couponTitle: {
     fontSize: 13,
     fontWeight: "800",
-    color: "#A51655",
+    color: "#0F2544",
     marginBottom: 8,
   },
 
   welcomeCouponPill: {
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#FBCFE8",
+    borderColor: "#FED7AA",
     borderRadius: 9,
     paddingHorizontal: 10,
     paddingVertical: 7,
@@ -2320,7 +2679,7 @@ const styles = StyleSheet.create({
   },
 
   welcomeCouponPillText: {
-    color: "#9D174D",
+    color: "#0F2544",
     fontSize: 12,
     fontWeight: "700",
   },
@@ -2339,7 +2698,7 @@ const styles = StyleSheet.create({
   },
 
   couponApplyBtn: {
-    backgroundColor: "#A51655",
+    backgroundColor: "#0F2544",
     borderRadius: 11,
     paddingHorizontal: 16,
     paddingVertical: 14,

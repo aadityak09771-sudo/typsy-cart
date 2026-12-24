@@ -324,33 +324,33 @@ export default function ForgotPasswordScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  container: { flex: 1, backgroundColor: '#FFF7FA' },
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
   scrollContent: {
     flexGrow: 1,
     padding: 20,
     justifyContent: 'center',
   },
   backBtn: { position: 'absolute', top: 14, left: 16, zIndex: 5 },
-  backText: { color: '#D63384', fontSize: 16, fontWeight: '800' },
+  backText: { color: '#F97316', fontSize: 16, fontWeight: '800' },
   brandBlock: { alignItems: 'center', marginBottom: 22 },
-  brand: { fontSize: 30, fontWeight: '900', color: '#D63384' },
+  brand: { fontSize: 30, fontWeight: '900', color: '#F97316' },
   tagline: {
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.5,
-    color: '#9D174D',
+    color: '#0F2544',
     marginTop: 4,
   },
   card: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F3DFE9',
+    borderColor: '#E2E8F0',
     borderRadius: 20,
     padding: 20,
     gap: 10,
   },
   title: { fontSize: 21, fontWeight: '900', color: '#2B1F30' },
-  subtitle: { fontSize: 13.5, color: '#6A5363', lineHeight: 19 },
+  subtitle: { fontSize: 13.5, color: '#64748B', lineHeight: 19 },
   errorBanner: {
     backgroundColor: '#FEF2F2',
     borderWidth: 1,
@@ -369,7 +369,7 @@ const styles = StyleSheet.create({
   infoText: { color: '#065F46', fontSize: 13, fontWeight: '700' },
   label: { fontSize: 13, fontWeight: '700', color: '#374151', marginTop: 4 },
   input: {
-    backgroundColor: '#FFF8FA',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E5E7EB',
     borderRadius: 12,
@@ -380,7 +380,7 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     marginTop: 8,
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 13,
     paddingVertical: 14,
     alignItems: 'center',
@@ -392,6 +392,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: 6,
   },
-  linkText: { color: '#D63384', fontSize: 13, fontWeight: '800' },
+  linkText: { color: '#F97316', fontSize: 13, fontWeight: '800' },
   disabledLink: { opacity: 0.45 },
 });

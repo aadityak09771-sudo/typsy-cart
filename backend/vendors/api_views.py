@@ -116,8 +116,14 @@ class VendorProductsAPIView(APIView):
     permission_classes = VENDOR_API_PERMISSIONS
 
     def get(self, request):
+        from products.services.admin_search import normalize_admin_search_query, search_products_queryset
+
         vendor = request.vendor_profile
-        products = Product.objects.filter(vendor=vendor).select_related("category_ref", "subcategory_ref").order_by("-created_at")[:100]
+        q = normalize_admin_search_query(request.GET.get("q", ""))
+        qs = Product.objects.filter(vendor=vendor).select_related("category_ref", "subcategory_ref").order_by("-created_at")
+        if q:
+            qs = search_products_queryset(qs, q)
+        products = qs[:100]
         return Response({
             "success": True,
             "products": [serialize_vendor_product(p) for p in products],

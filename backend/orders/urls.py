@@ -77,6 +77,28 @@ urlpatterns = [
         name="cancel_order_api",
     ),
 
+    # Building / door reference photo staging, authorized preview, and order photo delivery
+    path(
+        "api/building-photo/stage/",
+        views.stage_building_photo_api,
+        name="stage_building_photo_api",
+    ),
+    path(
+        "api/building-photo/stage/<str:token>/preview/",
+        views.staged_building_photo_preview,
+        name="staged_building_photo_preview",
+    ),
+    path(
+        "api/building-photo/stage/<str:token>/delete/",
+        views.delete_staged_building_photo_api,
+        name="delete_staged_building_photo_api",
+    ),
+    path(
+        "api/building-photo/<int:order_id>/",
+        views.order_building_photo_view,
+        name="order_building_photo",
+    ),
+
     # Razorpay UPI / Online Payment Checkout & Verification
     path(
         "api/payments/razorpay/create-order/",

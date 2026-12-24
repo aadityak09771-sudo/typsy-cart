@@ -79,26 +79,26 @@ export default function ReturnsScreen() {
 
 const styles = StyleSheet.create({
   highlightBox: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderLeftWidth: 4,
-    borderLeftColor: '#BE185D',
+    borderLeftColor: '#0F2544',
     borderRadius: 12,
     padding: 14,
   },
   highlightText: {
-    color: '#831843',
+    color: '#0F2544',
     fontSize: 13.5,
     fontWeight: '700',
     lineHeight: 20,
   },
   linkText: {
-    color: '#BE185D',
+    color: '#0F2544',
     fontWeight: '800',
     textDecorationLine: 'underline',
   },
   contactBtn: {
     marginTop: 6,
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',

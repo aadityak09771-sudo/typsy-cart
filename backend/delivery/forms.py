@@ -3,6 +3,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from .models import DeliveryPartner
 
 User = get_user_model()
@@ -127,7 +128,27 @@ class DeliveryPartnerRegistrationForm(forms.Form):
         digits = "".join(filter(str.isdigit, phone))
         if len(digits) < 10:
             raise ValidationError("Please enter a valid phone number (at least 10 digits).")
+        last10 = digits[-10:]
+        existing_phones = DeliveryPartner.objects.values_list("phone", flat=True)
+        for existing in existing_phones:
+            existing_digits = "".join(filter(str.isdigit, existing or ""))
+            if len(existing_digits) >= 10 and existing_digits[-10:] == last10:
+                raise ValidationError("A delivery partner account with this phone number is already registered.")
         return phone
+
+    def clean_email(self):
+        email = (self.cleaned_data.get("email") or "").strip().lower()
+        if not email:
+            return ""
+        if DeliveryPartner.objects.filter(
+            Q(email__iexact=email) | Q(user__email__iexact=email)
+        ).exists():
+            raise ValidationError("A delivery partner account with this email address already exists.")
+        if User.objects.filter(email__iexact=email).exists():
+            raise ValidationError(
+                "An account with this email already exists. Please use a unique driver email or ask an admin to link your Delivery Partner profile."
+            )
+        return email
 
     def clean(self):
         cleaned_data = super().clean()

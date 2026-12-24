@@ -10,7 +10,8 @@ export default function HelpCenterScreen() {
   const { homepage } = useStore();
   const supportEmail =
     homepage?.store_setting?.contact_email || 'support@tipsycart.in';
-  const contactPhone = homepage?.store_setting?.contact_phone || '';
+  const primaryPhone = '+91 91518 55005';
+  const secondaryPhone = '+91 91518 55112';
   const operatingHours = homepage?.store_setting?.operating_hours || '';
 
   const tiles = [
@@ -96,15 +97,20 @@ export default function HelpCenterScreen() {
           <Text style={styles.contactLabel}>Email:</Text>
           <Text style={styles.contactLink}>{supportEmail}</Text>
         </Pressable>
-        {contactPhone ? (
-          <Pressable
-            style={styles.contactRow}
-            onPress={() => void Linking.openURL(`tel:${contactPhone}`)}
-          >
-            <Text style={styles.contactLabel}>Phone:</Text>
-            <Text style={styles.contactLink}>{contactPhone}</Text>
-          </Pressable>
-        ) : null}
+        <Pressable
+          style={styles.contactRow}
+          onPress={() => void Linking.openURL('tel:+919151855005')}
+        >
+          <Text style={styles.contactLabel}>Phone:</Text>
+          <Text style={styles.contactLink}>{primaryPhone}</Text>
+        </Pressable>
+        <Pressable
+          style={styles.contactRow}
+          onPress={() => void Linking.openURL('tel:+919151855112')}
+        >
+          <Text style={styles.contactLabel}>Alt Phone:</Text>
+          <Text style={styles.contactLink}>{secondaryPhone}</Text>
+        </Pressable>
         {operatingHours ? (
           <Text style={styles.hoursText}>Hours: {operatingHours}</Text>
         ) : null}
@@ -119,7 +125,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#FCE7F3',
+    borderColor: '#FFF7ED',
     borderRadius: 16,
     padding: 14,
     gap: 12,
@@ -128,9 +134,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -147,13 +153,13 @@ const styles = StyleSheet.create({
   },
   tileDesc: {
     fontSize: 12.5,
-    color: '#6A5363',
+    color: '#64748B',
     marginTop: 2,
     lineHeight: 17,
   },
   arrow: {
     fontSize: 22,
-    color: '#BE185D',
+    color: '#0F2544',
     fontWeight: '700',
   },
   contactRow: {
@@ -169,7 +175,7 @@ const styles = StyleSheet.create({
   contactLink: {
     fontSize: 13.5,
     fontWeight: '800',
-    color: '#BE185D',
+    color: '#0F2544',
   },
   hoursText: {
     fontSize: 13,

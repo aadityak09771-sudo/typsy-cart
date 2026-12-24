@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  BackHandler,
   FlatList,
   Image,
   Pressable,
@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 
 import { StoreHeader } from '@/components/store-header';
 import { useStore } from '@/context/store-context';
@@ -45,15 +45,26 @@ export default function CartTabScreen() {
     removeFromCart,
     clearCart,
     openCheckout,
+    showToast,
   } = useStore();
 
   const [searchQuery, setSearchQuery] = useState('');
+
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        router.replace('/(tabs)');
+        return true;
+      });
+      return () => sub.remove();
+    }, [router])
+  );
   const [couponInput, setCouponInput] = useState('');
 
   async function handleApplyCoupon() {
     const code = couponInput.trim();
     if (!code) {
-      Alert.alert('Coupon Code', 'Please enter a valid coupon code.');
+      showToast('Coupon Code', 'Please enter a valid coupon code.', 'info');
       return;
     }
     try {
@@ -65,7 +76,7 @@ export default function CartTabScreen() {
 
   function handleProceedToCheckout() {
     if (!cartLoaded || cart.length === 0) {
-      Alert.alert('Empty cart', 'Checkout se pehle products add karo.');
+      showToast('Empty Cart', 'Please add products before proceeding to checkout.', 'info');
       return;
     }
     openCheckout();
@@ -90,7 +101,7 @@ export default function CartTabScreen() {
       <View style={styles.titleBar}>
         <View style={styles.titleLeft}>
           <Text style={styles.titleText}>🛒 My Cart ({cartCount})</Text>
-          {cartLoading ? <ActivityIndicator size="small" color="#BE185D" /> : null}
+          {cartLoading ? <ActivityIndicator size="small" color="#0F2544" /> : null}
         </View>
         {cart.length > 0 ? (
           <Pressable onPress={() => clearCart()}>
@@ -110,7 +121,7 @@ export default function CartTabScreen() {
 
       {!cartLoaded || (cartLoading && cart.length === 0) ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#BE185D" />
+          <ActivityIndicator size="large" color="#0F2544" />
           <Text style={styles.emptySub}>Loading your cart...</Text>
         </View>
       ) : cart.length === 0 ? (
@@ -120,7 +131,7 @@ export default function CartTabScreen() {
             {cartError ? 'Could not load cart' : 'Your cart is empty'}
           </Text>
           <Text style={styles.emptySub}>
-            {cartError || 'Products add karo aur Kanpur same-day shopping start karo.'}
+            {cartError || 'Add products to start your Kanpur same-day delivery order.'}
           </Text>
           <Pressable
             style={styles.primaryBtn}
@@ -305,7 +316,7 @@ export default function CartTabScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFFAFD',
+    backgroundColor: '#F8FAFC',
   },
   titleBar: {
     flexDirection: 'row',
@@ -314,8 +325,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3E4EC',
-    backgroundColor: '#FFF7FA',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
   titleLeft: {
     flexDirection: 'row',
@@ -354,7 +365,7 @@ const styles = StyleSheet.create({
   retryLink: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#BE185D',
+    color: '#0F2544',
   },
   centerBox: {
     flex: 1,
@@ -379,7 +390,7 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     marginTop: 8,
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 999,
     paddingHorizontal: 22,
     paddingVertical: 12,
@@ -397,7 +408,7 @@ const styles = StyleSheet.create({
   cartCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F1DCE6',
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     padding: 12,
     gap: 10,
@@ -411,15 +422,15 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 12,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#F3E4EC',
+    borderColor: '#E2E8F0',
   },
   itemImgFallback: {
     width: 64,
     height: 64,
     borderRadius: 12,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -447,7 +458,7 @@ const styles = StyleSheet.create({
   itemSubtotal: {
     fontSize: 13.5,
     fontWeight: '900',
-    color: '#BE185D',
+    color: '#0F2544',
     marginTop: 2,
   },
   itemActionsRow: {
@@ -467,16 +478,16 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     alignItems: 'center',
     justifyContent: 'center',
   },
   qtyBtnText: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#BE185D',
+    color: '#0F2544',
     lineHeight: 20,
   },
   qtyValue: {
@@ -492,28 +503,28 @@ const styles = StyleSheet.create({
   summaryCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F1DCE6',
+    borderColor: '#E2E8F0',
     borderRadius: 18,
     padding: 14,
     gap: 10,
     marginTop: 4,
   },
   welcomeHint: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
   welcomeHintText: {
     fontSize: 12,
-    color: '#831843',
+    color: '#0F2544',
     fontWeight: '600',
   },
   welcomeCode: {
     fontWeight: '900',
-    color: '#BE185D',
+    color: '#0F2544',
   },
   couponRow: {
     flexDirection: 'row',
@@ -532,7 +543,7 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   couponApplyBtn: {
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 11,
     paddingHorizontal: 16,
     justifyContent: 'center',
@@ -594,7 +605,7 @@ const styles = StyleSheet.create({
   },
   totalRow: {
     borderTopWidth: 1,
-    borderTopColor: '#F1DCE6',
+    borderTopColor: '#E2E8F0',
     paddingTop: 10,
   },
   totalLabel: {
@@ -605,7 +616,7 @@ const styles = StyleSheet.create({
   totalVal: {
     fontSize: 17,
     fontWeight: '900',
-    color: '#BE185D',
+    color: '#0F2544',
   },
   summaryNote: {
     fontSize: 11.5,
@@ -613,7 +624,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   checkoutBtn: {
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',

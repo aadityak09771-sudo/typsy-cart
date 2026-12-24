@@ -7,9 +7,15 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
+
+import {
+  BrandDialogConfig,
+  BrandToastState,
+  BrandToastTone,
+} from '@/components/branded-feedback';
 
 import {
   addServerCartItem,
@@ -30,6 +36,7 @@ import {
   WishlistItemRecord,
 } from '@/services/api';
 import { getAuthToken } from '@/services/auth-storage';
+import { playCartAddSound } from '@/utils/cart-sound';
 import {
   CatalogProduct,
   Category,
@@ -49,13 +56,18 @@ import {
   CustomerAddressRecord,
   deleteCustomerAddress,
   fetchCustomerAddresses,
+  getForegroundLocationPermissionStatus,
   hasValidCoords,
+  isManualKanpurLocation,
   LocationSelectPayload,
   LocationSelectResponse,
+  reverseGeocodeLocation,
   selectDeliveryLocation,
   SelectedDeliveryLocation,
   setDefaultCustomerAddress,
   STORE_COORDS,
+  tryDeviceReverseGeocode,
+  tryGetCurrentCoordinates,
   updateCustomerAddress,
 } from '@/services/location';
 
@@ -78,6 +90,17 @@ export type CartItem = {
   price: number;
   stock: number;
   quantity: number;
+};
+
+export type PendingDetectedLocation = {
+  city: string;
+  state: string;
+  pincode: string;
+  address_line: string;
+  latitude: string;
+  longitude: string;
+  notice?: string;
+  isOutsideRadius?: boolean;
 };
 
 export type RefreshCartOptions = {
@@ -180,6 +203,16 @@ type StoreContextValue = {
   openLocationPicker: (opts?: { returnToCheckout?: boolean }) => void;
   closeLocationPicker: () => void;
   clearReopenCheckoutAfterLocation: () => void;
+  splashDone: boolean;
+  markSplashDone: () => void;
+  pendingDetectedLocation: PendingDetectedLocation | null;
+  clearPendingDetectedLocation: () => void;
+  toastState: BrandToastState | null;
+  dialogState: BrandDialogConfig | null;
+  showToast: (title: string, message?: string, tone?: BrandToastTone) => void;
+  dismissToast: () => void;
+  showDialog: (config: BrandDialogConfig) => void;
+  closeDialog: () => void;
 };
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -289,7 +322,7 @@ async function mergeGuestCartWithServer(
       (!matchedProduct.is_available ||
         (guestItem.variant_id != null && !matchedVariant?.is_available))
     ) {
-      adjustmentNotes.push(`${guestItem.name} abhi out of stock hai.`);
+      adjustmentNotes.push(`${guestItem.name} is currently out of stock.`);
       continue;
     }
 
@@ -300,7 +333,7 @@ async function mergeGuestCartWithServer(
         : guestItem.stock;
 
     if (availableStock <= 0) {
-      adjustmentNotes.push(`${guestItem.name} abhi out of stock hai.`);
+      adjustmentNotes.push(`${guestItem.name} is currently out of stock.`);
       continue;
     }
 
@@ -310,7 +343,7 @@ async function mergeGuestCartWithServer(
 
     if (qtyToAdd <= 0) {
       adjustmentNotes.push(
-        `${guestItem.name} ki maximum available quantity (${availableStock}) pehle se cart mein hai.`
+        `${guestItem.name} is already at the maximum available quantity (${availableStock}) in your cart.`
       );
       continue;
     }
@@ -327,11 +360,11 @@ async function mergeGuestCartWithServer(
       serverQtyMap.set(guestItem.key, existingServerQty + qtyToAdd);
       if (qtyToAdd < guestItem.quantity) {
         adjustmentNotes.push(
-          `${guestItem.name} ki quantity available stock (${availableStock}) ke hisaab se adjust ki gayi.`
+          `${guestItem.name} quantity was adjusted to match available stock (${availableStock}).`
         );
       }
     } catch (error) {
-      const parsed = parseApiError(error, `${guestItem.name} sync nahi ho paya.`);
+      const parsed = parseApiError(error, `Could not sync ${guestItem.name}.`);
       adjustmentNotes.push(parsed.message);
     }
   }
@@ -351,6 +384,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [homepage, setHomepage] = useState<HomepagePayload | null>(null);
   const [homepageLoading, setHomepageLoading] = useState(true);
   const [homepageError, setHomepageError] = useState('');
+
+  const [splashDone, setSplashDone] = useState(false);
+  const [locationRestored, setLocationRestored] = useState(false);
+  const [pendingDetectedLocation, setPendingDetectedLocation] =
+    useState<PendingDetectedLocation | null>(null);
+  const hasRestoredLocationRef = useRef(false);
+  const markSplashDone = useCallback(() => {
+    setSplashDone(true);
+  }, []);
+  const clearPendingDetectedLocation = useCallback(() => {
+    setPendingDetectedLocation(null);
+  }, []);
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartLoaded, setCartLoaded] = useState(false);
@@ -382,6 +427,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [locationPickerVisible, setLocationPickerVisible] = useState(false);
   const [reopenCheckoutAfterLocation, setReopenCheckoutAfterLocation] = useState(false);
   const firstVisitLocationPromptedRef = useRef(false);
+  const [toastState, setToastState] = useState<BrandToastState | null>(null);
+  const [dialogState, setDialogState] = useState<BrandDialogConfig | null>(null);
+  const toastSeqRef = useRef(0);
+
+  const showToast = useCallback(
+    (title: string, message?: string, tone: BrandToastTone = 'success') => {
+      toastSeqRef.current += 1;
+      setToastState({ id: toastSeqRef.current, title, message, tone });
+    },
+    []
+  );
+
+  const dismissToast = useCallback(() => {
+    setToastState(null);
+  }, []);
+
+  const showDialog = useCallback((config: BrandDialogConfig) => {
+    setDialogState(config);
+  }, []);
+
+  const closeDialog = useCallback(() => {
+    setDialogState(null);
+  }, []);
 
   const openCart = useCallback(() => {
     setCheckoutVisible(false);
@@ -545,7 +613,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (seq !== cartSyncSeqRef.current) {
             return;
           }
-          const parsed = parseApiError(error, 'Cart load nahi ho paya. Retry karein.');
+          const parsed = parseApiError(error, 'Could not load cart. Please retry.');
           if (parsed.status === 401) {
             await clearCartLocal();
             return;
@@ -595,21 +663,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             }
           }
         } catch (error) {
-          const parsed = parseApiError(error, 'Cart update nahi ho paya.');
+          const parsed = parseApiError(error, 'Could not update cart.');
           if (parsed.status === 401) {
             await clearCartLocal();
-            Alert.alert(
-              'Session Expired',
-              'Dobara login karke cart sync karein.',
-              [
+            showDialog({
+              title: 'Session Expired',
+              message: 'Please sign in again to sync your cart.',
+              tone: 'warning',
+              buttons: [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Login', onPress: () => router.push('/login') },
-              ]
-            );
+              ],
+            });
             return;
           }
           setCartError(parsed.message);
-          Alert.alert('Cart Error', parsed.message);
+          showToast('Cart Update Failed', parsed.message, 'error');
           try {
             const token = await getAuthToken();
             if (token && pendingCartOpsRef.current === 1 && seq === cartSyncSeqRef.current) {
@@ -637,7 +706,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       cartSyncQueueRef.current = run;
       return run;
     },
-    [clearCartLocal]
+    [clearCartLocal, showDialog, showToast]
   );
 
   useEffect(() => {
@@ -779,7 +848,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch (error) {
         const parsed = parseApiError(
           error,
-          'Saved addresses load nahi ho paaye. Retry karein.'
+          'Could not load saved addresses. Please retry.'
         );
         if (parsed.status === 401) {
           await clearAddressesLocal();
@@ -814,7 +883,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch (error) {
         const parsed = parseApiError(
           error,
-          'Wishlist load nahi ho payi. Retry karein.'
+          'Could not load wishlist. Please retry.'
         );
         if (parsed.status === 401) {
           await clearWishlistLocal();
@@ -851,12 +920,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setNotificationsAuthRequired(false);
         const data = await fetchNotificationsFeed({ filter: 'all', limit: 50 }, token);
         if (!data?.ok) {
-          throw new Error(data?.error || 'Notifications load nahi ho sake.');
+          throw new Error(data?.error || 'Could not load notifications.');
         }
         setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
         setUnreadNotificationCount(Math.max(0, Number(data.unread_count) || 0));
       } catch (error) {
-        const parsed = parseApiError(error, 'Notifications load nahi ho sake.');
+        const parsed = parseApiError(error, 'Could not load notifications.');
         if (parsed.status === 401) {
           clearNotificationsLocal();
           return;
@@ -891,7 +960,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setUnreadNotificationCount(Math.max(0, res.unread_count));
         }
       } catch (error) {
-        const parsed = parseApiError(error, 'Notification update nahi ho payi.');
+        const parsed = parseApiError(error, 'Could not update notification.');
         if (parsed.status === 401) {
           clearNotificationsLocal();
           return;
@@ -918,7 +987,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setUnreadNotificationCount(Math.max(0, Number(res.unread_count) || 0));
       }
     } catch (error) {
-      const parsed = parseApiError(error, 'Notifications mark read nahi ho sake.');
+      const parsed = parseApiError(error, 'Could not mark notifications as read.');
       if (parsed.status === 401) {
         clearNotificationsLocal();
         return;
@@ -937,7 +1006,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       const parsed = parseApiError(
         error,
-        'Categories load nahi ho rahi hain. Retry karein.'
+        'Could not load categories. Please retry.'
       );
       setCategoriesError(parsed.message);
     } finally {
@@ -954,7 +1023,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       const parsed = parseApiError(
         error,
-        'Products load nahi ho rahe. Internet check karke retry karein.'
+        'Could not load products. Check your internet connection and retry.'
       );
       setProductsError(parsed.message);
     } finally {
@@ -971,7 +1040,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       const parsed = parseApiError(
         error,
-        'Homepage banners aur offers load nahi ho sake.'
+        'Could not load homepage banners and offers.'
       );
       setHomepageError(parsed.message);
     } finally {
@@ -1094,12 +1163,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ) {
             const loc = parsed as SelectedDeliveryLocation;
             const coordsValid = hasValidCoords(loc.latitude, loc.longitude);
+            const manualKanpur = isManualKanpurLocation(loc.city, loc.pincode);
             const distKm = coordsValid
               ? calculateDistanceKmToStore(loc.latitude, loc.longitude)
               : null;
             const withinRadius =
-              coordsValid &&
-              (distKm === null || distKm <= STORE_COORDS.radiusKm);
+              (coordsValid && (distKm === null || distKm <= STORE_COORDS.radiusKm)) ||
+              (!coordsValid && (manualKanpur || loc.address_id != null));
 
             if (!withinRadius) {
               await AsyncStorage.removeItem(SELECTED_LOCATION_STORAGE_KEY).catch(() => {});
@@ -1121,13 +1191,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         console.warn('Could not restore selected location:', error);
       }
 
-      if (active && !hasValidLocation && !firstVisitLocationPromptedRef.current) {
-        firstVisitTimer = setTimeout(() => {
-          if (active && !firstVisitLocationPromptedRef.current) {
-            firstVisitLocationPromptedRef.current = true;
-            setLocationPickerVisible(true);
-          }
-        }, 650);
+      if (active) {
+        hasRestoredLocationRef.current = hasValidLocation;
+        setLocationRestored(true);
       }
     }
 
@@ -1165,7 +1231,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (active) {
           const parsed = parseApiError(
             error,
-            'Homepage banners aur offers load nahi ho sake.'
+            'Could not load homepage banners and offers.'
           );
           setHomepageError(parsed.message);
         }
@@ -1186,7 +1252,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (active) {
           const parsed = parseApiError(
             error,
-            'Categories load nahi ho rahi hain. Retry karein.'
+            'Could not load categories. Please retry.'
           );
           setCategoriesError(parsed.message);
         }
@@ -1207,7 +1273,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (active) {
           const parsed = parseApiError(
             error,
-            'Products load nahi ho rahe. Internet check karke retry karein.'
+            'Could not load products. Check your internet connection and retry.'
           );
           setProductsError(parsed.message);
         }
@@ -1255,12 +1321,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const addToCart = useCallback(
     (product: CatalogProduct, variant: ProductVariant | null = null): boolean => {
       if (!cartLoaded) {
-        Alert.alert('Please wait', 'Cart abhi load ho raha hai.');
+        showToast('Please Wait', 'Your cart is still loading.', 'info');
         return false;
       }
 
       if (product.is_variable && !variant) {
-        Alert.alert('Select Option', 'Please select a variant before adding to cart.');
+        showDialog({
+          title: 'Select Option',
+          message: 'Please select a variant before adding this item to your cart.',
+          tone: 'info',
+        });
         return false;
       }
 
@@ -1272,16 +1342,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const key = makeCartKey(product.id, targetVariantId);
 
       if (availableStock <= 0) {
-        Alert.alert('Out of stock', 'Yeh product abhi available nahi hai.');
+        showToast('Out of Stock', 'This product is currently unavailable.', 'error');
         return false;
       }
 
       const currentItems = cartRef.current;
       const existing = currentItems.find((item) => item.key === key);
       if (existing && existing.quantity >= availableStock) {
-        Alert.alert(
-          'Stock limit',
-          `Is option ke sirf ${availableStock} pieces available hain.`
+        showToast(
+          'Stock Limit Reached',
+          `Only ${availableStock} units available for this item.`,
+          'info'
         );
         return false;
       }
@@ -1320,6 +1391,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       cartRef.current = nextItems;
       setCart(nextItems);
+      playCartAddSound();
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      showToast('Added to Cart', product.name, 'success');
 
       void enqueueCartMutation(async (token) => {
         await addServerCartItem(
@@ -1334,7 +1408,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       return true;
     },
-    [cartLoaded, enqueueCartMutation]
+    [cartLoaded, enqueueCartMutation, showDialog, showToast]
   );
 
   const changeQuantity = useCallback(
@@ -1351,11 +1425,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       const nextQty = existing.quantity + delta;
       if (nextQty > existing.stock) {
-        Alert.alert('Stock limit', `Sirf ${existing.stock} pieces available hain.`);
+        showToast(
+          'Stock Limit Reached',
+          `Only ${existing.stock} units available.`,
+          'info'
+        );
         return;
       }
 
       setCartError('');
+      if (delta > 0) {
+        playCartAddSound();
+      }
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      showToast(
+        nextQty <= 0 ? 'Removed from Cart' : 'Cart Updated',
+        nextQty <= 0 ? existing.name : `${existing.name} (Qty: ${nextQty})`,
+        'success'
+      );
       const nextItems = currentItems
         .map((item) => {
           if (item.key !== key) {
@@ -1397,7 +1484,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       });
     },
-    [enqueueCartMutation]
+    [enqueueCartMutation, showToast]
   );
 
   const removeFromCart = useCallback(
@@ -1446,7 +1533,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const itemsSnapshot = cartRef.current;
     if (itemsSnapshot.length === 0) {
-      setCouponError('Coupon apply karne ke liye pehle cart mein items add karein.');
+      setCouponError('Please add items to your cart before applying a coupon.');
       return false;
     }
 
@@ -1469,7 +1556,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!res?.success) {
         appliedCouponCodeRef.current = null;
         setAppliedCoupon(null);
-        setCouponError(res?.error || 'Coupon apply nahi ho paya.');
+        setCouponError(res?.error || 'Could not apply coupon.');
         return false;
       }
 
@@ -1478,7 +1565,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCouponError('');
       return true;
     } catch (error) {
-      const parsed = parseApiError(error, 'Coupon validate nahi ho paya.');
+      const parsed = parseApiError(error, 'Could not validate coupon.');
       appliedCouponCodeRef.current = null;
       setAppliedCoupon(null);
       setCouponError(parsed.message);
@@ -1562,16 +1649,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         executeClear();
         return;
       }
-      Alert.alert('Clear cart?', 'Saare products cart se remove ho jayenge.', [
-        { text: 'Keep items', style: 'cancel' },
-        {
-          text: 'Clear cart',
-          style: 'destructive',
-          onPress: executeClear,
-        },
-      ]);
+      showDialog({
+        title: 'Clear Cart?',
+        message: 'All items will be removed from your cart.',
+        tone: 'warning',
+        buttons: [
+          { text: 'Keep Items', style: 'cancel' },
+          {
+            text: 'Clear Cart',
+            style: 'destructive',
+            onPress: executeClear,
+          },
+        ],
+      });
     },
-    [enqueueCartMutation]
+    [enqueueCartMutation, showDialog]
   );
 
   const replaceCartEmpty = useCallback(async () => {
@@ -1607,14 +1699,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const token = await getAuthToken();
       if (!token) {
         setWishlistAuthRequired(true);
-        Alert.alert(
-          'Login Required',
-          'Apne favourite products wishlist mein save karne ke liye login karein.',
-          [
+        showDialog({
+          title: 'Login Required',
+          message: 'Please sign in to save favourite products to your wishlist.',
+          tone: 'info',
+          buttons: [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Login', onPress: () => router.push('/login') },
-          ]
-        );
+          ],
+        });
         return false;
       }
 
@@ -1634,7 +1727,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         );
 
         if (!res.success) {
-          throw new Error(res.error || 'Wishlist update nahi ho payi.');
+          throw new Error(res.error || 'Could not update wishlist.');
         }
 
         setWishlistAuthRequired(false);
@@ -1662,20 +1755,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
         return false;
       } catch (error) {
-        const parsed = parseApiError(error, 'Wishlist update nahi ho payi.');
+        const parsed = parseApiError(error, 'Could not update wishlist.');
         if (parsed.status === 401) {
           await clearWishlistLocal();
-          Alert.alert(
-            'Session Expired',
-            'Dobara login karke wishlist use karein.',
-            [
+          showDialog({
+            title: 'Session Expired',
+            message: 'Please sign in again to manage your wishlist.',
+            tone: 'warning',
+            buttons: [
               { text: 'Cancel', style: 'cancel' },
               { text: 'Login', onPress: () => router.push('/login') },
-            ]
-          );
+            ],
+          });
           return false;
         }
-        Alert.alert('Wishlist Error', parsed.message);
+        showToast('Wishlist Error', parsed.message, 'error');
         return false;
       } finally {
         setWishlistTogglingIds((prev) => {
@@ -1685,7 +1779,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [clearWishlistLocal, persistWishlist, refreshWishlist, wishlistTogglingIds]
+    [clearWishlistLocal, persistWishlist, refreshWishlist, showDialog, showToast, wishlistTogglingIds]
   );
 
   const removeWishlistItem = useCallback(
@@ -1706,16 +1800,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch (error) {
         const parsed = parseApiError(
           error,
-          'Wishlist item remove nahi ho paya.'
+          'Could not remove wishlist item.'
         );
         if (parsed.status === 401) {
           await clearWishlistLocal();
           return;
         }
-        Alert.alert('Wishlist Error', parsed.message);
+        showToast('Wishlist Error', parsed.message, 'error');
       }
     },
-    [clearWishlistLocal, persistWishlist]
+    [clearWishlistLocal, persistWishlist, showToast]
   );
 
   const isWishlisted = useCallback(
@@ -1869,6 +1963,119 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return Math.max(0, cartSubtotal - couponDiscountAmount);
   }, [appliedCoupon, cartSubtotal, couponDiscountAmount]);
 
+  useEffect(() => {
+    if (
+      !splashDone ||
+      !locationRestored ||
+      hasRestoredLocationRef.current ||
+      firstVisitLocationPromptedRef.current
+    ) {
+      return;
+    }
+    firstVisitLocationPromptedRef.current = true;
+    let active = true;
+
+    async function requestNativeLocationAfterSplash() {
+      try {
+        const perm = await getForegroundLocationPermissionStatus();
+        if (!active) return;
+
+        if (!perm.granted && !perm.canAskAgain) {
+          setPendingDetectedLocation({
+            city: 'Kanpur',
+            state: 'Uttar Pradesh',
+            pincode: '',
+            address_line: '',
+            latitude: '',
+            longitude: '',
+            notice:
+              'Location permission is disabled in App Settings. Enable Location in Settings or select your Kanpur delivery area manually.',
+          });
+          setLocationPickerVisible(true);
+          return;
+        }
+
+        const coords = await tryGetCurrentCoordinates();
+        if (!active) return;
+        const distKm = calculateDistanceKmToStore(
+          coords.latitude,
+          coords.longitude
+        );
+        let geoAddr: Awaited<ReturnType<typeof reverseGeocodeLocation>>['address'] | null = null;
+        try {
+          const geo = await reverseGeocodeLocation(
+            coords.latitude,
+            coords.longitude
+          );
+          if (geo?.success && geo?.available && geo.address) {
+            geoAddr = geo.address;
+          }
+        } catch {
+          geoAddr = null;
+        }
+        if (!geoAddr) {
+          geoAddr = await tryDeviceReverseGeocode(
+            coords.latitude,
+            coords.longitude
+          );
+        }
+        if (!active) return;
+        const cleanCity = (geoAddr?.city || '').trim() || 'Kanpur';
+        const cleanState = (geoAddr?.state || '').trim() || 'Uttar Pradesh';
+        const cleanPin = (geoAddr?.pincode || '').trim();
+        const cleanAddr = (
+          geoAddr?.address_line ||
+          geoAddr?.locality ||
+          ''
+        ).trim();
+        const outsideRadius =
+          distKm !== null && distKm > STORE_COORDS.radiusKm;
+
+        let notice = '';
+        if (outsideRadius && distKm !== null) {
+          notice = `Detected location is ${distKm} km from Geeta Nagar Store (max ${STORE_COORDS.radiusKm} km). Please select a serviceable Kanpur address.`;
+        } else if (coords.isLowAccuracy) {
+          const accText =
+            coords.accuracyMeters != null ? ` (±${coords.accuracyMeters} m)` : '';
+          notice = `Approximate location detected${accText}. Please verify or edit your address & PIN.`;
+        }
+
+        setPendingDetectedLocation({
+          city: cleanCity,
+          state: cleanState,
+          pincode: cleanPin,
+          address_line: cleanAddr,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          notice: notice || undefined,
+          isOutsideRadius: outsideRadius,
+        });
+        setLocationPickerVisible(true);
+      } catch (err) {
+        if (active) {
+          setPendingDetectedLocation({
+            city: 'Kanpur',
+            state: 'Uttar Pradesh',
+            pincode: '',
+            address_line: '',
+            latitude: '',
+            longitude: '',
+            notice:
+              err instanceof Error
+                ? err.message
+                : 'Location unavailable. Enter your Kanpur address & PIN manually.',
+          });
+          setLocationPickerVisible(true);
+        }
+      }
+    }
+
+    void requestNativeLocationAfterSplash();
+    return () => {
+      active = false;
+    };
+  }, [splashDone, locationRestored]);
+
   const value = useMemo<StoreContextValue>(
     () => ({
       categories,
@@ -1952,6 +2159,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       openLocationPicker,
       closeLocationPicker,
       clearReopenCheckoutAfterLocation,
+      splashDone,
+      markSplashDone,
+      pendingDetectedLocation,
+      clearPendingDetectedLocation,
+      toastState,
+      dialogState,
+      showToast,
+      dismissToast,
+      showDialog,
+      closeDialog,
     }),
     [
       categories,
@@ -2035,6 +2252,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       openLocationPicker,
       closeLocationPicker,
       clearReopenCheckoutAfterLocation,
+      splashDone,
+      markSplashDone,
+      pendingDetectedLocation,
+      clearPendingDetectedLocation,
+      toastState,
+      dialogState,
+      showToast,
+      dismissToast,
+      showDialog,
+      closeDialog,
     ]
   );
 

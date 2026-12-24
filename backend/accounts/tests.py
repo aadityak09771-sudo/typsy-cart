@@ -650,3 +650,393 @@ class ProfileEditAndReverseGeocodeAccuracyTests(TestCase):
         self.assertEqual(data["address"]["locality"], "Geeta Nagar")
         self.assertEqual(data["address"]["pincode"], "")
         self.assertEqual(mock_get.call_args.kwargs["params"]["zoom"], 18)
+
+
+class BrandedOTPEmailTests(TestCase):
+    def test_otp_email_html_contains_official_https_logo_and_navy_orange_white_branding(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from accounts.services.email_service import build_otp_email_html, send_otp_email
+
+        html = build_otp_email_html("482910", "customer_login", expiry_minutes=5)
+        self.assertIn("https://tipsycart.in/static/home/images/tipsycart-logo.png", html)
+        self.assertIn("#0f2544", html.lower())
+        self.assertIn("#ea580c", html.lower())
+        self.assertIn("#ffffff", html.lower())
+        self.assertIn("482910", html)
+        self.assertIn("Valid for 5 minutes only", html)
+
+        with override_settings(SUPPRESS_TEST_EMAILS=False, RESEND_API_KEY="re_test_dummy_key"):
+            with patch("accounts.services.email_service.resend.Emails.send", return_value={"id": "msg_123"}) as mock_send:
+                ok, msg_id = send_otp_email("Buyer@TipsyCart.in", "482910", "customer_login")
+        self.assertTrue(ok)
+        self.assertEqual(msg_id, "msg_123")
+        sent_params = mock_send.call_args.args[0]
+        self.assertEqual(sent_params["to"], ["buyer@tipsycart.in"])
+        self.assertEqual(sent_params["subject"], "Your TipsyCart Login Code")
+        self.assertIn("https://tipsycart.in/static/home/images/tipsycart-logo.png", sent_params["html"])
+        self.assertIn("482910", sent_params["text"])
+
+
+class LocationSystemWebsiteTests(TestCase):
+    def setUp(self):
+        self.User = get_user_model()
+        self.customer = self.User.objects.create_user(
+            username="loc_tester",
+            email="loctester@tipsycart.in",
+            password="StrongPass!123",
+        )
+
+    def test_location_select_10km_inside_outside_and_refresh_persistence(self):
+        import json
+
+        c = Client(SERVER_NAME="127.0.0.1")
+
+        # Outside 10 km radius (Lucknow coordinates) rejected
+        far_res = c.post(
+            "/api/location/select/",
+            data=json.dumps({
+                "city": "Lucknow",
+                "pincode": "226001",
+                "address_line": "Hazratganj",
+                "latitude": "26.846700",
+                "longitude": "80.946200",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(far_res.status_code, 400)
+        self.assertFalse(far_res.json()["serviceable"])
+
+        # Inside 10 km Geeta Nagar radius accepted and persisted in session across refresh
+        ok_res = c.post(
+            "/api/location/select/",
+            data=json.dumps({
+                "city": "Kanpur",
+                "pincode": "208025",
+                "address_line": "Geeta Nagar Block B",
+                "landmark": "Near Park",
+                "latitude": "26.483057",
+                "longitude": "80.288212",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertTrue(ok_res.json()["serviceable"])
+        self.assertEqual(c.session["tipsycart_delivery_location"]["pincode"], "208025")
+
+        home_res = c.get("/")
+        self.assertEqual(home_res.status_code, 200)
+        self.assertContains(home_res, "Geeta Nagar Block B, 208025")
+        self.assertNotContains(home_res, 'id="tc-loc-map"')
+        self.assertNotContains(home_res, "tc-loc-recenter-store-btn")
+        self.assertNotContains(home_res, "basemaps.cartocdn.com")
+        self.assertNotContains(home_res, "openstreetmap")
+        self.assertNotContains(home_res, "leaflet")
+        self.assertContains(home_res, "tc-loc-gps-btn")
+        self.assertContains(home_res, "tc-loc-distance-pill")
+        self.assertContains(home_res, "tc-loc-gps-debug")
+        self.assertContains(home_res, "tc-loc-bottom-feedback")
+        self.assertContains(home_res, "tc-loc-review-btn")
+        self.assertContains(home_res, "tc-loc-search-input")
+        self.assertContains(home_res, "tc-loc-search-results")
+        self.assertContains(home_res, "tc-loc-preset-chips")
+        self.assertContains(home_res, 'id="tc-loc-house"')
+        self.assertContains(home_res, 'id="tc-loc-state"')
+        self.assertContains(home_res, 'id="tc-loc-manual-form" class="tc-loc-manual-form" novalidate')
+        self.assertNotContains(home_res, 'id="tc-loc-confirm-city" type="text" required')
+        self.assertNotContains(home_res, "tc-loc-label-pills")
+
+    def test_manual_kanpur_address_fallback_without_gps_and_out_of_area_rejection(self):
+        import json
+
+        c = Client(SERVER_NAME="127.0.0.1")
+
+        # Valid Kanpur manual entry without GPS coords is allowed without fabricating coordinates
+        ok_res = c.post(
+            "/api/location/select/",
+            data=json.dumps({
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208025",
+                "address_line": "House 14B, Block K, Kakadeo",
+                "landmark": "Near Coaching Mandi",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        ok_data = ok_res.json()
+        self.assertTrue(ok_data["serviceable"])
+        self.assertEqual(ok_data["location"]["pincode"], "208025")
+        self.assertEqual(ok_data["location"]["latitude"], "")
+        self.assertEqual(ok_data["location"]["longitude"], "")
+
+        # Non-Kanpur manual entry without coords is rejected
+        bad_res = c.post(
+            "/api/location/select/",
+            data=json.dumps({
+                "city": "Lucknow",
+                "state": "Uttar Pradesh",
+                "pincode": "226001",
+                "address_line": "Hazratganj",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+        self.assertFalse(bad_res.json()["serviceable"])
+
+        # Authenticated saved address allows manual Kanpur without GPS, rejects non-Kanpur PIN
+        c.force_login(self.customer)
+        addr_ok = c.post(
+            "/api/customer/addresses/",
+            data=json.dumps({
+                "label": "Other",
+                "full_name": "Manual Customer",
+                "phone": "9876543210",
+                "address_line": "House 14B, Kakadeo",
+                "landmark": "Near Park",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+                "pincode": "208005",
+                "latitude": None,
+                "longitude": None,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(addr_ok.status_code, 201)
+        self.assertIsNone(addr_ok.json()["address"]["latitude"])
+        self.assertIsNone(addr_ok.json()["address"]["longitude"])
+
+        addr_bad = c.post(
+            "/api/customer/addresses/",
+            data=json.dumps({
+                "label": "Other",
+                "full_name": "Manual Customer",
+                "phone": "9876543210",
+                "address_line": "Gomti Nagar",
+                "city": "Lucknow",
+                "state": "Uttar Pradesh",
+                "pincode": "226010",
+                "latitude": None,
+                "longitude": None,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(addr_bad.status_code, 400)
+
+    def test_reverse_geocode_fresh_flag_and_coordinate_echo(self):
+        from unittest.mock import Mock, patch
+        from django.core.cache import cache
+
+        cache.clear()
+        c = Client(SERVER_NAME="127.0.0.1")
+
+        first_resp = Mock()
+        first_resp.ok = True
+        first_resp.json.return_value = {
+            "display_name": "Old Cached Road, Kanpur",
+            "address": {"road": "Old Cached Road", "city": "Kanpur", "state": "Uttar Pradesh", "postcode": "208025"},
+        }
+        second_resp = Mock()
+        second_resp.ok = True
+        second_resp.json.return_value = {
+            "display_name": "Geeta Nagar, Kanpur, Uttar Pradesh, 208025",
+            "address": {"neighbourhood": "Geeta Nagar", "city": "Kanpur", "state": "Uttar Pradesh", "postcode": "208025"},
+        }
+        with patch("requests.get", side_effect=[first_resp, second_resp]) as mock_get:
+            r1 = c.get("/api/location/reverse-geocode/?lat=26.483057&lng=80.288212")
+            r2_cached = c.get("/api/location/reverse-geocode/?lat=26.483057&lng=80.288212")
+            r3_fresh = c.get("/api/location/reverse-geocode/?lat=26.483057&lng=80.288212&fresh=1")
+
+        self.assertEqual(mock_get.call_count, 2)
+        self.assertEqual(r1.json()["latitude"], "26.483057")
+        self.assertEqual(r1.json()["longitude"], "80.288212")
+        self.assertEqual(r2_cached.json()["address"]["locality"], "Old Cached Road")
+        self.assertEqual(r3_fresh.json()["address"]["locality"], "Geeta Nagar")
+        self.assertEqual(r3_fresh.json()["latitude"], "26.483057")
+        self.assertEqual(r3_fresh.json()["longitude"], "80.288212")
+
+    def test_reverse_geocode_geeta_nagar_avoids_false_armapur_suburb(self):
+        from unittest.mock import Mock, patch
+        from django.core.cache import cache
+
+        cache.clear()
+        c = Client(SERVER_NAME="127.0.0.1")
+
+        noisy_resp = Mock()
+        noisy_resp.ok = True
+        noisy_resp.json.return_value = {
+            "display_name": "Armapur Estate, Kanpur, Uttar Pradesh, India",
+            "address": {
+                "suburb": "Armapur",
+                "city_district": "Armapur Estate",
+                "city": "Kanpur",
+                "state": "Uttar Pradesh",
+            },
+        }
+        with patch("requests.get", return_value=noisy_resp):
+            res = c.get("/api/location/reverse-geocode/?lat=26.483057&lng=80.288212&fresh=1")
+
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertTrue(data["available"])
+        self.assertEqual(data["address"]["locality"], "Geeta Nagar")
+        self.assertNotIn("armapur", data["address"]["address_line"].lower())
+        self.assertNotIn("armapur", data["address"]["display_name"].lower())
+        self.assertEqual(data["address"]["pincode"], "")
+
+    def test_saved_addresses_home_work_other_and_login_persistence(self):
+        from rest_framework.authtoken.models import Token
+        from rest_framework.test import APIClient
+
+        web = Client(SERVER_NAME="127.0.0.1")
+        web.force_login(self.customer)
+
+        for lbl, addr in [
+            ("Home", "12 Kakadeo Kanpur"),
+            ("Work", "44 Civil Lines Kanpur"),
+            ("Other", "7 Swaroop Nagar Kanpur"),
+        ]:
+            r = web.post(
+                "/api/customer/addresses/",
+                {
+                    "label": lbl,
+                    "full_name": "Loc Tester",
+                    "phone": "9876543210",
+                    "address_line": addr,
+                    "city": "Kanpur",
+                    "state": "Uttar Pradesh",
+                    "pincode": "208025",
+                    "latitude": "26.483057",
+                    "longitude": "80.288212",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(r.status_code, 201)
+            self.assertEqual(r.json()["address"]["label"], lbl)
+
+        # Shared Saved Addresses readable via Mobile App DRF Token API
+        token = Token.objects.create(user=self.customer)
+        app_api = APIClient()
+        app_api.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        list_res = app_api.get("/api/customer/addresses/")
+        self.assertEqual(list_res.status_code, 200)
+        labels = [item["label"] for item in list_res.json()["addresses"]]
+        self.assertEqual(set(labels), {"Home", "Work", "Other"})
+
+        work_id = next(a["id"] for a in list_res.json()["addresses"] if a["label"] == "Work")
+        def_res = app_api.post(f"/api/customer/addresses/{work_id}/set-default/")
+        self.assertEqual(def_res.status_code, 200)
+
+        # Fresh login on website automatically restores default saved address
+        fresh_web = Client(SERVER_NAME="127.0.0.1")
+        login_res = fresh_web.post(
+            reverse("login"),
+            {"username": "loctester@tipsycart.in", "password": "StrongPass!123"},
+            follow=True,
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertEqual(fresh_web.session["tipsycart_delivery_location"]["address_id"], work_id)
+        auth_home = fresh_web.get("/")
+        self.assertContains(auth_home, "44 Civil Lines Kanpur, 208025")
+        self.assertContains(auth_home, "tc-loc-label-pills")
+        self.assertContains(auth_home, 'data-label="Home"')
+        self.assertContains(auth_home, 'data-label="Work"')
+        self.assertContains(auth_home, 'data-label="Other"')
+        self.assertContains(auth_home, 'id="tc-loc-acc-label"')
+        self.assertContains(auth_home, 'id="tc-loc-acc-default"')
+
+        # Logout clears session location, and logging back in restores default Work address
+        fresh_web.post(reverse("logout"))
+        relogin_res = fresh_web.post(
+            reverse("login"),
+            {"username": "loctester@tipsycart.in", "password": "StrongPass!123"},
+            follow=True,
+        )
+        self.assertEqual(relogin_res.status_code, 200)
+        self.assertEqual(fresh_web.session["tipsycart_delivery_location"]["address_id"], work_id)
+        self.assertContains(fresh_web.get("/"), "44 Civil Lines Kanpur, 208025")
+
+
+class SameEmailCustomerDriverAuthTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        from delivery.models import DeliveryPartner
+
+        cache.clear()
+        self.User = get_user_model()
+        self.driver_user = self.User.objects.create_user(
+            username="driver_karan",
+            email="karan@tipsycart.in",
+            first_name="Karan Driver",
+            password="DriverPass!1234",
+        )
+        self.partner = DeliveryPartner.objects.create(
+            user=self.driver_user,
+            full_name="Karan Driver",
+            phone="9876501122",
+            email="karan@tipsycart.in",
+            vehicle_type="bike",
+            is_active=True,
+        )
+
+    def test_customer_otp_preserves_driver_identity_and_opens_customer_dashboard(self):
+        import json
+        from unittest.mock import patch
+
+        c = Client(SERVER_NAME="127.0.0.1")
+        with patch("accounts.views.verify_otp_submission", return_value=(True, "Verified", {"otp_id": 1})):
+            res = c.post(
+                reverse("verify_otp"),
+                data=json.dumps({
+                    "email": "karan@tipsycart.in",
+                    "otp": "123456",
+                    "username": "Karan Shopper",
+                    "purpose": "customer_login",
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["redirect_url"], "/dashboard/")
+
+        self.driver_user.refresh_from_db()
+        self.assertEqual(self.driver_user.username, "driver_karan")
+        self.assertEqual(self.driver_user.first_name, "Karan Driver")
+        self.assertEqual(self.User.objects.filter(email__iexact="karan@tipsycart.in").count(), 1)
+
+        dash_res = c.get(reverse("dashboard"))
+        self.assertEqual(dash_res.status_code, 200)
+        self.assertContains(dash_res, "YOUR TIPSY CART ACCOUNT")
+        self.assertContains(dash_res, "Switch to Driver Portal")
+
+    def test_customer_dashboard_accessible_after_driver_login_and_portal_switch(self):
+        c = Client(SERVER_NAME="127.0.0.1")
+
+        # 1. Log into Driver Portal first
+        drv_login = c.post(
+            reverse("delivery:login"),
+            {"username": "driver_karan", "password": "DriverPass!1234"},
+            follow=True,
+        )
+        self.assertEqual(drv_login.status_code, 200)
+        self.assertEqual(c.session.get("tc_active_portal"), "driver")
+
+        # 2. Visiting /login/ after Driver login offers switching without trapping in Driver Dashboard
+        cust_login_page = c.get(reverse("login"))
+        self.assertEqual(cust_login_page.status_code, 200)
+        self.assertContains(cust_login_page, "Continue to Customer Dashboard")
+
+        # 3. Switching to Customer Dashboard opens Customer Dashboard & storefront controls
+        switch_cust = c.get(reverse("login") + "?switch=customer", follow=True)
+        self.assertEqual(switch_cust.status_code, 200)
+        self.assertContains(switch_cust, "YOUR TIPSY CART ACCOUNT")
+        self.assertEqual(c.session.get("tc_active_portal"), "customer")
+
+        home_res = c.get("/")
+        self.assertEqual(home_res.status_code, 200)
+        self.assertContains(home_res, "nav-location-btn")
+        self.assertContains(home_res, "nav-wishlist-link")
+
+        # 4. Switching back to Driver Portal works seamlessly
+        switch_drv = c.post(reverse("switch_portal"), {"target": "driver"}, follow=True)
+        self.assertEqual(switch_drv.status_code, 200)
+        self.assertEqual(c.session.get("tc_active_portal"), "driver")

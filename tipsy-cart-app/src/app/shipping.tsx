@@ -66,21 +66,21 @@ export default function ShippingScreen() {
 
 const styles = StyleSheet.create({
   linkText: {
-    color: '#BE185D',
+    color: '#0F2544',
     fontWeight: '700',
     textDecorationLine: 'underline',
   },
   trackBtn: {
     marginTop: 6,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 10,
     paddingVertical: 10,
     alignItems: 'center',
   },
   trackBtnText: {
-    color: '#BE185D',
+    color: '#0F2544',
     fontSize: 13.5,
     fontWeight: '800',
   },

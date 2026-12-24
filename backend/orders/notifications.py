@@ -194,6 +194,13 @@ def notify_order_placed(order: Order) -> None:
         if len(order_items) > 3:
             items_preview += f" (+{len(order_items) - 3} more)"
 
+        assigned_picker = None
+        try:
+            from staff_portal.services import auto_assign_free_picker
+            assigned_picker = auto_assign_free_picker(order, notify=False)
+        except Exception:
+            logger.exception("Auto-picker assignment failed cleanly for order #%s", order.pk)
+
         for staff_profile in _active_packing_staff_users():
             create_notification(
                 recipient=staff_profile.user,
@@ -208,6 +215,7 @@ def notify_order_placed(order: Order) -> None:
                     "order_id": order.pk,
                     "item_count": item_count,
                     "status": order.status,
+                    "assigned_to_you": bool(assigned_picker and assigned_picker.pk == staff_profile.pk),
                 },
             )
     except Exception:

@@ -54,6 +54,191 @@
     margin: 0 auto;
 }
 
+/* Category Drilldown (Selected Parent -> Subcategories -> Products) */
+.tc-category-drilldown {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 22px;
+    padding: 24px;
+    margin-bottom: 28px;
+    box-shadow: 0 10px 28px rgba(15, 37, 68, 0.06);
+}
+.tc-drilldown-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.tc-drilldown-back-btn {
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f2544;
+    font-weight: 700;
+    font-size: 13.5px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+}
+.tc-drilldown-shop-all {
+    color: #f97316;
+    font-weight: 700;
+    font-size: 13.5px;
+    text-decoration: none;
+}
+.tc-drilldown-banner {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    background: linear-gradient(135deg, #0f2544 0%, #1e3a6d 100%);
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 18px 22px;
+    margin-bottom: 22px;
+}
+.tc-drilldown-banner-img {
+    width: 78px;
+    height: 78px;
+    border-radius: 14px;
+    object-fit: cover;
+    background: #ffffff;
+    flex-shrink: 0;
+}
+.tc-drilldown-title {
+    margin: 0 0 6px;
+    font-size: 22px;
+    font-weight: 800;
+}
+.tc-drilldown-desc {
+    margin: 0;
+    font-size: 14px;
+    color: #e2e8f0;
+    line-height: 1.5;
+}
+.tc-drilldown-sub-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 12px 0 14px;
+}
+.tc-drilldown-sub-header h3 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+    color: #0f2544;
+}
+.tc-drilldown-sub-count {
+    font-size: 13px;
+    font-weight: 700;
+    color: #64748b;
+}
+.tc-drilldown-sub-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 14px;
+}
+.tc-drilldown-sub-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+.tc-drilldown-sub-card.active,
+.tc-drilldown-sub-card:hover {
+    border-color: #f97316;
+    background: #fff7ed;
+}
+.tc-drilldown-sub-card img {
+    width: 68px;
+    height: 68px;
+    border-radius: 12px;
+    object-fit: cover;
+    background: #ffffff;
+}
+.tc-drilldown-sub-card span {
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f2544;
+}
+.tc-drilldown-products-wrap {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid #e2e8f0;
+}
+.tc-drilldown-products-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 16px;
+}
+.tc-drilldown-product-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    text-decoration: none;
+    color: inherit;
+}
+.tc-drilldown-product-img-wrap {
+    height: 130px;
+    border-radius: 10px;
+    background: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+.tc-drilldown-product-img-wrap img {
+    max-width: 90%;
+    max-height: 90%;
+    object-fit: contain;
+}
+.tc-drilldown-product-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.35;
+}
+.tc-drilldown-product-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.tc-drilldown-product-price {
+    font-size: 15px;
+    font-weight: 800;
+    color: #0f2544;
+}
+.tc-drilldown-stock-pill {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+}
+.tc-drilldown-stock-pill.in {
+    background: #dcfce7;
+    color: #166534;
+}
+.tc-drilldown-stock-pill.out {
+    background: #fee2e2;
+    color: #991b1b;
+}
+.tc-drilldown-loading {
+    color: #64748b;
+    font-size: 14px;
+    font-weight: 600;
+}
+
 /* Category Cards Grid */
 .tc-home-category-grid {
     display: grid;

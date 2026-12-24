@@ -565,6 +565,20 @@ Manage your Tipsy Cart account and view your orders.
         <div class="welcome-emoji" aria-hidden="true">🛍️</div>
     </section>
 
+    {% if has_delivery_profile %}
+    <div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:14px;padding:14px 18px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+        <div style="font-size:13px;color:#134e4a;line-height:1.45;">
+            <strong>🛵 Delivery Partner Profile Linked</strong>
+            <div style="color:#0f766e;">Viewing Customer Portal. Your Driver account ({{ user.delivery_profile.partner_id }}) remains separate and intact.</div>
+        </div>
+        <form method="post" action="{% url 'switch_portal' %}" style="margin:0;">
+            {% csrf_token %}
+            <input type="hidden" name="target" value="driver">
+            <button type="submit" style="background:#0f766e;color:#fff;border:none;padding:9px 16px;border-radius:9px;font-weight:700;font-size:12.5px;cursor:pointer;">Switch to Driver Portal →</button>
+        </form>
+    </div>
+    {% endif %}
+
     {% if request.GET.order_placed %}
     <div style="background: #e6f4ea; border: 2px solid #34a853; border-radius: 16px; padding: 18px 22px; margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; box-shadow: 0 4px 14px rgba(52, 168, 83, 0.12);">
         <div style="display: flex; align-items: center; gap: 14px;">
@@ -712,10 +726,18 @@ Manage your Tipsy Cart account and view your orders.
             <div class="hero-card-section">
                 <h4>📍 Delivering To</h4>
                 <div style="font-size: 13px; color: #333; line-height: 1.5;">
-                    <strong style="color: #111;">{{ active_order.full_name }}</strong><br>
+                    <strong style="color: #111;">{{ active_order.full_name }}</strong>
+                    {% if active_order.address_label %}
+                        <span style="background: #EFF6FF; color: #0F2544; border: 1px solid #BFDBFE; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800; margin-left: 6px;">{{ active_order.address_label }}</span>
+                    {% endif %}<br>
                     {{ active_order.address }}<br>
                     {{ active_order.city }}, {{ active_order.state }} - <strong>{{ active_order.pincode }}</strong><br>
                     <span style="color: #666; margin-top: 4px; display: inline-block;">📞 Contact: {{ active_order.phone }}</span>
+                    {% if active_order.delivery_instructions %}
+                        <div style="margin-top: 6px; padding: 5px 9px; background: #FFF7ED; border: 1px solid #FED7AA; border-radius: 8px; font-size: 11.5px; color: #9A3412;">
+                            📝 Instructions: {{ active_order.delivery_instructions }}
+                        </div>
+                    {% endif %}
                 </div>
             </div>
 
@@ -744,13 +766,42 @@ Manage your Tipsy Cart account and view your orders.
                         <p style="margin: 0; color: #888;">Items details recorded</p>
                     {% endfor %}
                 </div>
-                <div style="display: flex; justify-content: space-between; font-size: 13px; padding-top: 6px; border-top: 2px solid #eee;">
-                    <span>Total Amount (COD):</span>
-                    <strong style="color: #a52d55; font-size: 16px;">₹{{ active_order.total_amount }}</strong>
+                <div style="font-size: 12px; color: #475569; padding-top: 6px; border-top: 1px dashed #E2E8F0; margin-top: 6px;">
+                    {% if active_order.item_total %}
+                        <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+                            <span>Item Total</span>
+                            <span>₹{{ active_order.item_total }}</span>
+                        </div>
+                    {% endif %}
+                    <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+                        <span>GST &amp; Taxes / Delivery</span>
+                        <span>₹{{ active_order.tax_amount|default:"0.00" }} • FREE</span>
+                    </div>
+                    {% if active_order.discount_amount and active_order.discount_amount > 0 %}
+                        <div style="display:flex;justify-content:space-between;color:#16A34A;font-weight:700;margin-bottom:2px;">
+                            <span>Coupon Discount</span>
+                            <span>-₹{{ active_order.discount_amount }}</span>
+                        </div>
+                    {% endif %}
+                    {% if active_order.rider_tip and active_order.rider_tip > 0 %}
+                        <div style="display:flex;justify-content:space-between;color:#C2410C;font-weight:700;margin-bottom:2px;">
+                            <span>🙏 Rider Tip</span>
+                            <span>₹{{ active_order.rider_tip }}</span>
+                        </div>
+                    {% endif %}
                 </div>
-                <small style="color: #198754; font-weight: bold; display: block; margin-top: 3px;">
-                    Payment: {{ active_order.get_payment_method_display }}
-                </small>
+                <div style="display: flex; justify-content: space-between; font-size: 13px; padding-top: 6px; border-top: 2px solid #eee;">
+                    <span>Total Amount ({{ active_order.payment_method }}):</span>
+                    <strong style="color: #0F2544; font-size: 16px;">₹{{ active_order.total_amount }}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px;flex-wrap:wrap;">
+                    <small style="color: #198754; font-weight: bold;">
+                        Payment: {{ active_order.get_payment_method_display }}
+                    </small>
+                    <a href="/track-order/?order_id={{ active_order.id }}" style="font-size:12px;font-weight:700;color:#EA580C;text-decoration:none;">
+                        Open Live Tracking →
+                    </a>
+                </div>
             </div>
         </div>
 

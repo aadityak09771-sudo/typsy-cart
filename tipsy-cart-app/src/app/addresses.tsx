@@ -1,7 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -27,6 +26,7 @@ import {
   AddressLabel,
   CustomerAddressRecord,
   hasValidCoords,
+  isManualKanpurLocation,
   normalizeAddressLabel,
 } from '@/services/location';
 
@@ -34,8 +34,13 @@ type AddressFormState = {
   label: AddressLabel;
   full_name: string;
   phone: string;
+  house_flat_number: string;
+  floor_number: string;
+  building_street: string;
+  area_locality: string;
   address_line: string;
   landmark: string;
+  delivery_instructions: string;
   city: string;
   state: string;
   pincode: string;
@@ -45,11 +50,16 @@ type AddressFormState = {
 };
 
 const EMPTY_FORM: AddressFormState = {
-  label: 'Home',
+  label: 'House',
   full_name: '',
   phone: '',
+  house_flat_number: '',
+  floor_number: '',
+  building_street: '',
+  area_locality: '',
   address_line: '',
   landmark: '',
+  delivery_instructions: '',
   city: 'Kanpur',
   state: 'Uttar Pradesh',
   pincode: '',
@@ -58,7 +68,7 @@ const EMPTY_FORM: AddressFormState = {
   is_default: false,
 };
 
-const LABEL_OPTIONS: AddressLabel[] = ['Home', 'Work', 'Other'];
+const LABEL_OPTIONS: AddressLabel[] = ['House', 'Office', 'Other'];
 
 export default function AddressesScreen() {
   const router = useRouter();
@@ -76,6 +86,8 @@ export default function AddressesScreen() {
     selectLocationByAddress,
     cartCount,
     openCart,
+    showToast,
+    showDialog,
   } = useStore();
 
   const [refreshing, setRefreshing] = useState(false);
@@ -116,6 +128,11 @@ export default function AddressesScreen() {
       city: selectedLocation?.city || 'Kanpur',
       state: selectedLocation?.state || 'Uttar Pradesh',
       pincode: selectedLocation?.pincode || '',
+      house_flat_number: selectedLocation?.house_flat_number || '',
+      floor_number: selectedLocation?.floor_number || '',
+      building_street: selectedLocation?.building_street || '',
+      area_locality: selectedLocation?.area_locality || '',
+      delivery_instructions: selectedLocation?.delivery_instructions || '',
       address_line: selectedLocation?.address_line || '',
       latitude: selectedLocation?.latitude || '',
       longitude: selectedLocation?.longitude || '',
@@ -128,11 +145,16 @@ export default function AddressesScreen() {
     setEditingId(item.id);
     setFormError('');
     setForm({
-      label: normalizeAddressLabel(item.label),
+      label: normalizeAddressLabel(item.address_type_display || item.label),
       full_name: item.full_name,
       phone: item.phone.replace(/\D/g, '').slice(0, 10),
+      house_flat_number: item.house_flat_number || '',
+      floor_number: item.floor_number || '',
+      building_street: item.building_street || '',
+      area_locality: item.area_locality || '',
       address_line: item.address_line,
       landmark: item.landmark || '',
+      delivery_instructions: item.delivery_instructions || '',
       city: item.city,
       state: item.state,
       pincode: item.pincode,
@@ -144,17 +166,28 @@ export default function AddressesScreen() {
   }
 
   function handleResolvedAddress(resolved: ResolvedLocationFields) {
-    setForm((current) => ({
-      ...current,
-      city: resolved.city || current.city,
-      state: resolved.state || current.state,
-      pincode: resolved.overwriteEmptyFields
-        ? resolved.pincode ?? ''
-        : resolved.pincode || current.pincode,
-      address_line: resolved.overwriteEmptyFields
-        ? resolved.address_line ?? ''
-        : resolved.address_line || current.address_line,
-    }));
+    setForm((current) => {
+      if (resolved.overwriteEmptyFields) {
+        return {
+          ...current,
+          city: resolved.city || current.city,
+          state: resolved.state || current.state,
+          pincode: resolved.pincode || current.pincode,
+          address_line: current.address_line.trim()
+            ? current.address_line
+            : resolved.address_line || '',
+        };
+      }
+      return {
+        ...current,
+        city: current.city.trim() ? current.city : resolved.city || current.city,
+        state: current.state.trim() ? current.state : resolved.state || current.state,
+        pincode: current.pincode.trim() ? current.pincode : resolved.pincode || '',
+        address_line: current.address_line.trim()
+          ? current.address_line
+          : resolved.address_line || '',
+      };
+    });
   }
 
   async function handleSave() {
@@ -165,45 +198,58 @@ export default function AddressesScreen() {
 
     const fullName = form.full_name.trim();
     const phone = form.phone.replace(/\D/g, '');
-    const addressLine = form.address_line.trim();
+    const houseFlat = form.house_flat_number.trim();
+    const floorNum = form.floor_number.trim();
+    const buildingStreet = form.building_street.trim();
+    const areaLocality = form.area_locality.trim();
     const landmark = form.landmark.trim();
+    const deliveryInstructions = form.delivery_instructions.trim();
     const city = form.city.trim();
     const state = form.state.trim();
     const pincode = form.pincode.trim();
 
+    const structuredParts = [
+      houseFlat,
+      floorNum ? (floorNum.toLowerCase().includes('floor') ? floorNum : `Floor ${floorNum}`) : '',
+      buildingStreet,
+      areaLocality,
+    ].filter(Boolean);
+    const addressLine = (form.address_line.trim() || structuredParts.join(', ')).slice(0, 255);
+
     if (!fullName || !phone || !addressLine || !city || !state || !pincode) {
-      const msg = 'Saari required address details fill karein.';
+      const msg = 'Please fill in all required address fields.';
       setFormError(msg);
-      Alert.alert('Missing details', msg);
+      showDialog({ title: 'Missing Details', message: msg, tone: 'warning' });
       return;
     }
 
     if (fullName.length > 150 || addressLine.length > 255) {
-      const msg = 'Name ya address bahut lamba hai.';
+      const msg = 'Name or address exceeds maximum allowed length.';
       setFormError(msg);
-      Alert.alert('Invalid details', msg);
+      showDialog({ title: 'Invalid Details', message: msg, tone: 'warning' });
       return;
     }
 
     if (!/^[6-9]\d{9}$/.test(phone)) {
-      const msg = 'Valid 10-digit Indian mobile number enter karein.';
+      const msg = 'Please enter a valid 10-digit Indian mobile number.';
       setFormError(msg);
-      Alert.alert('Invalid phone', msg);
+      showDialog({ title: 'Invalid Phone Number', message: msg, tone: 'warning' });
       return;
     }
 
     if (!/^\d{6}$/.test(pincode)) {
-      const msg = '6-digit PIN code enter karein.';
+      const msg = 'Please enter a valid 6-digit PIN code.';
       setFormError(msg);
-      Alert.alert('Invalid pincode', msg);
+      showDialog({ title: 'Invalid PIN Code', message: msg, tone: 'warning' });
       return;
     }
 
-    if (!hasValidCoords(form.latitude, form.longitude)) {
+    const coordsPresent = hasValidCoords(form.latitude, form.longitude);
+    if (!coordsPresent && !isManualKanpurLocation(city, pincode)) {
       const msg =
-        'Delivery eligibility (10 km Kanpur) verify karne ke liye upar GPS use karein, Kanpur area chip select karein, ya coordinates pin karein.';
+        'Please use Current Location, select a Kanpur area, or enter a Kanpur address with a valid 208xxx PIN code.';
       setFormError(msg);
-      Alert.alert('Delivery Pin Required', msg);
+      showDialog({ title: 'Kanpur Delivery Verification', message: msg, tone: 'info' });
       return;
     }
 
@@ -214,13 +260,18 @@ export default function AddressesScreen() {
           label: form.label,
           full_name: fullName,
           phone,
+          house_flat_number: houseFlat,
+          floor_number: floorNum,
+          building_street: buildingStreet,
+          area_locality: areaLocality,
+          delivery_instructions: deliveryInstructions,
           address_line: addressLine,
           landmark,
           city,
           state,
           pincode,
-          latitude: form.latitude.trim(),
-          longitude: form.longitude.trim(),
+          latitude: coordsPresent ? form.latitude.trim() : null,
+          longitude: coordsPresent ? form.longitude.trim() : null,
           is_default: form.is_default,
         },
         editingId
@@ -229,16 +280,15 @@ export default function AddressesScreen() {
       setFormVisible(false);
       setEditingId(null);
       setForm(EMPTY_FORM);
-      Alert.alert(
-        'Success',
-        editingId
-          ? 'Address update ho gaya aur aapke account ke saath sync hai.'
-          : 'Address save ho gaya aur aapke account ke saath sync hai!'
+      showToast(
+        editingId ? 'Address Updated' : 'Address Saved',
+        'Synced with your TipsyCart account.',
+        'success'
       );
     } catch (error) {
-      const parsed = parseApiError(error, 'Address save nahi ho paaya.');
+      const parsed = parseApiError(error, 'Could not save address.');
       setFormError(parsed.message);
-      Alert.alert('Address Validation', parsed.message);
+      showDialog({ title: 'Address Validation', message: parsed.message, tone: 'error' });
     } finally {
       setSaving(false);
     }
@@ -256,18 +306,20 @@ export default function AddressesScreen() {
           typeof res.distance_km === 'number'
             ? ` (${res.distance_km} km from store)`
             : '';
-        Alert.alert(
-          'Delivery Unavailable',
-          `${res.error || 'TipsyCart currently delivers only in selected areas of Kanpur.'}${distText}`
-        );
+        showDialog({
+          title: 'Delivery Unavailable',
+          message: `${res.error || 'TipsyCart currently delivers only within 10 km of Geeta Nagar, Kanpur.'}${distText}`,
+          tone: 'warning',
+        });
         return;
       }
 
-      Alert.alert(
+      showToast(
         'Delivery Location Updated',
         `Delivering to ${res.location.display}${
           typeof res.distance_km === 'number' ? ` (${res.distance_km} km away)` : ''
-        }.`
+        }.`,
+        'success'
       );
     } finally {
       setBusyAddressId(null);
@@ -281,35 +333,42 @@ export default function AddressesScreen() {
     setBusyAddressId(item.id);
     try {
       await makeDefaultAddress(item.id);
+      showToast('Default Address Updated', item.label, 'success');
     } catch (error) {
-      const parsed = parseApiError(error, 'Default address set nahi ho paaya.');
-      Alert.alert('Error', parsed.message);
+      const parsed = parseApiError(error, 'Could not set default address.');
+      showToast('Error', parsed.message, 'error');
     } finally {
       setBusyAddressId(null);
     }
   }
 
   function handleDelete(item: CustomerAddressRecord) {
-    Alert.alert('Delete address?', 'Kya aap yeh saved address delete karna chahte hain?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          void (async () => {
-            setBusyAddressId(item.id);
-            try {
-              await removeAddress(item.id);
-            } catch (error) {
-              const parsed = parseApiError(error, 'Address delete nahi ho paaya.');
-              Alert.alert('Error', parsed.message);
-            } finally {
-              setBusyAddressId(null);
-            }
-          })();
+    showDialog({
+      title: 'Delete Address?',
+      message: 'Are you sure you want to remove this saved delivery address?',
+      tone: 'warning',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusyAddressId(item.id);
+              try {
+                await removeAddress(item.id);
+                showToast('Address Deleted', 'Saved address removed.', 'info');
+              } catch (error) {
+                const parsed = parseApiError(error, 'Could not delete address.');
+                showToast('Error', parsed.message, 'error');
+              } finally {
+                setBusyAddressId(null);
+              }
+            })();
+          },
         },
-      },
-    ]);
+      ],
+    });
   }
 
   function renderAddress({ item }: { item: CustomerAddressRecord }) {
@@ -410,8 +469,8 @@ export default function AddressesScreen() {
           <Text style={styles.emptyEmoji}>📍</Text>
           <Text style={styles.emptyTitle}>Login to Sync Saved Addresses</Text>
           <Text style={styles.emptyText}>
-            Aapke saved delivery addresses TipsyCart website aur app dono par
-            automatically sync hote hain. Login karke addresses manage karein.
+            Your saved delivery addresses sync automatically across the TipsyCart
+            website and app. Sign in to manage your addresses.
           </Text>
           <Pressable
             style={styles.loginBtn}
@@ -445,7 +504,7 @@ export default function AddressesScreen() {
 
           {addressesLoading && addresses.length === 0 ? (
             <View style={styles.loadingWrap}>
-              <ActivityIndicator size="large" color="#D63384" />
+              <ActivityIndicator size="large" color="#F97316" />
               <Text style={styles.emptyText}>Loading saved addresses...</Text>
             </View>
           ) : (
@@ -458,8 +517,8 @@ export default function AddressesScreen() {
                 <RefreshControl
                   refreshing={refreshing}
                   onRefresh={() => void handleRefresh()}
-                  colors={['#D63384']}
-                  tintColor="#D63384"
+                  colors={['#F97316']}
+                  tintColor="#F97316"
                 />
               }
               ListEmptyComponent={
@@ -555,7 +614,52 @@ export default function AddressesScreen() {
               editable={!saving}
             />
 
-            <Text style={styles.label}>House No. / Street / Area *</Text>
+            <View style={styles.row}>
+              <View style={styles.halfCol}>
+                <Text style={styles.label}>House / Flat No. *</Text>
+                <TextInput
+                  style={styles.input}
+                  value={form.house_flat_number}
+                  onChangeText={(value) => updateField('house_flat_number', value)}
+                  placeholder="e.g. 117/426/14 O Block"
+                  maxLength={120}
+                  editable={!saving}
+                />
+              </View>
+              <View style={styles.halfCol}>
+                <Text style={styles.label}>Floor Number</Text>
+                <TextInput
+                  style={styles.input}
+                  value={form.floor_number}
+                  onChangeText={(value) => updateField('floor_number', value)}
+                  placeholder="e.g. 1st Floor"
+                  maxLength={60}
+                  editable={!saving}
+                />
+              </View>
+            </View>
+
+            <Text style={styles.label}>Building / Street</Text>
+            <TextInput
+              style={styles.input}
+              value={form.building_street}
+              onChangeText={(value) => updateField('building_street', value)}
+              placeholder="Apartment, street, or lane"
+              maxLength={180}
+              editable={!saving}
+            />
+
+            <Text style={styles.label}>Area / Locality *</Text>
+            <TextInput
+              style={styles.input}
+              value={form.area_locality}
+              onChangeText={(value) => updateField('area_locality', value)}
+              placeholder="e.g. Geeta Nagar, Kakadeo"
+              maxLength={180}
+              editable={!saving}
+            />
+
+            <Text style={styles.label}>Address Summary *</Text>
             <TextInput
               style={[styles.input, styles.multiline]}
               value={form.address_line}
@@ -563,6 +667,16 @@ export default function AddressesScreen() {
               placeholder="House number, building, street, area"
               multiline
               maxLength={255}
+              editable={!saving}
+            />
+
+            <Text style={styles.label}>Delivery Instructions (Optional)</Text>
+            <TextInput
+              style={styles.input}
+              value={form.delivery_instructions}
+              onChangeText={(value) => updateField('delivery_instructions', value)}
+              placeholder="e.g. Leave at door, avoid ringing bell"
+              maxLength={250}
               editable={!saving}
             />
 
@@ -656,7 +770,7 @@ export default function AddressesScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#FFF8FA' },
+  safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -666,22 +780,22 @@ const styles = StyleSheet.create({
     borderBottomColor: '#F1DFE8',
     backgroundColor: '#FFFFFF',
   },
-  back: { fontSize: 32, color: '#C21868', lineHeight: 34 },
-  title: { fontSize: 20, fontWeight: '900', color: '#351B2A' },
+  back: { fontSize: 32, color: '#0F2544', lineHeight: 34 },
+  title: { fontSize: 20, fontWeight: '900', color: '#0F2544' },
   cartPillBtn: {
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  cartPillText: { color: '#A51655', fontSize: 12, fontWeight: '800' },
+  cartPillText: { color: '#0F2544', fontSize: 12, fontWeight: '800' },
   intro: { padding: 20, paddingBottom: 8 },
-  introTitle: { fontSize: 19, fontWeight: '900', color: '#351B2A' },
-  introText: { color: '#806676', marginTop: 6, fontSize: 13, lineHeight: 19 },
+  introTitle: { fontSize: 19, fontWeight: '900', color: '#0F2544' },
+  introText: { color: '#64748B', marginTop: 6, fontSize: 13, lineHeight: 19 },
   addButton: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     padding: 15,
     borderRadius: 14,
     alignItems: 'center',
@@ -698,15 +812,15 @@ const styles = StyleSheet.create({
   addressCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F0DFE8',
+    borderColor: '#E2E8F0',
     borderRadius: 17,
     padding: 16,
     marginBottom: 13,
   },
   addressCardSelected: {
-    borderColor: '#D63384',
+    borderColor: '#F97316',
     borderWidth: 1.5,
-    backgroundColor: '#FFF5F9',
+    backgroundColor: '#F8FAFC',
   },
   cardTop: {
     flexDirection: 'row',
@@ -759,8 +873,8 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#B45309',
   },
-  name: { color: '#351B2A', fontSize: 16, fontWeight: '900', marginBottom: 4 },
-  detail: { color: '#806676', fontSize: 13, lineHeight: 20 },
+  name: { color: '#0F2544', fontSize: 16, fontWeight: '900', marginBottom: 4 },
+  detail: { color: '#64748B', fontSize: 13, lineHeight: 20 },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -779,20 +893,20 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     fontSize: 12,
   },
-  actionText: { color: '#C21868', fontWeight: '800', fontSize: 12 },
+  actionText: { color: '#0F2544', fontWeight: '800', fontSize: 12 },
   deleteText: { color: '#C02D59', fontWeight: '800', fontSize: 12 },
   empty: { alignItems: 'center', padding: 35 },
   loadingWrap: { alignItems: 'center', padding: 40, gap: 10 },
   emptyEmoji: { fontSize: 45 },
   emptyTitle: {
-    color: '#351B2A',
+    color: '#0F2544',
     fontSize: 17,
     fontWeight: '900',
     marginTop: 12,
     textAlign: 'center',
   },
   emptyText: {
-    color: '#806676',
+    color: '#64748B',
     textAlign: 'center',
     marginTop: 8,
     fontSize: 13,
@@ -802,14 +916,14 @@ const styles = StyleSheet.create({
     margin: 20,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F0DFE8',
+    borderColor: '#E2E8F0',
     borderRadius: 18,
     padding: 24,
     alignItems: 'center',
   },
   loginBtn: {
     marginTop: 16,
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     paddingHorizontal: 22,
     paddingVertical: 13,
     borderRadius: 13,
@@ -838,7 +952,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   retryText: {
-    color: '#C21868',
+    color: '#0F2544',
     fontWeight: '900',
     fontSize: 12.5,
     marginLeft: 10,
@@ -847,7 +961,7 @@ const styles = StyleSheet.create({
   formTitle: {
     fontSize: 21,
     fontWeight: '900',
-    color: '#351B2A',
+    color: '#0F2544',
     marginBottom: 8,
   },
   formErrorBox: {
@@ -865,7 +979,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   label: {
-    color: '#513347',
+    color: '#1E293B',
     fontSize: 13,
     fontWeight: '800',
     marginTop: 13,
@@ -880,17 +994,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#E9D4E0',
+    borderColor: '#E2E8F0',
     backgroundColor: '#FFFFFF',
   },
   labelChipActive: {
-    backgroundColor: '#D63384',
-    borderColor: '#D63384',
+    backgroundColor: '#F97316',
+    borderColor: '#F97316',
   },
   labelChipText: {
     fontSize: 12.5,
     fontWeight: '800',
-    color: '#513347',
+    color: '#1E293B',
   },
   labelChipTextActive: {
     color: '#FFFFFF',
@@ -905,10 +1019,10 @@ const styles = StyleSheet.create({
   input: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E9D4E0',
+    borderColor: '#E2E8F0',
     borderRadius: 13,
     padding: 14,
-    color: '#351B2A',
+    color: '#0F2544',
     fontSize: 14,
   },
   multiline: { minHeight: 85, textAlignVertical: 'top' },
@@ -920,12 +1034,12 @@ const styles = StyleSheet.create({
   },
   defaultToggleBox: {
     fontSize: 18,
-    color: '#C21868',
+    color: '#0F2544',
   },
   defaultToggleText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#351B2A',
+    color: '#0F2544',
   },
   cancelButton: { alignItems: 'center', padding: 14 },
   cancelText: { color: '#8D5471', fontWeight: '800' },

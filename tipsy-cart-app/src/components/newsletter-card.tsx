@@ -109,9 +109,9 @@ export function NewsletterCard() {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 18,
     padding: 16,
     marginBottom: 14,
@@ -120,7 +120,7 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 1.2,
-    color: '#9D174D',
+    color: '#0F2544',
     marginBottom: 4,
   },
   title: {
@@ -131,7 +131,7 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 12.5,
     lineHeight: 18,
-    color: '#5B4655',
+    color: '#475569',
     marginTop: 4,
     marginBottom: 12,
   },
@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F472B6',
+    borderColor: '#F97316',
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 11,
@@ -152,7 +152,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   button: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     borderRadius: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,

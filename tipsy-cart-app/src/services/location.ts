@@ -2,13 +2,19 @@ import { isAxiosError } from 'axios';
 import * as Location from 'expo-location';
 import { apiClient, parseApiError } from './api';
 
-export type AddressLabel = 'Home' | 'Work' | 'Other';
+export type AddressLabel = 'House' | 'Office' | 'Home' | 'Work' | 'Other';
 
 export type CustomerAddressRecord = {
   id: number;
   label: AddressLabel;
+  address_type_display?: 'House' | 'Office' | 'Other' | string;
   full_name: string;
   phone: string;
+  house_flat_number?: string;
+  floor_number?: string;
+  building_street?: string;
+  area_locality?: string;
+  delivery_instructions?: string;
   address_line: string;
   landmark: string;
   city: string;
@@ -25,6 +31,11 @@ export type CustomerAddressPayload = {
   label: AddressLabel;
   full_name: string;
   phone: string;
+  house_flat_number?: string;
+  floor_number?: string;
+  building_street?: string;
+  area_locality?: string;
+  delivery_instructions?: string;
   address_line: string;
   landmark?: string;
   city: string;
@@ -35,11 +46,17 @@ export type CustomerAddressPayload = {
   is_default?: boolean;
 };
 
+export type DeliveryLocationSource = 'gps' | 'saved_address' | 'manual';
+
 export type SelectedDeliveryLocation = {
   address_id: number | null;
   label: string;
   full_name: string;
   phone: string;
+  house_flat_number?: string;
+  floor_number?: string;
+  building_street?: string;
+  area_locality?: string;
   address_line: string;
   city: string;
   state: string;
@@ -48,6 +65,8 @@ export type SelectedDeliveryLocation = {
   longitude: string;
   distance_km: number | null;
   display: string;
+  source?: DeliveryLocationSource;
+  delivery_instructions?: string;
 };
 
 export type AddressListResponse = {
@@ -72,9 +91,18 @@ export type LocationSelectPayload =
       city: string;
       state: string;
       pincode?: string;
-      latitude: string | number;
-      longitude: string | number;
+      latitude?: string | number | null;
+      longitude?: string | number | null;
     };
+
+export function isManualKanpurLocation(
+  city?: string | null,
+  pincode?: string | null
+): boolean {
+  const cleanCity = String(city ?? '').trim().toLowerCase();
+  const cleanPin = String(pincode ?? '').trim();
+  return cleanCity.includes('kanpur') && /^208\d{3}$/.test(cleanPin);
+}
 
 export type LocationSelectResponse = {
   success: boolean;
@@ -180,10 +208,12 @@ function authHeaderConfig(tokenOverride?: string) {
 }
 
 export function normalizeAddressLabel(raw: unknown): AddressLabel {
-  if (raw === 'Work' || raw === 'Other') {
-    return raw;
-  }
-  return 'Home';
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'office') return 'Office';
+  if (clean === 'work') return 'Office';
+  if (clean === 'other') return 'Other';
+  if (clean === 'home' || clean === 'house') return 'House';
+  return 'House';
 }
 
 export async function fetchCustomerAddresses(
@@ -194,7 +224,7 @@ export async function fetchCustomerAddresses(
     authHeaderConfig(tokenOverride)
   );
   if (!response.data?.success) {
-    throw new Error(response.data?.error || 'Saved addresses load nahi ho paaye.');
+    throw new Error(response.data?.error || 'Could not load saved addresses.');
   }
   return Array.isArray(response.data.addresses) ? response.data.addresses : [];
 }
@@ -209,7 +239,7 @@ export async function createCustomerAddress(
     authHeaderConfig(tokenOverride)
   );
   if (!response.data?.success || !response.data.address) {
-    throw new Error(response.data?.error || 'Address save nahi ho paaya.');
+    throw new Error(response.data?.error || 'Could not save address.');
   }
   return response.data.address;
 }
@@ -225,7 +255,7 @@ export async function updateCustomerAddress(
     authHeaderConfig(tokenOverride)
   );
   if (!response.data?.success || !response.data.address) {
-    throw new Error(response.data?.error || 'Address update nahi ho paaya.');
+    throw new Error(response.data?.error || 'Could not update address.');
   }
   return response.data.address;
 }
@@ -239,7 +269,7 @@ export async function deleteCustomerAddress(
     authHeaderConfig(tokenOverride)
   );
   if (!response.data?.success) {
-    throw new Error(response.data?.error || 'Address delete nahi ho paaya.');
+    throw new Error(response.data?.error || 'Could not delete address.');
   }
 }
 
@@ -253,7 +283,7 @@ export async function setDefaultCustomerAddress(
     authHeaderConfig(tokenOverride)
   );
   if (!response.data?.success || !response.data.address) {
-    throw new Error(response.data?.error || 'Default address set nahi ho paaya.');
+    throw new Error(response.data?.error || 'Could not set default address.');
   }
   return response.data.address;
 }
@@ -281,7 +311,7 @@ export async function selectDeliveryLocation(
         };
       }
     }
-    const parsed = parseApiError(error, 'Delivery location verify nahi ho payi.');
+    const parsed = parseApiError(error, 'Could not verify delivery location.');
     return {
       success: false,
       serviceable: false,
@@ -375,6 +405,38 @@ type RuntimeGeolocation = {
   ) => void;
 };
 
+export type LocationGpsErrorCode =
+  | 'GPS_DISABLED'
+  | 'PERMISSION_DENIED'
+  | 'PERMISSION_PERMANENTLY_DENIED'
+  | 'TIMEOUT'
+  | 'UNAVAILABLE';
+
+export class LocationGpsError extends Error {
+  code: LocationGpsErrorCode;
+
+  constructor(code: LocationGpsErrorCode, message: string) {
+    super(message);
+    this.name = 'LocationGpsError';
+    this.code = code;
+  }
+}
+
+export async function getForegroundLocationPermissionStatus(): Promise<{
+  granted: boolean;
+  canAskAgain: boolean;
+}> {
+  try {
+    const perm = await Location.getForegroundPermissionsAsync();
+    return {
+      granted: perm.status === 'granted',
+      canAskAgain: perm.canAskAgain ?? true,
+    };
+  } catch {
+    return { granted: false, canAskAgain: true };
+  }
+}
+
 export async function tryGetCurrentCoordinates(): Promise<{
   latitude: string;
   longitude: string;
@@ -386,20 +448,33 @@ export async function tryGetCurrentCoordinates(): Promise<{
   try {
     const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
     if (!servicesEnabled) {
-      explicitError = new Error(
-        'Device Location / GPS services are off. Turn on High-Accuracy Location in Android Settings or adjust the map pin below.'
+      explicitError = new LocationGpsError(
+        'GPS_DISABLED',
+        'Device Location / GPS services are off. Turn on Location in Android Settings or adjust the map pin below.'
       );
       throw explicitError;
     }
 
-    const permission = await Location.requestForegroundPermissionsAsync();
-    if (permission.status !== 'granted') {
-      explicitError = new Error(
-        permission.canAskAgain
-          ? 'Location permission denied. Please allow Precise Location access or select your pin on the map.'
-          : 'Location permission is disabled in App Settings. Enable Precise Location in Android Settings or choose your pin manually.'
-      );
-      throw explicitError;
+    const existingPerm = await Location.getForegroundPermissionsAsync();
+    if (existingPerm.status !== 'granted') {
+      if (!existingPerm.canAskAgain) {
+        explicitError = new LocationGpsError(
+          'PERMISSION_PERMANENTLY_DENIED',
+          'Location permission is permanently denied. Enable Precise Location in App Settings or choose your pin manually.'
+        );
+        throw explicitError;
+      }
+
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') {
+        explicitError = new LocationGpsError(
+          permission.canAskAgain ? 'PERMISSION_DENIED' : 'PERMISSION_PERMANENTLY_DENIED',
+          permission.canAskAgain
+            ? 'Location permission denied. Please allow Location access or select your pin on the map.'
+            : 'Location permission is disabled in App Settings. Enable Location in Android Settings or choose your pin manually.'
+        );
+        throw explicitError;
+      }
     }
 
     const gpsPromise = Location.getCurrentPositionAsync({
@@ -411,7 +486,8 @@ export async function tryGetCurrentCoordinates(): Promise<{
       setTimeout(
         () =>
           reject(
-            new Error(
+            new LocationGpsError(
+              'TIMEOUT',
               'GPS lock timed out. Move near a window or open sky, or pin your location directly on the map below.'
             )
           ),
@@ -457,15 +533,15 @@ export async function tryGetCurrentCoordinates(): Promise<{
           },
           (err) => {
             if (err?.code === 1) {
-              reject(new Error('Location permission denied. Allow location access or pin your location on the map.'));
+              reject(new Error('Location permission denied. Allow location access or enter your Kanpur address manually below.'));
               return;
             }
             if (err?.code === 2) {
-              reject(new Error('Device location is unavailable right now. Use the map pin or select a Kanpur area.'));
+              reject(new Error('Device location is unavailable right now. Select a Kanpur area or enter your Kanpur address manually.'));
               return;
             }
             if (err?.code === 3) {
-              reject(new Error('GPS request timed out. Move to an open area or pin your location on the map.'));
+              reject(new Error('GPS request timed out. Retry outdoors or enter your Kanpur address manually below.'));
               return;
             }
             reject(new Error(err?.message || 'Could not detect GPS location.'));
@@ -479,7 +555,7 @@ export async function tryGetCurrentCoordinates(): Promise<{
       throw expoErr;
     }
     throw new Error(
-      'Unable to detect device GPS location. Adjust your pin on the map or choose a Kanpur area below.'
+      'Unable to detect device GPS location. Choose a Kanpur area or enter your Kanpur address manually below.'
     );
   }
 }

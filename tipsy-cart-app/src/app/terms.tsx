@@ -54,16 +54,16 @@ export default function TermsScreen() {
 const styles = StyleSheet.create({
   linkBtn: {
     marginTop: 6,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 14,
     alignItems: 'center',
   },
   linkBtnText: {
-    color: '#BE185D',
+    color: '#0F2544',
     fontSize: 13.5,
     fontWeight: '800',
   },

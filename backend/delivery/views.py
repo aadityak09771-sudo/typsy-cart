@@ -1,5 +1,6 @@
 import json
 from functools import wraps
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.forms import AuthenticationForm
@@ -20,7 +21,10 @@ from .tracking_service import (
     ACTIVE_DELIVERY_STATUSES,
     TERMINAL_DELIVERY_STATUSES,
     build_order_tracking_payload,
+    clear_partner_standby_location,
+    get_partner_standby_location,
     partner_has_active_delivery,
+    set_partner_standby_location,
     stop_location_sharing_if_idle,
     stop_partner_location_sharing,
     update_partner_location,
@@ -66,6 +70,8 @@ def delivery_partner_required(view_func):
             messages.error(request, "Access denied. Your account is not authorized as a delivery partner.")
             return redirect("delivery:login")
 
+        if hasattr(request, "session"):
+            request.session["tc_active_portal"] = "driver"
         return view_func(request, *args, **kwargs)
 
     return _wrapped_view
@@ -76,7 +82,11 @@ def partner_login(request):
 
     if request.user.is_authenticated:
         if hasattr(request.user, "delivery_profile") and request.user.delivery_profile.is_active:
-            return redirect("delivery:dashboard")
+            if request.session.get("tc_active_portal") != "customer":
+                return redirect("delivery:dashboard")
+            if request.GET.get("switch") == "driver":
+                request.session["tc_active_portal"] = "driver"
+                return redirect("delivery:dashboard")
 
     ip = _get_client_ip(request)
     ip_cache_key = f"driver_login_failures_{ip}"
@@ -146,6 +156,7 @@ def partner_login(request):
                 clear_login_security_state("driver", request, submitted_identifier)
 
                 login(request, user, backend="accounts.backends.AutoAdminBackend")
+                request.session["tc_active_portal"] = "driver"
                 messages.success(request, f"Welcome back, {partner.get_display_name()}! 🛵")
 
                 if redirect_to and url_has_allowed_host_and_scheme(
@@ -181,6 +192,15 @@ def partner_login(request):
             "form": form,
             "next": redirect_to if redirect_to != "/delivery/dashboard/" else "",
             "captcha_challenge": captcha_challenge,
+            "customer_session_notice": (
+                request.user.is_authenticated
+                and request.session.get("tc_active_portal") == "customer"
+            ),
+            "can_switch_to_driver": (
+                request.user.is_authenticated
+                and hasattr(request.user, "delivery_profile")
+                and request.user.delivery_profile.is_active
+            ),
         },
     )
 
@@ -188,7 +208,11 @@ def partner_login(request):
 def partner_register(request):
     if request.user.is_authenticated:
         if hasattr(request.user, "delivery_profile") and request.user.delivery_profile.is_active:
-            return redirect("delivery:dashboard")
+            if request.session.get("tc_active_portal") != "customer":
+                return redirect("delivery:dashboard")
+            if request.GET.get("switch") == "driver":
+                request.session["tc_active_portal"] = "driver"
+                return redirect("delivery:dashboard")
 
     if request.method == "POST":
         form = DeliveryPartnerRegistrationForm(request.POST)
@@ -196,6 +220,7 @@ def partner_register(request):
             partner = form.save()
             # Log the new partner in automatically
             login(request, partner.user, backend="accounts.backends.AutoAdminBackend")
+            request.session["tc_active_portal"] = "driver"
             messages.success(
                 request,
                 f"🎉 Welcome aboard, {partner.get_display_name()}! Your driver account ({partner.partner_id}) has been created successfully."
@@ -212,6 +237,7 @@ def partner_register(request):
 def partner_logout(request):
     if request.user.is_authenticated and hasattr(request.user, "delivery_profile"):
         stop_partner_location_sharing(request.user.delivery_profile, clear_coords=True)
+        clear_partner_standby_location(request.user.delivery_profile)
     logout(request)
     request.session.flush()
     messages.success(request, "You have been logged out of the Delivery Partner portal.")
@@ -233,7 +259,7 @@ def partner_dashboard(request):
 
     all_assignments = (
         DeliveryAssignment.objects.filter(partner=partner)
-        .select_related("order")
+        .select_related("order", "order__delivery_address_ref")
         .prefetch_related("order__items")
         .order_by("-assigned_at")
     )
@@ -276,6 +302,8 @@ def partner_dashboard(request):
         "has_active_deliveries": has_active_deliveries,
         "nearby_offers": nearby_offers,
         "store_pickup": store_pickup,
+        "standby_location": get_partner_standby_location(partner),
+        "availability_choices": DeliveryPartner.AVAILABILITY_CHOICES,
     }
     return render(request, "delivery/dashboard.html", context)
 
@@ -303,13 +331,13 @@ def respond_offer_view(request, order_id):
 def partner_order_detail(request, order_id):
     partner = request.user.delivery_profile
     assignment = get_object_or_404(
-        DeliveryAssignment.objects.select_related("order").prefetch_related("order__items"),
+        DeliveryAssignment.objects.select_related("order", "order__delivery_address_ref").prefetch_related("order__items"),
         order_id=order_id,
         partner=partner,
     )
     order = assignment.order
     history = order.status_history.all()
-    from delivery.dispatch_service import get_store_pickup_context
+    from delivery.dispatch_service import get_order_handover_pin, get_store_pickup_context
 
     can_view_customer_details = assignment.status in (
         "Picked Up",
@@ -318,6 +346,16 @@ def partner_order_detail(request, order_id):
         "Delivery Failed",
     )
 
+    from orders.photo_service import get_order_building_photo_url, is_user_authorized_for_building_photo
+
+    has_building_photo = bool(
+        can_view_customer_details
+        and order.building_photo
+        and not order.building_photo_deleted_at
+        and is_user_authorized_for_building_photo(request.user, order)
+    )
+    building_photo_url = get_order_building_photo_url(order, request=request) if has_building_photo else ""
+
     context = {
         "partner": partner,
         "assignment": assignment,
@@ -325,6 +363,10 @@ def partner_order_detail(request, order_id):
         "history": history,
         "store_pickup": get_store_pickup_context(),
         "can_view_customer_details": can_view_customer_details,
+        "has_building_photo": has_building_photo,
+        "building_photo_url": building_photo_url,
+        "pickup_pin": get_order_handover_pin(order) if assignment.status in ("Assigned", "Accepted", "Picked Up") else "",
+        "require_delivery_otp": bool(getattr(settings, "REQUIRE_DELIVERY_OTP", False)),
     }
     return render(request, "delivery/order_detail.html", context)
 
@@ -347,6 +389,9 @@ def accept_assignment(request, assignment_id):
 
         assignment.order.status = "Accepted"
         assignment.order.save(update_fields=["status"])
+        from orders.services import attribute_order_tip_to_partner
+
+        attribute_order_tip_to_partner(assignment.order, partner)
 
         OrderStatusHistory.objects.create(
             order=assignment.order,
@@ -430,6 +475,13 @@ def pickup_assignment(request, assignment_id):
         if assignment.status != "Accepted":
             messages.error(request, "Order must be accepted before it can be picked up.")
             return redirect("delivery:dashboard")
+
+        submitted_pin = (request.POST.get("pickup_pin") or "").strip()
+        if submitted_pin:
+            from delivery.dispatch_service import get_order_handover_pin
+            if submitted_pin != get_order_handover_pin(assignment.order):
+                messages.error(request, "Incorrect Store Pickup PIN. Please verify the 4-digit code with the store picker.")
+                return redirect("delivery:order_detail", order_id=assignment.order_id)
 
         old_status = assignment.order.status
         assignment.status = "Picked Up"
@@ -524,6 +576,13 @@ def deliver_assignment(request, assignment_id):
             messages.error(request, "Order must be Out for Delivery before marking as Delivered.")
             return redirect("delivery:dashboard")
 
+        submitted_otp = (request.POST.get("delivery_otp") or "").strip()
+        if submitted_otp or getattr(settings, "REQUIRE_DELIVERY_OTP", False):
+            from delivery.dispatch_service import get_order_delivery_otp
+            if submitted_otp != get_order_delivery_otp(assignment.order):
+                messages.error(request, "Incorrect customer Delivery OTP. Please verify the 4-digit OTP on customer's order screen.")
+                return redirect("delivery:order_detail", order_id=assignment.order_id)
+
         old_status = assignment.order.status
         now = timezone.now()
         assignment.status = "Delivered"
@@ -533,6 +592,11 @@ def deliver_assignment(request, assignment_id):
         assignment.order.status = "Delivered"
         assignment.order.save(update_fields=["status"])
         sync_coupon_redemption_for_order_status(assignment.order, "Delivered", previous_status=old_status)
+        from orders.photo_service import delete_order_building_photo
+        from orders.services import release_order_tip_on_delivery
+
+        release_order_tip_on_delivery(assignment.order, partner, actor_user=request.user)
+        delete_order_building_photo(assignment.order, reason="delivered")
 
         OrderStatusHistory.objects.create(
             order=assignment.order,
@@ -631,6 +695,7 @@ def partner_profile(request):
         partner.save()
         if partner.availability_status == "offline":
             stop_partner_location_sharing(partner, clear_coords=True)
+            clear_partner_standby_location(partner)
         messages.success(request, "Profile updated successfully.")
         return redirect("delivery:profile")
 
@@ -683,7 +748,86 @@ def stop_partner_location_api(request):
         return JsonResponse({"success": False, "error": "Active Delivery Partner account required."}, status=403)
 
     stop_partner_location_sharing(partner, clear_coords=True)
+    clear_partner_standby_location(partner)
     return JsonResponse({"success": True, "is_sharing_location": False})
+
+
+@require_POST
+def update_partner_availability_api(request):
+    """
+    1-click availability status toggle from the Delivery Partner Dashboard
+    ('available', 'busy', 'offline'). Persists immediately in the database.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"success": False, "error": "Authentication required."}, status=401)
+    try:
+        partner = request.user.delivery_profile
+    except DeliveryPartner.DoesNotExist:
+        return JsonResponse({"success": False, "error": "Active Delivery Partner account required."}, status=403)
+
+    if not partner.is_active:
+        return JsonResponse({"success": False, "error": "Your delivery partner account is inactive."}, status=403)
+
+    if request.content_type and "application/json" in request.content_type.lower():
+        try:
+            data = json.loads((request.body or b"").decode("utf-8") or "{}")
+        except Exception:
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+    else:
+        data = request.POST
+
+    next_status = str(data.get("availability_status") or "").strip().lower()
+    valid_choices = dict(DeliveryPartner.AVAILABILITY_CHOICES)
+    if next_status not in valid_choices:
+        return JsonResponse(
+            {"success": False, "error": "Invalid status. Choose available, busy, or offline."},
+            status=400,
+        )
+
+    partner.availability_status = next_status
+    partner.save(update_fields=["availability_status", "updated_at"])
+
+    if next_status == "offline":
+        stop_partner_location_sharing(partner, clear_coords=True)
+        clear_partner_standby_location(partner)
+
+    return JsonResponse({
+        "success": True,
+        "availability_status": partner.availability_status,
+        "status_label": partner.get_availability_status_display(),
+        "is_sharing_location": partner.is_sharing_location,
+        "message": f"Status switched to {partner.get_availability_status_display()}.",
+    })
+
+
+@require_POST
+def update_partner_standby_location_api(request):
+    """
+    Allow online ('available'/'busy') drivers—even when idle—to share GPS check-in
+    coordinates for nearby auto-dispatch without exposing customer tracking.
+    """
+    if not request.user.is_authenticated:
+        return JsonResponse({"success": False, "error": "Authentication required."}, status=401)
+    try:
+        partner = request.user.delivery_profile
+    except DeliveryPartner.DoesNotExist:
+        return JsonResponse({"success": False, "error": "Active Delivery Partner account required."}, status=403)
+
+    if request.content_type and "application/json" in request.content_type.lower():
+        try:
+            data = json.loads((request.body or b"").decode("utf-8") or "{}")
+        except Exception:
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+    else:
+        data = request.POST
+
+    ok, payload, status_code = set_partner_standby_location(
+        partner=partner,
+        raw_lat=data.get("latitude"),
+        raw_lng=data.get("longitude"),
+        raw_accuracy=data.get("accuracy"),
+    )
+    return JsonResponse(payload, status=status_code)
 
 
 @api_view(["GET"])
@@ -698,9 +842,20 @@ def order_tracking_api(request, order_id):
     if not request.user.is_authenticated:
         return JsonResponse({"success": False, "error": "Please sign in to view live order tracking."}, status=401)
 
-    order = get_object_or_404(
-        Order.objects.select_related("delivery_assignment", "delivery_assignment__partner", "delivery_assignment__partner__user"),
-        pk=order_id,
+    order = (
+        Order.objects.select_related(
+            "delivery_assignment",
+            "delivery_assignment__partner",
+            "delivery_assignment__partner__user",
+        )
+        .filter(pk=order_id)
+        .first()
     )
+    if not order:
+        return JsonResponse({"success": False, "error": "Order not found."}, status=404)
+
     payload, status_code = build_order_tracking_payload(order, request.user)
+    if status_code == 403:
+        # Return 404 instead of 403 so unauthorized callers cannot enumerate valid order IDs.
+        return JsonResponse({"success": False, "error": "Order not found."}, status=404)
     return JsonResponse(payload, status=status_code)

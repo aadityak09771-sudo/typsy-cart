@@ -184,6 +184,14 @@
                     ₹{{ order.total_amount }}
                 </div>
             </div>
+            {% if order.rider_tip and order.rider_tip > 0 %}
+                <div style="margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: #FFF7ED; border: 1px solid #FED7AA; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px;">
+                    <span style="color: #0F2544; font-weight: 700;">🙏 Customer Rider Tip: ₹{{ order.rider_tip }}</span>
+                    <span style="color: {% if order.tip_released %}#15803D{% else %}#C2410C{% endif %}; font-weight: 800;">
+                        {% if order.tip_released %}✓ Released to You{% else %}Releases upon Delivery{% endif %}
+                    </span>
+                </div>
+            {% endif %}
         </div>
 
         <!-- Grid of Details -->
@@ -208,25 +216,56 @@
             <div class="detail-section">
                 <h4>👤 Customer Information</h4>
                 {% if can_view_customer_details %}
-                    <p><strong>Name:</strong> {{ order.full_name }}</p>
                     <p>
-                        <strong>Phone:</strong> 
-                        <a href="tel:{{ order.phone }}" style="color: #0d6efd; font-weight: bold; text-decoration: underline; font-size: 15px;">
-                            📞 {{ order.phone }}
+                        <strong>Name:</strong> {{ order.full_name }}
+                        {% if order.delivery_address_ref %}
+                            <span style="background: #fdf2f8; color: #9d174d; border: 1px solid #fbcfe8; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; margin-left: 6px;">{{ order.delivery_address_ref.label }}</span>
+                        {% endif %}
+                    </p>
+                    <p style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span>
+                            <strong>Phone:</strong>
+                            <a href="tel:{{ order.phone }}" style="color: #0d6efd; font-weight: bold; text-decoration: underline; font-size: 15px;">
+                                📞 {{ order.phone }}
+                            </a>
+                        </span>
+                        <a href="tel:{{ order.phone }}" style="display:inline-flex;align-items:center;gap:4px;background:#eef6ff;color:#0b5ed7;border:1px solid #bfdbfe;padding:4px 10px;border-radius:8px;font-weight:700;font-size:12px;text-decoration:none;">
+                            📞 Call Customer
                         </a>
                     </p>
-                    <p><strong>PIN Code:</strong> <span style="background: #e8f0fe; color: #1a73e8; padding: 2px 8px; border-radius: 8px; font-weight: bold;">{{ order.pincode }}</span></p>
-                    <p><strong>Complete Address:</strong><br>{{ order.address }}, {{ order.city }}, {{ order.state }}</p>
+                    <p><strong>PIN Code:</strong> <span style="background: #e8f0fe; color: #1a73e8; padding: 2px 8px; border-radius: 8px; font-weight: bold;">{{ order.pincode }}</span>
+                        {% if order.address_label %}
+                            <span style="background: #EFF6FF; color: #0F2544; border: 1px solid #BFDBFE; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; margin-left: 6px;">{{ order.address_label }}</span>
+                        {% endif %}
+                    </p>
+                    <p><strong>Complete Address:</strong><br>
+                        {% if order.house_flat_number %}{{ order.house_flat_number }}{% if order.floor_number %}, Floor {{ order.floor_number }}{% endif %}<br>{% endif %}
+                        {{ order.address }}, {{ order.city }}, {{ order.state }} - {{ order.pincode }}
+                    </p>
+                    {% if order.delivery_instructions %}
+                        <p style="background: #FFF7ED; border: 1px solid #FED7AA; color: #9A3412; padding: 7px 10px; border-radius: 8px; font-size: 12.5px;">
+                            <strong>Delivery Instructions:</strong> {{ order.delivery_instructions }}
+                        </p>
+                    {% endif %}
+                    {% if has_building_photo and building_photo_url %}
+                        <div style="margin: 10px 0; padding: 10px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;">
+                            <p style="margin: 0 0 6px; font-size: 12px; font-weight: 700; color: #0F2544;">📷 Customer Door / Building Photo (auto-deleted after delivery):</p>
+                            <img src="{{ building_photo_url }}" alt="Customer building reference" style="max-width: 220px; max-height: 160px; border-radius: 8px; border: 1px solid #CBD5E1; object-fit: cover;">
+                        </div>
+                    {% endif %}
                     {% if order.has_valid_coordinates %}
-                        <p style="font-size:12px;color:#475569;"><strong>Pinned Coordinates:</strong> {{ order.delivery_latitude }}, {{ order.delivery_longitude }}</p>
+                        <p style="font-size:12px;color:#475569;"><strong>GPS Coordinates:</strong> {{ order.delivery_latitude }}, {{ order.delivery_longitude }}</p>
                     {% else %}
-                        <p style="font-size:12px;color:#b45309;">Customer GPS coordinates unavailable — using saved delivery address fallback.</p>
+                        <p style="font-size:12px;color:#b45309;">Customer GPS coordinates unavailable — navigating via complete delivery address.</p>
                     {% endif %}
                     <p style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+                        <a href="{{ order.get_google_maps_search_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#0f766e;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
+                            🧭 Navigate to Customer
+                        </a>
                         <a href="{{ order.get_google_maps_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#1a73e8;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
                             📍 Open in Google Maps
                         </a>
-                        <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#0f766e;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
+                        <a href="{{ order.get_map_directions_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#334155;color:#fff;padding:9px 14px;border-radius:8px;font-weight:700;font-size:13px;text-decoration:none;min-height:44px;">
                             🗺️ Open Delivery Directions
                         </a>
                     </p>
@@ -340,9 +379,18 @@
                 </div>
 
             {% elif assignment.status == "Accepted" %}
-                <form method="post" action="{% url 'delivery:pickup_order' assignment.id %}">
+                {% if pickup_pin %}
+                <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                    <span style="font-size:13px;color:#1e3a8a;font-weight:700;">🔐 Store Handover Pickup PIN:</span>
+                    <strong style="font-size:18px;letter-spacing:3px;color:#1d4ed8;background:#ffffff;padding:3px 10px;border-radius:8px;border:1px solid #93c5fd;">{{ pickup_pin }}</strong>
+                </div>
+                {% endif %}
+                <form method="post" action="{% url 'delivery:pickup_order' assignment.id %}" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
                     {% csrf_token %}
-                    <button type="submit" class="dashboard-btn" style="background: #0d6efd; font-size: 14px; padding: 11px 24px;">
+                    <input type="text" name="pickup_pin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+                           placeholder="Optional Pickup PIN"
+                           style="min-height:44px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;width:160px;">
+                    <button type="submit" class="dashboard-btn" style="background: #0d6efd; font-size: 14px; padding: 11px 24px; margin: 0;">
                         📦 Confirm Pickup from Store / Warehouse
                     </button>
                 </form>
@@ -356,11 +404,17 @@
                 </form>
 
             {% elif assignment.status == "Out for Delivery" %}
-                <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start;">
                     <form method="post" action="{% url 'delivery:deliver_order' assignment.id %}" class="tc-stop-gps-form"
+                          style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;"
                           onsubmit="return confirm('Confirm that Order #{{ order.id }} has been delivered to customer {{ order.full_name }} and ₹{{ order.total_amount }} collected (if COD)?');">
                         {% csrf_token %}
-                        <button type="submit" class="dashboard-btn" style="background: #198754; font-size: 15px; padding: 12px 28px;">
+                        {% if require_delivery_otp %}
+                        <input type="text" name="delivery_otp" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required
+                               placeholder="Customer 4-digit OTP"
+                               style="min-height:44px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;width:180px;">
+                        {% endif %}
+                        <button type="submit" class="dashboard-btn" style="background: #198754; font-size: 15px; padding: 12px 28px; margin: 0;">
                             ✅ Delivered Successfully
                         </button>
                     </form>

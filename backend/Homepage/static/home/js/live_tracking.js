@@ -8,105 +8,97 @@
     const updatedEl = document.getElementById("tc-live-track-updated");
     const etaBadge = document.getElementById("tc-live-track-eta");
     const driverInfoEl = document.getElementById("tc-live-track-driver");
-    const mapContainer = document.getElementById("tc-live-track-map");
-    const tileFallbackEl = document.getElementById("tc-live-track-tile-fallback");
+    const coordsPanel = document.getElementById("tc-live-track-coords-panel");
+    const coordsTextEl = document.getElementById("tc-live-track-coords-text");
+    const gmapsLinkEl = document.getElementById("tc-live-track-gmaps-link");
 
-    let mapInstance = null;
-    let driverMarker = null;
-    let destMarker = null;
     let pollTimer = null;
-    let hasFittedBounds = false;
-
-    function ensureMap(centerLat, centerLng) {
-        if (!mapContainer || typeof L === "undefined") return null;
-        if (!mapInstance) {
-            mapContainer.style.display = "block";
-            mapInstance = L.map(mapContainer).setView([centerLat, centerLng], 13);
-            const tileUrl = window.TIPSYCART_MAP_TILE_URL || "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-            const tileAttr = window.TIPSYCART_MAP_ATTRIBUTION || "&copy; OpenStreetMap contributors";
-            const tileLayer = L.tileLayer(tileUrl, {
-                maxZoom: 19,
-                attribution: tileAttr,
-            });
-            tileLayer.on("tileerror", function () {
-                if (tileFallbackEl) tileFallbackEl.style.display = "block";
-            });
-            tileLayer.addTo(mapInstance);
-        }
-        return mapInstance;
-    }
 
     function renderPayload(data) {
         if (!data || !data.success) return;
 
         if (statusBanner) {
             statusBanner.textContent = data.status_message || "Tracking status updated.";
-            statusBanner.style.color = data.is_stale ? "#b45309" : (data.tracking_active ? "#047857" : "#475569");
+            statusBanner.style.color = data.is_stale ? "#B45309" : (data.tracking_active ? "#047857" : "#475569");
         }
 
         if (etaBadge) {
             if (data.tracking_active && data.distance_km && data.eta_minutes) {
-                etaBadge.textContent = `📍 ~${data.distance_km} km away • Est. arrival ${data.eta_minutes} min`;
+                etaBadge.textContent = `~${data.distance_km} km away • Est. arrival ${data.eta_minutes} min`;
                 etaBadge.style.display = "inline-block";
             } else {
                 etaBadge.style.display = "none";
             }
         }
 
-        if (driverInfoEl && data.driver) {
-            const plate = data.driver.vehicle_number ? ` (${data.driver.vehicle_number})` : "";
-            driverInfoEl.textContent = `Delivery Partner: ${data.driver.name} — ${data.driver.vehicle_type}${plate}`;
-            driverInfoEl.style.display = "block";
-        } else if (driverInfoEl) {
-            driverInfoEl.style.display = "none";
-        }
+        if (driverInfoEl) {
+            driverInfoEl.textContent = "";
+            if (data.driver) {
+                const plate = data.driver.vehicle_number ? ` (${data.driver.vehicle_number})` : "";
+                driverInfoEl.style.display = "flex";
+                driverInfoEl.style.flexWrap = "wrap";
+                driverInfoEl.style.alignItems = "center";
+                driverInfoEl.style.justifyContent = "space-between";
+                driverInfoEl.style.gap = "10px";
 
-        const hasDriverCoords = data.tracking_active && data.driver_location;
-        const hasDestCoords = Boolean(data.destination);
+                const infoSpan = document.createElement("span");
+                infoSpan.textContent = `Delivery Partner: ${data.driver.name} — ${data.driver.vehicle_type}${plate}`;
+                driverInfoEl.appendChild(infoSpan);
 
-        if ((hasDriverCoords || hasDestCoords) && typeof L !== "undefined") {
-            const focusLat = hasDriverCoords ? data.driver_location.latitude : data.destination.latitude;
-            const focusLng = hasDriverCoords ? data.driver_location.longitude : data.destination.longitude;
-            const map = ensureMap(focusLat, focusLng);
-            if (map) {
-                const bounds = [];
-                if (hasDestCoords) {
-                    const dPos = [data.destination.latitude, data.destination.longitude];
-                    bounds.push(dPos);
-                    if (!destMarker) {
-                        destMarker = L.marker(dPos).addTo(map).bindPopup("Delivery Destination");
-                    } else {
-                        destMarker.setLatLng(dPos);
-                    }
+                if (data.driver.phone && !data.is_terminal) {
+                    const callBtn = document.createElement("a");
+                    callBtn.href = `tel:${data.driver.phone}`;
+                    callBtn.textContent = `📞 Call Rider (${data.driver.phone})`;
+                    callBtn.style.cssText = "display:inline-flex;align-items:center;gap:6px;background:#F97316;color:#ffffff;padding:7px 14px;border-radius:999px;font-size:12.5px;font-weight:700;text-decoration:none;white-space:nowrap;";
+                    driverInfoEl.appendChild(callBtn);
                 }
-                if (hasDriverCoords) {
-                    const rPos = [data.driver_location.latitude, data.driver_location.longitude];
-                    bounds.push(rPos);
-                    if (!driverMarker) {
-                        driverMarker = L.marker(rPos).addTo(map).bindPopup("Delivery Partner");
-                    } else {
-                        driverMarker.setLatLng(rPos);
-                    }
-                }
-                if (!hasFittedBounds) {
-                    if (bounds.length === 2) {
-                        map.fitBounds(bounds, { padding: [36, 36] });
-                        hasFittedBounds = true;
-                    } else if (bounds.length === 1) {
-                        map.setView(bounds[0], 14);
-                        hasFittedBounds = true;
-                    }
-                }
+            } else if (!data.is_terminal) {
+                driverInfoEl.style.display = "block";
+                driverInfoEl.style.color = "#64748B";
+                driverInfoEl.textContent = "Delivery Partner will be assigned once your order is packed.";
+            } else {
+                driverInfoEl.style.display = "none";
             }
         }
 
+        const hasDriverCoords = Boolean(data.tracking_active && data.driver_location && data.driver_location.latitude != null);
+        const hasDestCoords = Boolean(data.destination && data.destination.latitude != null);
+        const mapsUrl = data.google_maps_directions_url || data.google_maps_search_url || "";
+
+        if (coordsPanel && (hasDriverCoords || hasDestCoords || mapsUrl)) {
+            coordsPanel.style.display = "block";
+            if (coordsTextEl) {
+                const lines = [];
+                if (data.store && data.store.name) {
+                    lines.push(`Store: ${data.store.name} (${data.store.address || "Geeta Nagar, Kanpur"})`);
+                }
+                if (hasDriverCoords) {
+                    lines.push(`Rider GPS: ${data.driver_location.latitude}, ${data.driver_location.longitude}`);
+                }
+                if (hasDestCoords) {
+                    lines.push(`Destination GPS: ${data.destination.latitude}, ${data.destination.longitude}`);
+                }
+                coordsTextEl.textContent = lines.join(" • ");
+            }
+            if (gmapsLinkEl) {
+                if (mapsUrl && !data.is_terminal) {
+                    gmapsLinkEl.href = mapsUrl;
+                    gmapsLinkEl.style.display = "inline-flex";
+                } else {
+                    gmapsLinkEl.style.display = "none";
+                }
+            }
+        } else if (coordsPanel) {
+            coordsPanel.style.display = "none";
+        }
+
         if (updatedEl) {
-            if (data.tracking_active && data.driver_location && data.driver_location.updated_at) {
+            if (hasDriverCoords && data.driver_location.updated_at) {
                 const dt = new Date(data.driver_location.updated_at);
                 const ageSec = data.driver_location.age_seconds;
                 const ageLabel = ageSec < 60 ? `${ageSec}s ago` : `${Math.round(ageSec / 60)}m ago`;
-                updatedEl.textContent = `Last location update: ${dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} (${ageLabel})${data.is_stale ? " — Signal stale" : ""}`;
-                updatedEl.style.color = data.is_stale ? "#b45309" : "#0f766e";
+                updatedEl.textContent = `Last GPS update: ${dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} (${ageLabel})${data.is_stale ? " — Signal stale" : ""}`;
+                updatedEl.style.color = data.is_stale ? "#B45309" : "#0F766E";
                 updatedEl.style.display = "block";
             } else {
                 updatedEl.style.display = "none";
@@ -114,7 +106,6 @@
         }
 
         if (data.is_terminal) {
-            if (mapContainer) mapContainer.style.display = "none";
             if (etaBadge) etaBadge.style.display = "none";
             if (pollTimer) {
                 clearInterval(pollTimer);

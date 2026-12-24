@@ -970,13 +970,13 @@ class LiveDeliveryTrackingTests(TestCase):
         stranger_c = Client()
         stranger_c.force_login(self.stranger)
         stranger_res = stranger_c.get(track_url)
-        self.assertEqual(stranger_res.status_code, 403)
+        self.assertEqual(stranger_res.status_code, 404)
         self.assertNotIn("9988112233", stranger_res.content.decode("utf-8"))
         self.assertNotIn("Secret House No 7", stranger_res.content.decode("utf-8"))
 
         unassigned_c = Client()
         unassigned_c.force_login(self.other_driver_user)
-        self.assertEqual(unassigned_c.get(track_url).status_code, 403)
+        self.assertEqual(unassigned_c.get(track_url).status_code, 404)
 
         # Customer owner, assigned driver, and admin receive live map payload (no phone leaked)
         cust_c = Client()
@@ -1151,17 +1151,30 @@ class LiveDeliveryTrackingTests(TestCase):
         dash_picked = drv_c.get(reverse("delivery:dashboard"))
         self.assertEqual(dash_picked.status_code, 200)
         self.assertContains(dash_picked, "Call Customer")
+        self.assertContains(dash_picked, "Navigate to Customer")
         self.assertContains(dash_picked, "Open in Google Maps")
+        self.assertContains(
+            dash_picked,
+            "https://www.google.com/maps/search/?api=1&amp;query=",
+        )
         self.assertContains(
             dash_picked,
             "https://www.google.com/maps/dir/?api=1&amp;destination=26.470000,80.340000&amp;travelmode=two-wheeler",
         )
+        self.assertNotContains(dash_picked, "openstreetmap.org")
 
         detail_picked = drv_c.get(reverse("delivery:order_detail", kwargs={"order_id": new_order.id}))
         self.assertEqual(detail_picked.status_code, 200)
+        self.assertContains(detail_picked, "Call Customer")
+        self.assertContains(detail_picked, "Navigate to Customer")
         self.assertContains(detail_picked, "Open in Google Maps")
         self.assertContains(detail_picked, "Open Delivery Directions")
+        self.assertContains(
+            detail_picked,
+            "https://www.google.com/maps/search/?api=1&amp;query=",
+        )
         self.assertContains(detail_picked, "26.470000")
+        self.assertNotContains(detail_picked, "openstreetmap.org")
 
         out_resp = drv_c.post(reverse("delivery:out_for_delivery", kwargs={"assignment_id": new_assign.id}))
         self.assertEqual(out_resp.status_code, 302)
@@ -1187,3 +1200,254 @@ class LiveDeliveryTrackingTests(TestCase):
         done_track = cust_c.get(track_url).json()
         self.assertFalse(done_track["tracking_active"])
         self.assertTrue(done_track["is_terminal"])
+
+
+class FulfillmentOpsAndPortalUITests(TestCase):
+    """Tests for 1-click availability, standby GPS dispatch, real logo UI, pickup PIN, and customer call-driver data."""
+
+    def setUp(self):
+        from decimal import Decimal
+        from django.core.cache import cache
+        cache.clear()
+
+        self.customer = User.objects.create_user(
+            username="ops_cust",
+            email="opscust@tipsycart.in",
+            password="CustStrongPass!2026",
+        )
+        self.driver_user = User.objects.create_user(
+            username="ops_driver",
+            email="opsdriver@tipsycart.in",
+            password="DriverStrongPass!2026",
+        )
+        self.partner = DeliveryPartner.objects.create(
+            user=self.driver_user,
+            full_name="Rohan Rider",
+            phone="9876540011",
+            email="opsdriver@tipsycart.in",
+            vehicle_type="scooter",
+            vehicle_number="UP 78 CD 9001",
+            availability_status="available",
+            is_active=True,
+        )
+        self.order = Order.objects.create(
+            user=self.customer,
+            full_name="Neha Verma",
+            phone="9811223344",
+            address="18 Kakadeo, Kanpur",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208025",
+            total_amount=Decimal("299.00"),
+            payment_method="COD",
+            status="Packed",
+            delivery_latitude=Decimal("26.480000"),
+            delivery_longitude=Decimal("80.300000"),
+        )
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_driver_login_and_register_render_real_tipsycart_logo(self):
+        login_res = self.client.get(reverse("delivery:login"))
+        self.assertEqual(login_res.status_code, 200)
+        self.assertContains(login_res, "tipsycart-logo.png")
+
+        reg_res = self.client.get(reverse("delivery:register"))
+        self.assertEqual(reg_res.status_code, 200)
+        self.assertContains(reg_res, "tipsycart-logo.png")
+
+    def test_dashboard_one_click_availability_api_updates_db_and_stops_gps(self):
+        import json
+
+        drv_c = Client()
+        drv_c.force_login(self.driver_user)
+        dash = drv_c.get(reverse("delivery:dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, "tc-driver-status-switcher")
+
+        # Non-driver caller forbidden
+        cust_c = Client()
+        cust_c.force_login(self.customer)
+        cust_res = cust_c.post(
+            reverse("delivery:api_availability_update"),
+            data=json.dumps({"availability_status": "busy"}),
+            content_type="application/json",
+        )
+        self.assertEqual(cust_res.status_code, 403)
+
+        # Invalid status rejected
+        bad_res = drv_c.post(
+            reverse("delivery:api_availability_update"),
+            data=json.dumps({"availability_status": "on_break"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+
+        # Switch to busy -> saved directly in DB
+        busy_res = drv_c.post(
+            reverse("delivery:api_availability_update"),
+            data=json.dumps({"availability_status": "busy"}),
+            content_type="application/json",
+        )
+        self.assertEqual(busy_res.status_code, 200)
+        self.partner.refresh_from_db()
+        self.assertEqual(self.partner.availability_status, "busy")
+
+        # Switch to offline -> clears standby/live GPS
+        self.partner.is_sharing_location = True
+        self.partner.save(update_fields=["is_sharing_location"])
+        off_res = drv_c.post(
+            reverse("delivery:api_availability_update"),
+            data=json.dumps({"availability_status": "offline"}),
+            content_type="application/json",
+        )
+        self.assertEqual(off_res.status_code, 200)
+        self.partner.refresh_from_db()
+        self.assertEqual(self.partner.availability_status, "offline")
+        self.assertFalse(self.partner.is_sharing_location)
+
+    def test_idle_driver_standby_gps_enables_nearby_dispatch_while_preserving_privacy(self):
+        import json
+        from delivery.dispatch_service import dispatch_nearby_drivers, get_active_offers_for_partner
+
+        drv_c = Client()
+        drv_c.force_login(self.driver_user)
+
+        # Standby check-in works when idle & available
+        with self.settings(STORE_LATITUDE="26.483057", STORE_LONGITUDE="80.288212", DRIVER_DISPATCH_RADIUS_KM=5.0):
+            standby_res = drv_c.post(
+                reverse("delivery:api_standby_location_update"),
+                data=json.dumps({"latitude": "26.483500", "longitude": "80.289000", "accuracy": 20}),
+                content_type="application/json",
+            )
+            self.assertEqual(standby_res.status_code, 200)
+            self.assertTrue(standby_res.json()["standby_active"])
+
+            # Live customer tracking GPS still strictly rejects idle drivers
+            live_res = drv_c.post(
+                reverse("delivery:api_location_update"),
+                data=json.dumps({"latitude": "26.483500", "longitude": "80.289000", "accuracy": 20}),
+                content_type="application/json",
+            )
+            self.assertEqual(live_res.status_code, 403)
+            self.partner.refresh_from_db()
+            self.assertIsNone(self.partner.current_latitude)
+
+            # Nearby auto-dispatch discovers driver via standby GPS
+            disp = dispatch_nearby_drivers(self.order)
+            self.assertEqual(disp["status"], "offered")
+            self.assertEqual(disp["offered_count"], 1)
+            offers = get_active_offers_for_partner(self.partner)
+            self.assertEqual(len(offers), 1)
+            self.assertEqual(offers[0]["order_id"], self.order.id)
+
+    def test_order_tracking_api_exposes_driver_phone_only_while_active_and_pickup_pin(self):
+        from delivery.dispatch_service import get_order_handover_pin
+
+        assignment = DeliveryAssignment.objects.create(
+            order=self.order,
+            partner=self.partner,
+            status="Accepted",
+        )
+        self.order.status = "Accepted"
+        self.order.save(update_fields=["status"])
+
+        drv_c = Client()
+        drv_c.force_login(self.driver_user)
+
+        # Wrong pickup PIN rejected
+        bad_pick = drv_c.post(
+            reverse("delivery:pickup_order", kwargs={"assignment_id": assignment.id}),
+            {"pickup_pin": "0000"},
+        )
+        self.assertEqual(bad_pick.status_code, 302)
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.status, "Accepted")
+
+        # Valid pickup PIN succeeds
+        pin = get_order_handover_pin(self.order)
+        ok_pick = drv_c.post(
+            reverse("delivery:pickup_order", kwargs={"assignment_id": assignment.id}),
+            {"pickup_pin": pin},
+        )
+        self.assertEqual(ok_pick.status_code, 302)
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.status, "Picked Up")
+
+        # Out for Delivery -> customer sees driver phone in tracking API
+        drv_c.post(reverse("delivery:out_for_delivery", kwargs={"assignment_id": assignment.id}))
+        cust_c = Client()
+        cust_c.force_login(self.customer)
+        track_url = reverse("delivery:api_order_track", kwargs={"order_id": self.order.id})
+        active_payload = cust_c.get(track_url).json()
+        self.assertEqual(active_payload["driver"]["phone"], "9876540011")
+
+        # Delivered -> terminal tracking hides driver details
+        drv_c.post(reverse("delivery:deliver_order", kwargs={"assignment_id": assignment.id}))
+        done_payload = cust_c.get(track_url).json()
+        self.assertTrue(done_payload["is_terminal"])
+        self.assertIsNone(done_payload["driver"])
+
+
+class DriverUniquenessAndPortalTests(TestCase):
+    def setUp(self):
+        from delivery.forms import DeliveryPartnerRegistrationForm
+        self.Form = DeliveryPartnerRegistrationForm
+        self.existing_customer = User.objects.create_user(
+            username="existing_cust_user",
+            email="existingcust@tipsycart.in",
+            password="StrongPassword!123",
+        )
+
+    def test_driver_registration_rejects_duplicate_phone_and_email(self):
+        base_payload = {
+            "full_name": "Deepak Yadav",
+            "username": "driver_deepak1",
+            "phone": "9876548899",
+            "email": "unique.driver@tipsycart.in",
+            "vehicle_type": "bike",
+            "vehicle_number": "UP 78 AB 1234",
+            "service_pincodes": "208025",
+            "address": "Geeta Nagar, Kanpur",
+            "password": "StrongDriver!2026",
+            "confirm_password": "StrongDriver!2026",
+        }
+        form1 = self.Form(base_payload)
+        self.assertTrue(form1.is_valid(), form1.errors)
+        form1.save()
+
+        # Duplicate normalized phone rejected
+        dup_phone = dict(base_payload, username="driver_deepak2", phone="+91 98765-48899", email="other.driver@tipsycart.in")
+        form2 = self.Form(dup_phone)
+        self.assertFalse(form2.is_valid())
+        self.assertIn("phone", form2.errors)
+
+        # Duplicate driver email rejected (case-insensitive)
+        dup_email = dict(base_payload, username="driver_deepak3", phone="9876548800", email="UNIQUE.DRIVER@tipsycart.in")
+        form3 = self.Form(dup_email)
+        self.assertFalse(form3.is_valid())
+        self.assertIn("email", form3.errors)
+
+        # Existing customer email rejected instead of creating duplicate User rows
+        existing_user_email = dict(base_payload, username="driver_deepak4", phone="9876548801", email="existingcust@tipsycart.in")
+        form4 = self.Form(existing_user_email)
+        self.assertFalse(form4.is_valid())
+        self.assertIn("email", form4.errors)
+
+    def test_driver_phone_login_requires_exact_last_10_digits(self):
+        from django.contrib.auth import authenticate
+        user = User.objects.create_user(
+            username="phone_driver",
+            email="phonedriver@tipsycart.in",
+            password="StrongDriver!2026",
+        )
+        DeliveryPartner.objects.create(
+            user=user,
+            full_name="Phone Driver",
+            phone="+919988776655",
+            is_active=True,
+        )
+        self.assertEqual(authenticate(username="9988776655", password="StrongDriver!2026"), user)
+        self.assertIsNone(authenticate(username="1998877665", password="StrongDriver!2026"))

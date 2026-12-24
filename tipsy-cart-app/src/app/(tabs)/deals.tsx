@@ -1,27 +1,33 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Image as ExpoImage } from 'expo-image';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
-  Image,
+  Keyboard,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 
+import { ProductCardGallery } from '@/components/product-card-gallery';
 import { StoreHeader } from '@/components/store-header';
 import { useStore } from '@/context/store-context';
 import {
   CatalogProduct,
   fetchSearchSuggestions,
   formatINR,
-  resolveMediaUrl,
+  getProductGalleryImages,
+  optimizeThumbnailUrl,
   SearchSuggestionsResponse,
 } from '@/services/catalog';
 import { HomepageDealProduct, parseStoreTargetUrl } from '@/services/homepage';
@@ -30,7 +36,7 @@ const DAYWISE_TAG_COLORS: Record<string, { bg: string; text: string }> = {
   mon: { bg: '#DCFCE7', text: '#166534' },
   tue: { bg: '#FEF9C3', text: '#854D0E' },
   wed: { bg: '#F3E8FF', text: '#6B21A8' },
-  thu: { bg: '#FCE7F3', text: '#9D174D' },
+  thu: { bg: '#FFF7ED', text: '#0F2544' },
   fri: { bg: '#FFEDD5', text: '#9A3412' },
   sat: { bg: '#E0F2FE', text: '#075985' },
   sun: { bg: '#FFE4E6', text: '#9F1239' },
@@ -61,8 +67,45 @@ function computeCountdownLabel(timerMode: string, endDatetime: string | null): s
   return `${pad(hrs)} : ${pad(mins)} : ${pad(secs)}`;
 }
 
+const DealsFlashCountdownPill = React.memo(function DealsFlashCountdownPill({
+  timerMode,
+  endDatetime,
+  style,
+  textStyle,
+}: {
+  timerMode: string;
+  endDatetime: string | null;
+  style: object;
+  textStyle: object;
+}) {
+  const [countdown, setCountdown] = useState(() =>
+    computeCountdownLabel(timerMode, endDatetime)
+  );
+
+  useEffect(() => {
+    const immediate = setTimeout(() => {
+      setCountdown(computeCountdownLabel(timerMode, endDatetime));
+    }, 0);
+    const interval = setInterval(() => {
+      setCountdown(computeCountdownLabel(timerMode, endDatetime));
+    }, 1000);
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(interval);
+    };
+  }, [timerMode, endDatetime]);
+
+  return (
+    <View style={style}>
+      <Text style={textStyle}>Ends {countdown}</Text>
+    </View>
+  );
+});
+
 export default function DealsScreen() {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const galleryCardWidth = Math.max(120, Math.floor((screenWidth - 28 - 10) / 2 - 20));
   const router = useRouter();
   const {
     homepage,
@@ -70,10 +113,12 @@ export default function DealsScreen() {
     refreshHomepage,
     products,
     productsLoading,
+    productsError,
     refreshProducts,
     refreshCart,
     cartLoaded,
     addToCart,
+    changeQuantity,
     getProductInCartQty,
     isWishlisted,
     toggleWishlist,
@@ -82,6 +127,16 @@ export default function DealsScreen() {
   } = useStore();
 
   const [searchText, setSearchText] = useState('');
+
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        router.replace('/(tabs)');
+        return true;
+      });
+      return () => sub.remove();
+    }, [router])
+  );
   const [suggestions, setSuggestions] = useState<SearchSuggestionsResponse | null>(null);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState('');
@@ -90,22 +145,6 @@ export default function DealsScreen() {
 
   const timerMode = homepage?.todays_deals?.timer_mode ?? 'daily_midnight';
   const timerEndIso = homepage?.todays_deals?.end_datetime ?? null;
-  const [countdown, setCountdown] = useState(() =>
-    computeCountdownLabel(timerMode, timerEndIso)
-  );
-
-  useEffect(() => {
-    const immediate = setTimeout(() => {
-      setCountdown(computeCountdownLabel(timerMode, timerEndIso));
-    }, 0);
-    const interval = setInterval(() => {
-      setCountdown(computeCountdownLabel(timerMode, timerEndIso));
-    }, 1000);
-    return () => {
-      clearTimeout(immediate);
-      clearInterval(interval);
-    };
-  }, [timerMode, timerEndIso]);
 
   const trimmedQuery = searchText.trim();
   useEffect(() => {
@@ -127,7 +166,7 @@ export default function DealsScreen() {
           const res = await fetchSearchSuggestions(trimmedQuery);
           if (active) setSuggestions(res);
         } catch {
-          if (active) setSuggestionsError('Suggestions load nahi ho sake.');
+          if (active) setSuggestionsError('Could not load suggestions.');
         } finally {
           if (active) setSuggestionsLoading(false);
         }
@@ -250,31 +289,29 @@ export default function DealsScreen() {
     const qtyInCart = getProductInCartQty(item.id, null);
     const wishlisted = isWishlisted(item.id);
     const wishlistBusy = Boolean(wishlistTogglingIds[item.id]);
-    const imageUri = resolveMediaUrl(item.image_url);
+    const galleryImages = getProductGalleryImages(item);
     const showDiscount = item.original_price > item.price && item.discount_percentage > 0;
     const priceDisplay =
       item.is_variable && item.price_range_display
         ? item.price_range_display
         : formatINR(item.price);
     const inStock = item.is_available && item.stock > 0;
+    const openDetail = () =>
+      router.push({ pathname: '/product/[id]', params: { id: String(item.id) } });
 
     return (
       <Pressable
         style={styles.productCard}
-        onPress={() =>
-          router.push({ pathname: '/product/[id]', params: { id: String(item.id) } })
-        }
+        onPress={openDetail}
       >
         <View style={styles.productImgWrap}>
-          {imageUri ? (
-            <Image
-              source={{ uri: imageUri }}
-              style={styles.productImg}
-              resizeMode="contain"
-            />
-          ) : (
-            <Text style={styles.productEmoji}>🛍️</Text>
-          )}
+          <ProductCardGallery
+            images={galleryImages}
+            height={108}
+            width={galleryCardWidth}
+            fallbackIconSize={28}
+            onPress={openDetail}
+          />
           {showDiscount ? (
             <View style={styles.discountBadge}>
               <Text style={styles.discountBadgeText}>
@@ -322,31 +359,54 @@ export default function DealsScreen() {
           </Text>
         </View>
 
-        <Pressable
-          style={[
-            styles.addBtn,
-            item.is_variable && styles.optionsBtn,
-            (!inStock || (!item.is_variable && !cartLoaded)) && styles.disabledBtn,
-          ]}
-          disabled={!inStock || (!item.is_variable && !cartLoaded)}
-          onPress={() => {
-            if (item.is_variable) {
-              router.push({ pathname: '/product/[id]', params: { id: String(item.id) } });
-            } else {
-              addToCart(item, null);
-            }
-          }}
-        >
-          <Text style={styles.addBtnText}>
-            {!inStock
-              ? 'Out of Stock'
-              : item.is_variable
-                ? 'Select Options'
-                : qtyInCart > 0
-                  ? `Add more (${qtyInCart})`
-                  : 'Add to Cart 🛒'}
-          </Text>
-        </Pressable>
+        {!item.is_variable && inStock && qtyInCart > 0 ? (
+          <View style={styles.stepperRow}>
+            <Pressable
+              style={styles.stepperBtn}
+              disabled={!cartLoaded}
+              onPress={() => changeQuantity(item.id, null, -1)}
+              hitSlop={4}
+            >
+              <Text style={styles.stepperBtnText}>−</Text>
+            </Pressable>
+            <Text style={styles.stepperQtyText}>{qtyInCart}</Text>
+            <Pressable
+              style={[
+                styles.stepperBtn,
+                (!cartLoaded || qtyInCart >= item.stock) && styles.disabledBtn,
+              ]}
+              disabled={!cartLoaded || qtyInCart >= item.stock}
+              onPress={() => changeQuantity(item.id, null, 1)}
+              hitSlop={4}
+            >
+              <Text style={styles.stepperBtnText}>+</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            style={[
+              styles.addBtn,
+              item.is_variable && styles.optionsBtn,
+              (!inStock || (!item.is_variable && !cartLoaded)) && styles.disabledBtn,
+            ]}
+            disabled={!inStock || (!item.is_variable && !cartLoaded)}
+            onPress={() => {
+              if (item.is_variable) {
+                router.push({ pathname: '/product/[id]', params: { id: String(item.id) } });
+              } else {
+                addToCart(item, null);
+              }
+            }}
+          >
+            <Text style={styles.addBtnText}>
+              {!inStock
+                ? 'Out of Stock'
+                : item.is_variable
+                  ? 'Select Options'
+                  : 'Add to Cart'}
+            </Text>
+          </Pressable>
+        )}
       </Pressable>
     );
   }
@@ -359,6 +419,7 @@ export default function DealsScreen() {
         searchValue={searchText}
         onChangeSearch={setSearchText}
         onSubmitSearch={() => {
+          Keyboard.dismiss();
           if (trimmedQuery) {
             router.push({ pathname: '/(tabs)', params: { q: trimmedQuery } });
           }
@@ -391,12 +452,16 @@ export default function DealsScreen() {
         columnWrapperStyle={styles.gridRow}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            colors={['#BE185D']}
-            tintColor="#BE185D"
+            colors={['#0F2544']}
+            tintColor="#0F2544"
           />
         }
         ListHeaderComponent={
@@ -411,7 +476,7 @@ export default function DealsScreen() {
 
             {homepageLoading && !homepage ? (
               <View style={styles.loadingRow}>
-                <ActivityIndicator size="small" color="#BE185D" />
+                <ActivityIndicator size="small" color="#0F2544" />
                 <Text style={styles.loadingText}>Loading live offers...</Text>
               </View>
             ) : null}
@@ -435,7 +500,7 @@ export default function DealsScreen() {
                       setCopiedCode(true);
                       Alert.alert(
                         `Welcome Code: ${firstOrderOffer.code}`,
-                        `Checkout mein "${firstOrderOffer.code}" use karein (Min order ₹${firstOrderOffer.min_order_amount}).`
+                        `Use "${firstOrderOffer.code}" at checkout (Min order ₹${firstOrderOffer.min_order_amount}).`
                       );
                       setTimeout(() => setCopiedCode(false), 2500);
                     }}
@@ -497,9 +562,12 @@ export default function DealsScreen() {
                   <Text style={styles.blockHeading}>
                     🔥 {todaysDeals.title || "Today's Flash Deals"}
                   </Text>
-                  <View style={styles.countdownPill}>
-                    <Text style={styles.countdownText}>Ends {countdown}</Text>
-                  </View>
+                  <DealsFlashCountdownPill
+                    timerMode={timerMode}
+                    endDatetime={timerEndIso}
+                    style={styles.countdownPill}
+                    textStyle={styles.countdownText}
+                  />
                 </View>
                 <ScrollView
                   horizontal
@@ -529,10 +597,13 @@ export default function DealsScreen() {
                       >
                         <View style={styles.flashImgBox}>
                           {deal.image_url ? (
-                            <Image
-                              source={{ uri: deal.image_url }}
+                            <ExpoImage
+                              source={{ uri: optimizeThumbnailUrl(deal.image_url, 320) }}
                               style={styles.flashImg}
-                              resizeMode="contain"
+                              contentFit="contain"
+                              cachePolicy="memory-disk"
+                              recyclingKey={deal.image_url}
+                              transition={120}
                             />
                           ) : (
                             <Text style={styles.productEmoji}>🛍️</Text>
@@ -616,12 +687,20 @@ export default function DealsScreen() {
           !productsLoading ? (
             <View style={styles.emptyBox}>
               <Text style={styles.emptyText}>
-                Abhi koi additional discounted product active nahi hai.
+                {productsError || 'No additional discounted products are active right now.'}
               </Text>
+              {productsError ? (
+                <Pressable
+                  style={[styles.addBtn, { paddingHorizontal: 18, marginTop: 10 }]}
+                  onPress={() => void refreshProducts()}
+                >
+                  <Text style={styles.addBtnText}>Retry</Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : (
             <View style={styles.loadingRow}>
-              <ActivityIndicator size="small" color="#BE185D" />
+              <ActivityIndicator size="small" color="#0F2544" />
             </View>
           )
         }
@@ -633,7 +712,7 @@ export default function DealsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFFAFD',
+    backgroundColor: '#F8FAFC',
   },
   listContent: {
     paddingHorizontal: 14,
@@ -644,9 +723,9 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   bannerCard: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -656,7 +735,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.9,
-    color: '#BE185D',
+    color: '#0F2544',
   },
   bannerTitle: {
     fontSize: 19,
@@ -683,7 +762,7 @@ const styles = StyleSheet.create({
   welcomeCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 16,
     padding: 14,
   },
@@ -694,7 +773,7 @@ const styles = StyleSheet.create({
   welcomeEyebrow: {
     fontSize: 10,
     fontWeight: '900',
-    color: '#BE185D',
+    color: '#0F2544',
     letterSpacing: 0.8,
   },
   welcomeTitle: {
@@ -703,13 +782,13 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   welcomeHighlight: {
-    color: '#E11D48',
+    color: '#F97316',
   },
   codeBtn: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderColor: '#BE185D',
+    borderColor: '#0F2544',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -722,7 +801,7 @@ const styles = StyleSheet.create({
   codeBtnText: {
     fontSize: 12.5,
     fontWeight: '900',
-    color: '#9D174D',
+    color: '#0F2544',
   },
   welcomeTerms: {
     fontSize: 11,
@@ -769,7 +848,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   dayCardToday: {
-    borderColor: '#BE185D',
+    borderColor: '#0F2544',
     borderWidth: 1.5,
     backgroundColor: '#FFF9FC',
   },
@@ -791,13 +870,13 @@ const styles = StyleSheet.create({
   dayBadge: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#BE185D',
+    color: '#0F2544',
   },
   flashCard: {
     width: 156,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F1DCE6',
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     padding: 10,
     gap: 5,
@@ -805,7 +884,7 @@ const styles = StyleSheet.create({
   flashImgBox: {
     height: 104,
     borderRadius: 12,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -824,7 +903,7 @@ const styles = StyleSheet.create({
   countText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#9D174D',
+    color: '#0F2544',
   },
   gridRow: {
     justifyContent: 'space-between',
@@ -837,13 +916,13 @@ const styles = StyleSheet.create({
     padding: 11,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#F1DCE6',
+    borderColor: '#E2E8F0',
     gap: 4,
   },
   productImgWrap: {
     height: 108,
     borderRadius: 13,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
@@ -879,17 +958,17 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: '#FFFFFFEE',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     alignItems: 'center',
     justifyContent: 'center',
   },
   wishlistBtnActive: {
-    backgroundColor: '#BE185D',
-    borderColor: '#BE185D',
+    backgroundColor: '#0F2544',
+    borderColor: '#0F2544',
   },
   wishlistIcon: {
     fontSize: 14,
-    color: '#BE185D',
+    color: '#0F2544',
     fontWeight: '900',
   },
   wishlistIconActive: {
@@ -898,7 +977,7 @@ const styles = StyleSheet.create({
   productCat: {
     fontSize: 9.5,
     fontWeight: '800',
-    color: '#BE185D',
+    color: '#0F2544',
     textTransform: 'uppercase',
   },
   productName: {
@@ -916,7 +995,7 @@ const styles = StyleSheet.create({
   priceText: {
     fontSize: 15,
     fontWeight: '900',
-    color: '#BE185D',
+    color: '#0F2544',
   },
   origPriceText: {
     fontSize: 11.5,
@@ -947,14 +1026,14 @@ const styles = StyleSheet.create({
     color: '#B91C1C',
   },
   addBtn: {
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 11,
     paddingVertical: 9,
     alignItems: 'center',
     marginTop: 5,
   },
   optionsBtn: {
-    backgroundColor: '#9D174D',
+    backgroundColor: '#0F2544',
   },
   disabledBtn: {
     opacity: 0.45,
@@ -972,5 +1051,34 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#64748B',
     textAlign: 'center',
+  },
+  stepperRow: {
+    marginTop: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0F2544',
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    paddingVertical: 4,
+  },
+  stepperBtn: {
+    width: 28,
+    height: 26,
+    borderRadius: 7,
+    backgroundColor: '#F97316',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '900',
+    lineHeight: 17,
+  },
+  stepperQtyText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
   },
 });

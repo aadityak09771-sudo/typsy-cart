@@ -519,28 +519,28 @@
 <div class="tc-cl-toolbar">
   <div class="tc-filter-pills">
     <span style="font-size: 11px; font-weight: 700; color: #6b7280; text-transform: uppercase; margin-right: 4px;">Quick Filters:</span>
-    <a href="?{% if request.GET.category_ref__id__exact %}category_ref__id__exact={{ request.GET.category_ref__id__exact }}&{% endif %}{% if request.GET.q %}q={{ request.GET.q }}&{% endif %}" class="tc-pill {% if not request.GET.quick_filter or request.GET.quick_filter == 'all' %}active{% endif %}">
+    <a href="?{% if request.GET.category_ref__id__exact %}category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}&{% endif %}{% if request.GET.q %}q={{ request.GET.q|urlencode }}&{% endif %}" class="tc-pill {% if not request.GET.quick_filter or request.GET.quick_filter == 'all' %}active{% endif %}">
       All Products
     </a>
-    <a href="?quick_filter=simple{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'simple' %}active{% endif %}">
+    <a href="?quick_filter=simple{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q|urlencode }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'simple' %}active{% endif %}">
       Simple Products
     </a>
-    <a href="?quick_filter=variable{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'variable' %}active{% endif %}">
+    <a href="?quick_filter=variable{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q|urlencode }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'variable' %}active{% endif %}">
       Variable Products
     </a>
-    <a href="?quick_filter=in_stock{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'in_stock' %}active{% endif %}">
+    <a href="?quick_filter=in_stock{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q|urlencode }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'in_stock' %}active{% endif %}">
       In Stock (>10)
     </a>
-    <a href="?quick_filter=low_stock{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'low_stock' %}active{% endif %}">
+    <a href="?quick_filter=low_stock{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q|urlencode }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'low_stock' %}active{% endif %}">
       Low Stock (1–10)
     </a>
-    <a href="?quick_filter=out_of_stock{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'out_of_stock' %}active{% endif %}">
+    <a href="?quick_filter=out_of_stock{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q|urlencode }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'out_of_stock' %}active{% endif %}">
       Out of Stock (0)
     </a>
-    <a href="?quick_filter=active{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'active' %}active{% endif %}">
+    <a href="?quick_filter=active{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q|urlencode }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'active' %}active{% endif %}">
       Active
     </a>
-    <a href="?quick_filter=inactive{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'inactive' %}active{% endif %}">
+    <a href="?quick_filter=inactive{% if request.GET.category_ref__id__exact %}&category_ref__id__exact={{ request.GET.category_ref__id__exact|urlencode }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q|urlencode }}{% endif %}" class="tc-pill {% if request.GET.quick_filter == 'inactive' %}active{% endif %}">
       Inactive
     </a>
   </div>

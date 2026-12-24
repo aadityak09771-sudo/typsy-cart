@@ -20,62 +20,80 @@ PURPOSE_DESCRIPTIONS = {
 }
 
 
+def _get_public_logo_url() -> str:
+    """Return a publicly accessible HTTPS URL for the official TipsyCart logo."""
+    from Homepage.context_processors import get_canonical_base_url
+
+    base = get_canonical_base_url().rstrip("/")
+    if base.startswith("http://"):
+        base = "https://" + base[len("http://"):]
+    elif not base.startswith("https://"):
+        base = f"https://{base.lstrip('/')}"
+    return f"{base}/static/home/images/tipsycart-logo.png"
+
+
 def build_otp_email_html(otp: str, purpose: str, expiry_minutes: int = 5) -> str:
-    title = PURPOSE_TITLES.get(purpose, "Your TipsyCart Verification Code")
-    desc = PURPOSE_DESCRIPTIONS.get(purpose, "Use the verification code below to complete your action.")
+    title = html_escape(PURPOSE_TITLES.get(purpose, "Your TipsyCart Verification Code"))
+    desc = html_escape(PURPOSE_DESCRIPTIONS.get(purpose, "Use the verification code below to complete your action."))
+    safe_otp = html_escape(str(otp or ""))
+    logo_url = html_escape(_get_public_logo_url())
 
     return f"""<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{title}</title>
 </head>
-<body style="margin: 0; padding: 30px 15px; background-color: #fff7fa; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #30242c;">
+<body style="margin: 0; padding: 28px 14px; background-color: #f3f6fb; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f2544;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" align="center">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" style="max-width: 520px; background-color: #ffffff; border: 1px solid #f7e3ec; border-radius: 20px; box-shadow: 0 10px 35px rgba(165, 22, 85, 0.08); overflow: hidden; padding: 35px 30px;" cellspacing="0" cellpadding="0" border="0">
-          <!-- Header -->
+        <table role="presentation" width="100%" style="max-width: 540px; background-color: #ffffff; border: 1px solid #dbe3ef; border-radius: 20px; box-shadow: 0 12px 34px rgba(15, 37, 68, 0.10); overflow: hidden;" cellspacing="0" cellpadding="0" border="0">
+          <!-- Branded Navy Header -->
           <tr>
-            <td align="center" style="padding-bottom: 25px;">
-              <div style="width: 50px; height: 50px; line-height: 50px; border-radius: 14px; background: linear-gradient(135deg, #ec4899, #a51655); color: #ffffff; font-size: 26px; font-weight: 800; text-align: center; margin: 0 auto 10px;">T</div>
-              <h1 style="margin: 0; color: #a51655; font-size: 26px; font-weight: 800; letter-spacing: -0.5px;">TipsyCart</h1>
-              <p style="margin: 4px 0 0; color: #a16a82; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;">Care • Comfort • Confidence</p>
-            </td>
-          </tr>
-
-          <!-- Divider -->
-          <tr>
-            <td style="border-top: 1px solid #fce7f3; padding-top: 25px;">
-              <h2 style="margin: 0 0 10px; color: #30242c; font-size: 20px; font-weight: 700; text-align: center;">{title}</h2>
-              <p style="margin: 0 0 20px; color: #66525e; font-size: 14px; line-height: 1.6; text-align: center;">{desc}</p>
-            </td>
-          </tr>
-
-          <!-- OTP Box -->
-          <tr>
-            <td align="center" style="padding: 15px 0 25px;">
-              <div style="background-color: #fff0f5; border: 2px dashed #ec4899; border-radius: 14px; padding: 18px 30px; display: inline-block;">
-                <span style="font-size: 36px; font-weight: 800; letter-spacing: 10px; color: #a51655; font-family: 'Courier New', Courier, monospace; margin-left: 10px;">{otp}</span>
+            <td align="center" style="background: linear-gradient(135deg, #0f2544 0%, #1b3b6f 100%); background-color: #0f2544; padding: 28px 26px 24px; border-bottom: 4px solid #f97316;">
+              <div style="width: 76px; height: 76px; border-radius: 18px; background-color: #ffffff; padding: 6px; margin: 0 auto 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); text-align: center;">
+                <img src="{logo_url}" alt="TipsyCart Logo" width="64" height="64" style="display: block; width: 64px; height: 64px; object-fit: contain; margin: 0 auto; border: 0;">
               </div>
-              <p style="margin: 12px 0 0; color: #be185d; font-size: 12px; font-weight: 700;">⏱️ Valid for {expiry_minutes} minutes only</p>
+              <h1 style="margin: 0; color: #ffffff; font-size: 26px; font-weight: 800; letter-spacing: -0.4px;">Tipsy<span style="color: #fb923c;">Cart</span></h1>
+              <p style="margin: 5px 0 0; color: #fed7aa; font-size: 11px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase;">Kanpur's Online Store • Everyday Essentials</p>
+            </td>
+          </tr>
+
+          <!-- Main Body -->
+          <tr>
+            <td style="padding: 28px 28px 10px;">
+              <h2 style="margin: 0 0 10px; color: #0f2544; font-size: 20px; font-weight: 800; text-align: center;">{title}</h2>
+              <p style="margin: 0 0 22px; color: #475569; font-size: 14px; line-height: 1.6; text-align: center;">{desc}</p>
+            </td>
+          </tr>
+
+          <!-- OTP Code Box -->
+          <tr>
+            <td align="center" style="padding: 4px 28px 26px;">
+              <div style="background-color: #fff7ed; border: 2px dashed #ea580c; border-radius: 14px; padding: 18px 30px; display: inline-block;">
+                <span style="font-size: 36px; font-weight: 800; letter-spacing: 10px; color: #0f2544; font-family: 'Courier New', Courier, monospace; margin-left: 10px;">{safe_otp}</span>
+              </div>
+              <p style="margin: 12px 0 0; color: #ea580c; font-size: 12.5px; font-weight: 700;">⏱️ Valid for {expiry_minutes} minutes only</p>
             </td>
           </tr>
 
           <!-- Security Notice -->
           <tr>
-            <td style="background-color: #fdf2f8; border-radius: 12px; padding: 16px 20px; margin-top: 10px;">
-              <p style="margin: 0 0 6px; color: #9d174d; font-size: 12px; font-weight: 700;">🔒 Security Notice</p>
-              <p style="margin: 0; color: #786b73; font-size: 12px; line-height: 1.5;">TipsyCart employees will never call or ask for your verification code. Never share this code with anyone. If you did not request this, please ignore this email or change your account credentials.</p>
+            <td style="padding: 0 28px 26px;">
+              <div style="background-color: #f1f5f9; border-left: 4px solid #0f2544; border-radius: 10px; padding: 14px 18px;">
+                <p style="margin: 0 0 6px; color: #0f2544; font-size: 12.5px; font-weight: 800;">🔒 Security Notice</p>
+                <p style="margin: 0; color: #475569; font-size: 12px; line-height: 1.55;">TipsyCart team members will never call or ask for your verification code. Never share this code with anyone. If you did not request this, you can safely ignore this email.</p>
+              </div>
             </td>
           </tr>
 
           <!-- Footer -->
           <tr>
-            <td align="center" style="padding-top: 30px; border-top: 1px solid #fce7f3; margin-top: 25px;">
-              <p style="margin: 0; color: #9b8791; font-size: 11px;">Your everyday essentials, delivered faster in Kanpur.</p>
-              <p style="margin: 6px 0 0; color: #b3a1ab; font-size: 11px;">&copy; 2026 TipsyCart. All Rights Reserved.</p>
+            <td align="center" style="padding: 18px 26px 24px; background-color: #f8fafc; border-top: 1px solid #e2e8f0;">
+              <p style="margin: 0; color: #334155; font-size: 11.5px; font-weight: 600;">TipsyCart — Online Shopping in Kanpur, Uttar Pradesh</p>
+              <p style="margin: 6px 0 0; color: #64748b; font-size: 11px;">&copy; 2026 TipsyCart • <a href="https://tipsycart.in/" style="color: #ea580c; text-decoration: none; font-weight: 700;">tipsycart.in</a></p>
             </td>
           </tr>
         </table>

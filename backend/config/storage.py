@@ -1,7 +1,9 @@
 import logging
 import os
 
+import cloudinary.api
 import cloudinary.exceptions
+import cloudinary.uploader
 import requests
 from cloudinary_storage.storage import MediaCloudinaryStorage
 from django.conf import settings
@@ -32,13 +34,44 @@ class ResilientMediaStorage(MediaCloudinaryStorage):
             base_url=getattr(settings, "MEDIA_URL", "/media/"),
         )
 
-    def is_local_file(self, name: str) -> bool:
+    def _local_candidate_names(self, name: str) -> list[str]:
         if not name:
-            return False
+            return []
+        candidates = [name]
         try:
-            return self._local_storage.exists(name)
+            norm = self._normalise_name(name)
+            if norm and norm not in candidates:
+                candidates.append(norm)
         except Exception:
-            return False
+            pass
+        return candidates
+
+    def _cloudinary_public_id_candidates(self, name: str) -> list[str]:
+        if not name:
+            return []
+        normalized = self._normalise_name(name)
+        prefixed = self._prepend_prefix(normalized)
+        raw_candidates = [
+            os.path.splitext(prefixed)[0],
+            prefixed,
+            os.path.splitext(normalized)[0],
+            normalized,
+        ]
+        seen = []
+        for cid in raw_candidates:
+            clean = str(cid or "").strip("/")
+            if clean and clean not in seen:
+                seen.append(clean)
+        return seen
+
+    def is_local_file(self, name: str) -> bool:
+        for cand in self._local_candidate_names(name):
+            try:
+                if self._local_storage.exists(cand):
+                    return True
+            except Exception:
+                continue
+        return False
 
     def _save(self, name, content):
         if hasattr(content, "seek"):
@@ -65,26 +98,73 @@ class ResilientMediaStorage(MediaCloudinaryStorage):
             return self._local_storage._save(local_name, content)
 
     def _open(self, name, mode="rb"):
-        if self.is_local_file(name):
-            return self._local_storage._open(name, mode)
+        for cand in self._local_candidate_names(name):
+            try:
+                if self._local_storage.exists(cand):
+                    return self._local_storage._open(cand, mode)
+            except Exception:
+                continue
         return super()._open(name, mode)
 
     def url(self, name):
-        if self.is_local_file(name):
-            return self._local_storage.url(name)
+        for cand in self._local_candidate_names(name):
+            try:
+                if self._local_storage.exists(cand):
+                    return self._local_storage.url(cand)
+            except Exception:
+                continue
         return super().url(name)
 
     def exists(self, name):
+        if not name:
+            return False
         if self.is_local_file(name):
             return True
-        return super().exists(name)
+        try:
+            rtype = self._get_resource_type(name)
+            for pid in self._cloudinary_public_id_candidates(name):
+                try:
+                    cloudinary.api.resource(pid, resource_type=rtype)
+                    return True
+                except cloudinary.exceptions.NotFound:
+                    continue
+            return False
+        except (cloudinary.exceptions.Error, requests.RequestException, OSError):
+            try:
+                return super().exists(name)
+            except Exception:
+                return False
 
     def size(self, name):
-        if self.is_local_file(name):
-            return self._local_storage.size(name)
+        for cand in self._local_candidate_names(name):
+            try:
+                if self._local_storage.exists(cand):
+                    return self._local_storage.size(cand)
+            except Exception:
+                continue
         return super().size(name)
 
     def delete(self, name):
-        if self.is_local_file(name):
-            return self._local_storage.delete(name)
-        return super().delete(name)
+        if not name:
+            return
+        for cand in self._local_candidate_names(name):
+            try:
+                if self._local_storage.exists(cand):
+                    self._local_storage.delete(cand)
+            except Exception:
+                pass
+        try:
+            primary_rtype = self._get_resource_type(name)
+            resource_types = [primary_rtype] + [r for r in ("image", "raw") if r != primary_rtype]
+            candidates = self._cloudinary_public_id_candidates(name)
+            for rtype in resource_types:
+                for pid in candidates:
+                    res = cloudinary.uploader.destroy(pid, resource_type=rtype, invalidate=True)
+                    if isinstance(res, dict) and res.get("result") == "ok":
+                        return
+        except (cloudinary.exceptions.Error, requests.RequestException, OSError) as exc:
+            logger.warning("Cloudinary delete fallback for '%s': %s", name, exc)
+            try:
+                super().delete(name)
+            except Exception:
+                pass

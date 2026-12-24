@@ -1,30 +1,47 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Image as ExpoImage } from 'expo-image';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
+  BackHandler,
+  FlatList,
+  Keyboard,
+  Platform,
+  Pressable,
   RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 
+import { ProductCardGallery } from '@/components/product-card-gallery';
 import { StoreHeader } from '@/components/store-header';
 import { useStore } from '@/context/store-context';
 import {
+  CatalogProduct,
   Category,
   fetchSearchSuggestions,
-  resolveMediaUrl,
+  formatINR,
+  getProductGalleryImages,
+  normalizeCatalogLabel,
+  optimizeThumbnailUrl,
   SearchSuggestionsResponse,
   Subcategory,
 } from '@/services/catalog';
+import { getCategoryVectorIcon } from '@/utils/category-icons';
+
+const EXPLORE_PAGE_SIZE = 20;
 
 export default function ExploreScreen() {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const galleryCardWidth = Math.max(120, Math.floor((screenWidth - 28 - 10) / 2 - 20));
   const router = useRouter();
   const {
     categories,
@@ -32,15 +49,35 @@ export default function ExploreScreen() {
     categoriesError,
     refreshCategories,
     products,
+    productsLoading,
+    productsError,
+    refreshProducts,
+    cartLoaded,
+    addToCart,
+    changeQuantity,
+    getProductInCartQty,
+    wishlistTogglingIds,
+    isWishlisted,
+    toggleWishlist,
   } = useStore();
 
   const [searchText, setSearchText] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
-  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
-  const [suggestionsError, setSuggestionsError] = useState('');
-  const [suggestions, setSuggestions] = useState<SearchSuggestionsResponse | null>(
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(
     null
   );
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<
+    number | 'all' | null
+  >(null);
+  const [sortMode, setSortMode] = useState<
+    'default' | 'price_asc' | 'price_desc' | 'discount'
+  >('default');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(EXPLORE_PAGE_SIZE);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsError, setSuggestionsError] = useState('');
+  const [suggestions, setSuggestions] =
+    useState<SearchSuggestionsResponse | null>(null);
 
   const trimmedQuery = searchText.trim();
 
@@ -66,7 +103,7 @@ export default function ExploreScreen() {
           }
         } catch {
           if (active) {
-            setSuggestionsError('Suggestions load nahi ho sake.');
+            setSuggestionsError('Could not load suggestions.');
           }
         } finally {
           if (active) {
@@ -82,6 +119,41 @@ export default function ExploreScreen() {
       clearTimeout(timer);
     };
   }, [trimmedQuery]);
+
+  const selectedCategory = useMemo(
+    () => categories.find((c) => c.id === selectedCategoryId) ?? null,
+    [categories, selectedCategoryId]
+  );
+
+  const selectedSubcategory = useMemo(() => {
+    if (!selectedCategory || selectedSubcategoryId == null || selectedSubcategoryId === 'all') {
+      return null;
+    }
+    return (
+      selectedCategory.subcategories.find(
+        (s) => s.id === selectedSubcategoryId
+      ) ?? null
+    );
+  }, [selectedCategory, selectedSubcategoryId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (selectedSubcategory) {
+          setSelectedSubcategoryId('all');
+          return true;
+        }
+        if (selectedCategoryId !== null) {
+          setSelectedCategoryId(null);
+          setSelectedSubcategoryId(null);
+          return true;
+        }
+        router.replace('/(tabs)');
+        return true;
+      });
+      return () => sub.remove();
+    }, [router, selectedCategoryId, selectedSubcategory])
+  );
 
   const filteredCategories = useMemo(() => {
     if (!trimmedQuery) {
@@ -104,39 +176,109 @@ export default function ExploreScreen() {
   const productCountByCategory = useMemo(() => {
     const map = new Map<string, number>();
     for (const p of products) {
-      const slugKey = (p.category_slug || '').toLowerCase();
-      const nameKey = (p.category || '').toLowerCase();
-      if (slugKey) {
-        map.set(slugKey, (map.get(slugKey) ?? 0) + 1);
+      if (p.category_id != null) {
+        const idKey = `id:${p.category_id}`;
+        map.set(idKey, (map.get(idKey) ?? 0) + 1);
       }
-      if (nameKey && nameKey !== slugKey) {
-        map.set(nameKey, (map.get(nameKey) ?? 0) + 1);
+      const slugKey = (p.category_slug || '').trim().toLowerCase();
+      if (slugKey) {
+        const k = `slug:${slugKey}`;
+        map.set(k, (map.get(k) ?? 0) + 1);
+      }
+      const nameKey = normalizeCatalogLabel(p.category || '');
+      if (nameKey) {
+        const k = `name:${nameKey}`;
+        map.set(k, (map.get(k) ?? 0) + 1);
       }
     }
     return map;
   }, [products]);
 
-  const handleRefresh = async () => {
+  const categoryProducts = useMemo(() => {
+    if (!selectedCategory) {
+      return [];
+    }
+    const q = trimmedQuery.toLowerCase();
+    const filtered = products.filter((p) => {
+      const catMatch =
+        p.category_id === selectedCategory.id ||
+        p.category_slug.toLowerCase() === selectedCategory.slug.toLowerCase() ||
+        normalizeCatalogLabel(p.category) ===
+          normalizeCatalogLabel(selectedCategory.name);
+      if (!catMatch) {
+        return false;
+      }
+      if (selectedSubcategory) {
+        const subMatch =
+          p.subcategory_id === selectedSubcategory.id ||
+          (Boolean(p.subcategory_slug) &&
+            p.subcategory_slug.toLowerCase() ===
+              selectedSubcategory.slug.toLowerCase()) ||
+          normalizeCatalogLabel(p.subcategory) ===
+            normalizeCatalogLabel(selectedSubcategory.name);
+        if (!subMatch) {
+          return false;
+        }
+      }
+      if (inStockOnly && !(p.is_available && p.stock > 0)) {
+        return false;
+      }
+      if (
+        q &&
+        !p.name.toLowerCase().includes(q) &&
+        !p.brand.toLowerCase().includes(q) &&
+        !p.subcategory.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    if (sortMode === 'price_asc') {
+      return [...filtered].sort((a, b) => a.price - b.price);
+    }
+    if (sortMode === 'price_desc') {
+      return [...filtered].sort((a, b) => b.price - a.price);
+    }
+    if (sortMode === 'discount') {
+      return [...filtered].sort(
+        (a, b) => b.discount_percentage - a.discount_percentage
+      );
+    }
+    return filtered;
+  }, [
+    products,
+    selectedCategory,
+    selectedSubcategory,
+    trimmedQuery,
+    inStockOnly,
+    sortMode,
+  ]);
+
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await refreshCategories();
+      await Promise.all([refreshCategories(), refreshProducts()]);
     } finally {
       setRefreshing(false);
     }
-  };
+  }, [refreshCategories, refreshProducts]);
 
-  const openCategoryInHome = (cat: Category, sub?: Subcategory) => {
-    router.push({
-      pathname: '/(tabs)',
-      params: {
-        categorySlug: cat.slug,
-        categoryName: cat.name,
-        ...(sub ? { subcategory: sub.name } : {}),
-      },
-    });
-  };
+  const handleSelectParentCategory = useCallback((cat: Category) => {
+    setSelectedCategoryId(cat.id);
+    setSelectedSubcategoryId('all');
+    setSortMode('default');
+    setInStockOnly(false);
+    setVisibleCount(EXPLORE_PAGE_SIZE);
+  }, []);
 
-  const submitSearchToHome = (queryOverride?: string) => {
+  const handleSelectSubcategory = useCallback((sub: Subcategory | 'all') => {
+    setSelectedSubcategoryId(sub === 'all' ? 'all' : sub.id);
+    setVisibleCount(EXPLORE_PAGE_SIZE);
+  }, []);
+
+  const submitSearchToHome = useCallback((queryOverride?: string) => {
+    Keyboard.dismiss();
     const q = (queryOverride ?? trimmedQuery).trim();
     if (!q) {
       return;
@@ -145,21 +287,335 @@ export default function ExploreScreen() {
       pathname: '/(tabs)',
       params: { q },
     });
-  };
+  }, [router, trimmedQuery]);
 
-  const openSuggestedCategory = (categoryName: string) => {
+  const openSuggestedCategory = useCallback((categoryName: string) => {
     const matched = categories.find(
-      (c) => c.name.toLowerCase() === categoryName.toLowerCase()
+      (c) =>
+        normalizeCatalogLabel(c.name) === normalizeCatalogLabel(categoryName)
     );
     if (matched) {
-      openCategoryInHome(matched);
+      handleSelectParentCategory(matched);
       return;
     }
     router.push({
       pathname: '/(tabs)',
       params: { categoryName },
     });
-  };
+  }, [categories, handleSelectParentCategory, router]);
+
+  const paginatedCategoryProducts = useMemo(
+    () => categoryProducts.slice(0, visibleCount),
+    [categoryProducts, visibleCount]
+  );
+
+  const hasMoreCategoryProducts = categoryProducts.length > visibleCount;
+
+  const showCategoryProductsGrid = Boolean(
+    selectedCategory &&
+      (selectedSubcategory ||
+        selectedSubcategoryId === 'all' ||
+        selectedCategory.subcategories.length === 0)
+  );
+
+  const renderProductCard = useCallback(({ item }: { item: CatalogProduct }) => {
+    const galleryImages = getProductGalleryImages(item);
+    const qtyInCart = getProductInCartQty(item.id, null);
+    const wishlisted = isWishlisted(item.id);
+    const wishlistBusy = Boolean(wishlistTogglingIds[item.id]);
+    const inStock = item.is_available && item.stock > 0;
+    const showDiscount =
+      item.original_price > item.price && item.discount_percentage > 0;
+    const openDetail = () =>
+      router.push({
+        pathname: '/product/[id]',
+        params: { id: String(item.id) },
+      });
+
+    return (
+      <TouchableOpacity
+        style={styles.productCard}
+        activeOpacity={0.9}
+        onPress={openDetail}
+      >
+        <View style={styles.productImageBox}>
+          <ProductCardGallery
+            images={galleryImages}
+            height={110}
+            width={galleryCardWidth}
+            fallbackIconSize={28}
+            onPress={openDetail}
+          />
+          {showDiscount ? (
+            <View style={styles.discountBadge}>
+              <Text style={styles.discountBadgeText}>
+                {Math.round(item.discount_percentage)}% OFF
+              </Text>
+            </View>
+          ) : null}
+          <TouchableOpacity
+            style={styles.wishlistBtn}
+            disabled={wishlistBusy}
+            onPress={() => void toggleWishlist(item, null)}
+          >
+            <Ionicons
+              name={wishlisted ? 'heart' : 'heart-outline'}
+              size={15}
+              color={wishlisted ? '#EF4444' : '#475569'}
+            />
+          </TouchableOpacity>
+        </View>
+
+        <Text style={styles.productSubLabel} numberOfLines={1}>
+          {item.subcategory || item.category}
+        </Text>
+        <Text style={styles.productName} numberOfLines={2}>
+          {item.name}
+        </Text>
+
+        <View style={styles.priceRow}>
+          <Text style={styles.productPrice}>{formatINR(item.price)}</Text>
+          {showDiscount ? (
+            <Text style={styles.productOrigPrice}>
+              {formatINR(item.original_price)}
+            </Text>
+          ) : null}
+        </View>
+
+        <View
+          style={[
+            styles.stockPill,
+            inStock ? styles.stockPillIn : styles.stockPillOut,
+          ]}
+        >
+          <Text
+            style={[
+              styles.stockPillText,
+              inStock ? styles.stockPillTextIn : styles.stockPillTextOut,
+            ]}
+          >
+            {inStock ? 'IN STOCK' : 'OUT OF STOCK'}
+          </Text>
+        </View>
+
+        {item.is_variable ? (
+          <TouchableOpacity
+            style={[styles.addBtn, styles.optionsBtn]}
+            onPress={() =>
+              router.push({
+                pathname: '/product/[id]',
+                params: { id: String(item.id) },
+              })
+            }
+          >
+            <Text style={styles.addBtnText}>Select Options</Text>
+          </TouchableOpacity>
+        ) : qtyInCart > 0 ? (
+          <View style={styles.stepperRow}>
+            <TouchableOpacity
+              style={styles.stepperBtn}
+              disabled={!cartLoaded}
+              onPress={() => changeQuantity(item.id, null, -1)}
+            >
+              <Ionicons name="remove" size={14} color="#FFFFFF" />
+            </TouchableOpacity>
+            <Text style={styles.stepperQtyText}>{qtyInCart}</Text>
+            <TouchableOpacity
+              style={[
+                styles.stepperBtn,
+                (!cartLoaded || !inStock || qtyInCart >= item.stock) &&
+                  styles.disabledBtn,
+              ]}
+              disabled={!cartLoaded || !inStock || qtyInCart >= item.stock}
+              onPress={() => changeQuantity(item.id, null, 1)}
+            >
+              <Ionicons name="add" size={14} color="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={[
+              styles.addBtn,
+              (!inStock || !cartLoaded) && styles.disabledBtn,
+            ]}
+            disabled={!inStock || !cartLoaded}
+            onPress={() => addToCart(item, null)}
+          >
+            <Text style={styles.addBtnText}>Add to Cart</Text>
+          </TouchableOpacity>
+        )}
+      </TouchableOpacity>
+    );
+  }, [addToCart, cartLoaded, changeQuantity, galleryCardWidth, getProductInCartQty, isWishlisted, router, toggleWishlist, wishlistTogglingIds]);
+
+  const categoryHeaderNode = selectedCategory ? (
+    <View style={styles.drilldownWrap}>
+      <View style={styles.drilldownHeaderBar}>
+        <TouchableOpacity
+          style={styles.backPill}
+          onPress={() => {
+            setSelectedCategoryId(null);
+            setSelectedSubcategoryId(null);
+          }}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="arrow-back" size={16} color="#0F2544" />
+          <Text style={styles.backPillText}>All Categories</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.viewAllChip}
+          onPress={() => handleSelectSubcategory('all')}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.viewAllChipText}>View All</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.categoryBanner}>
+        <ExpoImage
+          source={{
+            uri: optimizeThumbnailUrl(selectedCategory.image_url, 240) || undefined,
+          }}
+          style={styles.bannerImage}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={selectedCategory.image_url}
+        />
+        <View style={styles.bannerCopy}>
+          <Text style={styles.bannerEyebrow}>CATEGORY</Text>
+          <Text style={styles.bannerTitle}>{selectedCategory.name}</Text>
+          {selectedCategory.description ? (
+            <Text style={styles.bannerDesc} numberOfLines={2}>
+              {selectedCategory.description}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      {selectedCategory.subcategories.length > 0 ? (
+        <View style={styles.subSection}>
+          <View style={styles.subSectionHeader}>
+            <Text style={styles.subSectionTitle}>Shop by Subcategory</Text>
+            <Text style={styles.subSectionCount}>
+              {selectedCategory.subcategories.length} subcategories
+            </Text>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.subScrollContent}
+          >
+            {selectedCategory.subcategories.map((sub) => {
+              const isActive = selectedSubcategory?.id === sub.id;
+              const subImg = optimizeThumbnailUrl(
+                sub.image_url || selectedCategory.image_url,
+                200
+              );
+              const iconName = getCategoryVectorIcon(sub.slug || sub.name);
+              return (
+                <TouchableOpacity
+                  key={sub.id}
+                  style={[styles.subCard, isActive && styles.subCardActive]}
+                  onPress={() => handleSelectSubcategory(sub)}
+                  activeOpacity={0.85}
+                >
+                  <View style={styles.subImgWrap}>
+                    {subImg ? (
+                      <ExpoImage
+                        source={{ uri: subImg }}
+                        style={styles.subImg}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        recyclingKey={subImg}
+                      />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name={iconName}
+                        size={26}
+                        color="#0F2544"
+                      />
+                    )}
+                  </View>
+                  <Text
+                    style={[
+                      styles.subCardName,
+                      isActive && styles.subCardNameActive,
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {sub.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {showCategoryProductsGrid ? (
+        <View style={styles.productsSection}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChipsRow}
+          >
+            {(
+              [
+                { key: 'default', label: 'Relevance' },
+                { key: 'price_asc', label: 'Price: Low-High' },
+                { key: 'price_desc', label: 'Price: High-Low' },
+                { key: 'discount', label: 'Top Discount' },
+              ] as const
+            ).map((opt) => (
+              <TouchableOpacity
+                key={opt.key}
+                style={[
+                  styles.filterChip,
+                  sortMode === opt.key && styles.filterChipActive,
+                ]}
+                onPress={() => setSortMode(opt.key)}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    sortMode === opt.key && styles.filterChipTextActive,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              style={[styles.filterChip, inStockOnly && styles.filterChipActive]}
+              onPress={() => setInStockOnly((v) => !v)}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  inStockOnly && styles.filterChipTextActive,
+                ]}
+              >
+                In Stock Only
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
+
+          <View style={styles.subSectionHeader}>
+            <Text style={styles.subSectionTitle}>
+              {selectedSubcategory
+                ? selectedSubcategory.name
+                : `All ${selectedCategory.name}`}
+            </Text>
+            <Text style={styles.subSectionCount}>
+              {categoryProducts.length} items
+            </Text>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  ) : null;
 
   return (
     <View style={[styles.safeArea, { paddingTop: insets.top }]}>
@@ -185,151 +641,223 @@ export default function ExploreScreen() {
         onPressLogo={() => router.push('/(tabs)')}
       />
 
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.contentContainer}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void handleRefresh()}
-            colors={['#BE185D']}
-            tintColor="#BE185D"
-          />
-        }
-      >
-        <View style={styles.catalogSubheader}>
-          <View style={styles.headerTextCol}>
-            <Text style={styles.brandTag}>TIPSYCART CATALOG</Text>
-            <Text style={styles.pageTitle}>All Categories</Text>
-            <Text style={styles.pageSubtitle}>
-              {categories.length > 0
-                ? `${categories.length} live categories • Tap any category or subcategory`
-                : 'Browse TipsyCart categories and instant search'}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={styles.browseAllPill}
-            onPress={() => router.push('/(tabs)')}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.browseAllPillText}>All Products →</Text>
-          </TouchableOpacity>
-        </View>
-
-        {categoriesLoading && categories.length === 0 ? (
-          <View style={styles.stateCard}>
-            <ActivityIndicator size="large" color="#BE185D" />
-            <Text style={styles.stateTitle}>Loading categories...</Text>
-            <Text style={styles.stateText}>
-              Fetching live store categories from TipsyCart.
-            </Text>
-          </View>
-        ) : categoriesError && categories.length === 0 ? (
-          <View style={styles.stateCard}>
-            <Text style={styles.stateEmoji}>⚠️</Text>
-            <Text style={styles.stateTitle}>Could not load categories</Text>
-            <Text style={styles.stateText}>{categoriesError}</Text>
-            <TouchableOpacity
-              style={styles.retryBtn}
-              onPress={() => void refreshCategories()}
-            >
-              <Text style={styles.retryBtnText}>Retry</Text>
-            </TouchableOpacity>
-          </View>
-        ) : filteredCategories.length === 0 ? (
-          <View style={styles.stateCard}>
-            <Text style={styles.stateEmoji}>🗂️</Text>
-            <Text style={styles.stateTitle}>No categories found</Text>
-            <Text style={styles.stateText}>
-              {trimmedQuery
-                ? `"${trimmedQuery}" se koi category match nahi hui.`
-                : 'No categories available right now.'}
-            </Text>
-            {trimmedQuery ? (
-              <TouchableOpacity
-                style={styles.retryBtn}
-                onPress={() => submitSearchToHome()}
-              >
-                <Text style={styles.retryBtnText}>Search Products Instead</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        ) : (
-          <View style={styles.categoryList}>
-            {filteredCategories.map((cat) => {
-              const imageUri = resolveMediaUrl(cat.image_url);
-              const count =
-                productCountByCategory.get(cat.slug.toLowerCase()) ??
-                productCountByCategory.get(cat.name.toLowerCase()) ??
-                0;
-
-              return (
-                <View key={cat.id} style={styles.categoryCard}>
-                  <TouchableOpacity
-                    style={styles.categoryTopRow}
-                    onPress={() => openCategoryInHome(cat)}
-                    activeOpacity={0.85}
-                  >
-                    {imageUri ? (
-                      <Image
-                        source={{ uri: imageUri }}
-                        style={styles.categoryImage}
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <View style={styles.categoryImageFallback}>
-                        <Text style={styles.categoryFallbackEmoji}>🛒</Text>
-                      </View>
-                    )}
-
-                    <View style={styles.categoryInfo}>
-                      <Text style={styles.categoryName}>{cat.name}</Text>
-                      {cat.description ? (
-                        <Text style={styles.categoryDesc} numberOfLines={2}>
-                          {cat.description}
-                        </Text>
-                      ) : null}
-                      <View style={styles.categoryMetaRow}>
-                        {cat.subcategories.length > 0 ? (
-                          <Text style={styles.categoryMetaPill}>
-                            {cat.subcategories.length} subcategories
-                          </Text>
-                        ) : null}
-                        {count > 0 ? (
-                          <Text style={styles.categoryMetaPill}>
-                            {count} items
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    <Text style={styles.chevronText}>›</Text>
-                  </TouchableOpacity>
-
-                  {cat.subcategories.length > 0 ? (
-                    <View style={styles.subcategoriesWrap}>
-                      {cat.subcategories.map((sub) => (
-                        <TouchableOpacity
-                          key={sub.id}
-                          style={styles.subcategoryChip}
-                          onPress={() => openCategoryInHome(cat, sub)}
-                          activeOpacity={0.82}
-                        >
-                          <Text style={styles.subcategoryChipText}>
-                            {sub.name}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  ) : null}
+      {selectedCategory ? (
+        <FlatList
+          style={styles.container}
+          data={showCategoryProductsGrid ? paginatedCategoryProducts : []}
+          keyExtractor={(item) => String(item.id)}
+          renderItem={renderProductCard}
+          numColumns={2}
+          columnWrapperStyle={styles.productsGrid}
+          contentContainerStyle={[styles.contentContainer, { paddingHorizontal: 14 }]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          onEndReachedThreshold={0.4}
+          onEndReached={() => {
+            if (hasMoreCategoryProducts) {
+              setVisibleCount((prev) => prev + EXPLORE_PAGE_SIZE);
+            }
+          }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              colors={['#0F2544', '#F97316']}
+              tintColor="#0F2544"
+            />
+          }
+          ListHeaderComponent={categoryHeaderNode ?? undefined}
+          ListEmptyComponent={
+            showCategoryProductsGrid ? (
+              productsLoading && products.length === 0 ? (
+                <View style={styles.stateCard}>
+                  <ActivityIndicator size="large" color="#0F2544" />
+                  <Text style={styles.stateTitle}>Loading products...</Text>
                 </View>
-              );
-            })}
+              ) : productsError && products.length === 0 ? (
+                <View style={styles.stateCard}>
+                  <Ionicons name="alert-circle-outline" size={32} color="#DC2626" />
+                  <Text style={styles.stateTitle}>Could not load products</Text>
+                  <Text style={styles.stateText}>{productsError}</Text>
+                  <TouchableOpacity
+                    style={styles.retryBtn}
+                    onPress={() => void refreshProducts()}
+                  >
+                    <Text style={styles.retryBtnText}>Retry</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={styles.stateCard}>
+                  <Ionicons name="cube-outline" size={32} color="#64748B" />
+                  <Text style={styles.stateTitle}>No products found</Text>
+                  <Text style={styles.stateText}>
+                    No active products in this selection right now.
+                  </Text>
+                </View>
+              )
+            ) : undefined
+          }
+          ListFooterComponent={
+            showCategoryProductsGrid && hasMoreCategoryProducts ? (
+              <Pressable
+                style={styles.loadMoreBtn}
+                onPress={() => setVisibleCount((prev) => prev + EXPLORE_PAGE_SIZE)}
+              >
+                <Text style={styles.loadMoreBtnText}>
+                  Load More ({categoryProducts.length - paginatedCategoryProducts.length} remaining)
+                </Text>
+              </Pressable>
+            ) : undefined
+          }
+        />
+      ) : (
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.contentContainer}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              colors={['#0F2544', '#F97316']}
+              tintColor="#0F2544"
+            />
+          }
+        >
+          <View>
+            <View style={styles.catalogSubheader}>
+              <View style={styles.headerTextCol}>
+                <Text style={styles.brandTag}>TIPSYCART CATALOG</Text>
+                <Text style={styles.pageTitle}>All Categories</Text>
+                <Text style={styles.pageSubtitle}>
+                  {categories.length > 0
+                    ? `${categories.length} active categories • Tap a category to browse`
+                    : 'Browse TipsyCart categories'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.browseAllPill}
+                onPress={() => router.push('/(tabs)')}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.browseAllPillText}>Home →</Text>
+              </TouchableOpacity>
+            </View>
+
+            {categoriesLoading && categories.length === 0 ? (
+              <View style={styles.stateCard}>
+                <ActivityIndicator size="large" color="#0F2544" />
+                <Text style={styles.stateTitle}>Loading categories...</Text>
+                <Text style={styles.stateText}>
+                  Fetching live store categories from TipsyCart.
+                </Text>
+              </View>
+            ) : categoriesError && categories.length === 0 ? (
+              <View style={styles.stateCard}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={34}
+                  color="#DC2626"
+                />
+                <Text style={styles.stateTitle}>Could not load categories</Text>
+                <Text style={styles.stateText}>{categoriesError}</Text>
+                <TouchableOpacity
+                  style={styles.retryBtn}
+                  onPress={() => void refreshCategories()}
+                >
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : filteredCategories.length === 0 ? (
+              <View style={styles.stateCard}>
+                <Ionicons
+                  name="folder-open-outline"
+                  size={34}
+                  color="#64748B"
+                />
+                <Text style={styles.stateTitle}>No categories found</Text>
+                <Text style={styles.stateText}>
+                  {trimmedQuery
+                    ? `"${trimmedQuery}" did not match any category.`
+                    : 'No categories available right now.'}
+                </Text>
+                {trimmedQuery ? (
+                  <TouchableOpacity
+                    style={styles.retryBtn}
+                    onPress={() => submitSearchToHome()}
+                  >
+                    <Text style={styles.retryBtnText}>
+                      Search Products Instead
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : (
+              <View style={styles.catGrid3Col}>
+                {filteredCategories.map((cat) => {
+                  const imageUri = optimizeThumbnailUrl(cat.image_url, 240);
+                  const iconName = getCategoryVectorIcon(cat.slug || cat.name);
+                  const count =
+                    productCountByCategory.get(`id:${cat.id}`) ??
+                    productCountByCategory.get(
+                      `slug:${cat.slug.toLowerCase()}`
+                    ) ??
+                    productCountByCategory.get(
+                      `name:${normalizeCatalogLabel(cat.name)}`
+                    ) ??
+                    0;
+
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      style={styles.catGridCard}
+                      onPress={() => handleSelectParentCategory(cat)}
+                      activeOpacity={0.85}
+                    >
+                      <View style={styles.catGridMediaBox}>
+                        {imageUri ? (
+                          <ExpoImage
+                            source={{ uri: imageUri }}
+                            style={styles.catGridImage}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                            recyclingKey={imageUri}
+                          />
+                        ) : (
+                          <MaterialCommunityIcons
+                            name={iconName}
+                            size={28}
+                            color="#0F2544"
+                          />
+                        )}
+                        <View style={styles.catVectorBadge}>
+                          <MaterialCommunityIcons
+                            name={iconName}
+                            size={11}
+                            color="#FFFFFF"
+                          />
+                        </View>
+                      </View>
+
+                      <Text style={styles.catGridTitle} numberOfLines={2}>
+                        {cat.name}
+                      </Text>
+                      {count > 0 ? (
+                        <Text style={styles.catGridCount}>{count} items</Text>
+                      ) : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
           </View>
-        )}
-      </ScrollView>
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -337,21 +865,21 @@ export default function ExploreScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFFAFD',
+    backgroundColor: '#F8FAFC',
   },
   container: {
     flex: 1,
-    backgroundColor: '#FFFAFD',
+    backgroundColor: '#F8FAFC',
   },
   contentContainer: {
-    paddingBottom: 32,
+    paddingBottom: 36,
   },
   catalogSubheader: {
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3E4EC',
+    borderBottomColor: '#E2E8F0',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -364,13 +892,13 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 1,
-    color: '#BE185D',
+    color: '#F97316',
     marginBottom: 3,
   },
   pageTitle: {
     fontSize: 21,
     fontWeight: '900',
-    color: '#1E293B',
+    color: '#0F2544',
   },
   pageSubtitle: {
     fontSize: 12,
@@ -378,17 +906,15 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   browseAllPill: {
-    backgroundColor: '#FFF0F6',
-    borderWidth: 1,
-    borderColor: '#FBCFE8',
+    backgroundColor: '#0F2544',
     borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   browseAllPillText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#BE185D',
+    color: '#FFFFFF',
   },
   stateCard: {
     marginHorizontal: 16,
@@ -397,17 +923,14 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     padding: 24,
     borderWidth: 1,
-    borderColor: '#F3E4EC',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     gap: 8,
-  },
-  stateEmoji: {
-    fontSize: 36,
   },
   stateTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#1E293B',
+    color: '#0F2544',
     textAlign: 'center',
   },
   stateText: {
@@ -417,7 +940,7 @@ const styles = StyleSheet.create({
   },
   retryBtn: {
     marginTop: 6,
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 12,
@@ -427,95 +950,433 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '800',
   },
+  catGrid3Col: {
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  catGridCard: {
+    width: '31.3%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 8,
+    alignItems: 'center',
+    gap: 5,
+  },
+  catGridMediaBox: {
+    position: 'relative',
+    width: '100%',
+    height: 68,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  catGridImage: {
+    width: '100%',
+    height: '100%',
+  },
+  catGridTitle: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0F2544',
+    textAlign: 'center',
+    lineHeight: 14,
+  },
+  catGridCount: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  filterChipsRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  filterChip: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  filterChipActive: {
+    backgroundColor: '#0F2544',
+    borderColor: '#0F2544',
+  },
+  filterChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#0F2544',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
   categoryList: {
     paddingHorizontal: 16,
     paddingTop: 14,
-    gap: 12,
-  },
-  categoryCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#F3E4EC',
     gap: 10,
   },
-  categoryTopRow: {
+  categoryRowCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
+  catMediaBox: {
+    position: 'relative',
+    width: 54,
+    height: 54,
+  },
   categoryImage: {
-    width: 62,
-    height: 62,
-    borderRadius: 14,
-    backgroundColor: '#FFF7FA',
+    width: 54,
+    height: 54,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
   },
   categoryImageFallback: {
-    width: 62,
-    height: 62,
-    borderRadius: 14,
-    backgroundColor: '#FFF0F6',
+    width: 54,
+    height: 54,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  categoryFallbackEmoji: {
-    fontSize: 26,
+  catVectorBadge: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#0F2544',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   categoryInfo: {
     flex: 1,
-    gap: 3,
+    gap: 4,
   },
   categoryName: {
-    fontSize: 15.5,
-    fontWeight: '900',
-    color: '#1E293B',
-  },
-  categoryDesc: {
-    fontSize: 12.5,
-    color: '#64748B',
-    lineHeight: 17,
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F2544',
   },
   categoryMetaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginTop: 2,
   },
   categoryMetaPill: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#9D174D',
-    backgroundColor: '#FFF0F6',
+    color: '#0F2544',
+    backgroundColor: '#EFF6FF',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
   },
-  chevronText: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#BE185D',
-    paddingLeft: 4,
+  drilldownWrap: {
+    padding: 14,
+    gap: 14,
   },
-  subcategoriesWrap: {
+  drilldownHeaderBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: '#F8ECF2',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  subcategoryChip: {
-    backgroundColor: '#FFFAFD',
+  backPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#E2E8F0',
     borderRadius: 999,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
-  subcategoryChipText: {
+  backPillText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0F2544',
+  },
+  viewAllChip: {
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  viewAllChipText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#EA580C',
+  },
+  categoryBanner: {
+    backgroundColor: '#0F2544',
+    borderRadius: 18,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  bannerImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+  },
+  bannerCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  bannerEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FBBF24',
+    letterSpacing: 0.8,
+  },
+  bannerTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  bannerDesc: {
+    fontSize: 11.5,
+    color: '#E2E8F0',
+    lineHeight: 15,
+  },
+  subSection: {
+    gap: 10,
+  },
+  subSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  subSectionTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#0F2544',
+  },
+  subSectionCount: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#831843',
+    color: '#64748B',
+  },
+  subScrollContent: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  subCard: {
+    width: 92,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 8,
+    alignItems: 'center',
+    gap: 6,
+  },
+  subCardActive: {
+    borderColor: '#F97316',
+    backgroundColor: '#FFF7ED',
+  },
+  subImgWrap: {
+    width: '100%',
+    height: 64,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  subImg: {
+    width: '100%',
+    height: '100%',
+  },
+  subCardName: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0F2544',
+    textAlign: 'center',
+    lineHeight: 15,
+  },
+  subCardNameActive: {
+    color: '#EA580C',
+  },
+  productsSection: {
+    gap: 10,
+  },
+  productsGrid: {
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 10,
+  },
+  loadMoreBtn: {
+    marginTop: 6,
+    marginBottom: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  loadMoreBtnText: {
+    color: '#0F2544',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  productCard: {
+    width: '48.5%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 10,
+    gap: 5,
+  },
+  productImageBox: {
+    height: 110,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  productImage: {
+    width: '90%',
+    height: '90%',
+  },
+  discountBadge: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    backgroundColor: '#F97316',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  discountBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  wishlistBtn: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  productSubLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#EA580C',
+    textTransform: 'uppercase',
+  },
+  productName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+    minHeight: 34,
+    lineHeight: 17,
+  },
+  priceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  productPrice: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#0F2544',
+  },
+  productOrigPrice: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+    textDecorationLine: 'line-through',
+    fontWeight: '600',
+  },
+  stockPill: {
+    alignSelf: 'flex-start',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  stockPillIn: {
+    backgroundColor: '#DCFCE7',
+  },
+  stockPillOut: {
+    backgroundColor: '#FEE2E2',
+  },
+  stockPillText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  stockPillTextIn: {
+    color: '#166534',
+  },
+  stockPillTextOut: {
+    color: '#991B1B',
+  },
+  addBtn: {
+    marginTop: 4,
+    backgroundColor: '#0F2544',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  optionsBtn: {
+    backgroundColor: '#EA580C',
+  },
+  disabledBtn: {
+    opacity: 0.45,
+  },
+  addBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  stepperRow: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0F2544',
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    paddingVertical: 4,
+  },
+  stepperBtn: {
+    width: 26,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: '#F97316',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperQtyText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '900',
   },
 });

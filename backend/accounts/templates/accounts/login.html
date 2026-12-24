@@ -280,6 +280,16 @@
         <!-- Status Alert Box -->
         <div id="status-alert" class="alert-box" role="status"></div>
 
+        {% if driver_session_notice %}
+        <div style="background:#f0fdfa;border:1px solid #99f6e4;border-left:4px solid #0f766e;border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:13px;color:#134e4a;line-height:1.45;">
+            <strong>Signed in to Driver Portal</strong> as <strong>{{ request.user.email|default:request.user.username }}</strong>.
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <a href="{% url 'login' %}?switch=customer" style="display:inline-block;background:#0f766e;color:#fff;padding:7px 12px;border-radius:8px;font-weight:700;font-size:12px;text-decoration:none;">Continue to Customer Dashboard &rarr;</a>
+                <a href="{% url 'logout' %}?next={% url 'login' %}" style="display:inline-block;background:#fff;color:#0f766e;border:1px solid #5eead4;padding:7px 12px;border-radius:8px;font-weight:700;font-size:12px;text-decoration:none;">Sign Out</a>
+            </div>
+        </div>
+        {% endif %}
+
         {% if messages %}
             {% for message in messages %}
                 <div class="alert-box {% if message.tags == 'error' %}error{% else %}success{% endif %}">

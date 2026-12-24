@@ -157,8 +157,8 @@ export function parseApiError(
       const isDevRuntime = typeof __DEV__ !== 'undefined' && __DEV__;
       return {
         message: isDevRuntime
-          ? `Server se connect nahi ho paya (${API_BASE_URL} — ${reason}). Internet connection check karein.`
-          : 'Server se connect nahi ho paya. Internet check karein.',
+          ? `Could not connect to server (${API_BASE_URL} — ${reason}). Please check your internet connection.`
+          : 'Could not connect to server. Please check your internet connection.',
         status,
       };
     }
@@ -501,8 +501,13 @@ export type ApplyCouponResponse = {
   discount_value: string;
   discount_amount: string;
   subtotal: string;
+  item_total?: string;
+  tax_amount?: string;
+  delivery_fee?: string;
+  rider_tip?: string;
   eligible_subtotal: string;
   new_total: string;
+  payable_total?: string;
   message?: string;
   error?: string;
 };
@@ -511,17 +516,22 @@ export async function applyCouponCode(
   payload: {
     code: string;
     items?: ApplyCouponCartItem[];
+    rider_tip?: string | number;
   },
   tokenOverride?: string
 ): Promise<ApplyCouponResponse> {
   const body: {
     code: string;
     items?: ApplyCouponCartItem[];
+    rider_tip?: string | number;
   } = {
     code: payload.code.trim().toUpperCase(),
   };
   if (payload.items && payload.items.length > 0) {
     body.items = payload.items;
+  }
+  if (payload.rider_tip !== undefined) {
+    body.rider_tip = payload.rider_tip;
   }
   const response = await apiClient.post<ApplyCouponResponse>(
     '/orders/api/apply-coupon/',
@@ -663,6 +673,14 @@ export type OrderTrackingPayload = {
   is_terminal: boolean;
   is_stale: boolean;
   status_message: string;
+  step_info?: OrderStepInfo;
+  eta_display?: OrderEtaDisplay;
+  store?: {
+    name: string;
+    address: string;
+    latitude: number;
+    longitude: number;
+  } | null;
   destination: {
     latitude: number;
     longitude: number;
@@ -671,6 +689,7 @@ export type OrderTrackingPayload = {
   } | null;
   driver: {
     name: string;
+    phone?: string;
     vehicle_type: string;
     vehicle_number: string;
   } | null;
@@ -685,6 +704,14 @@ export type OrderTrackingPayload = {
   distance_km: number | null;
   eta_minutes: number | null;
   route_provider?: string;
+  google_maps_search_url?: string;
+  google_maps_directions_url?: string;
+  rider_tip?: string;
+  tip_released?: boolean;
+  address_label?: string;
+  delivery_instructions?: string;
+  has_building_photo?: boolean;
+  building_photo_url?: string;
   error?: string;
 };
 
@@ -845,9 +872,20 @@ export type TrackOrderLookupResponse = {
   order_id: number;
   status: string;
   created_at: string;
+  item_total?: string;
+  tax_amount?: string;
+  delivery_fee?: string;
+  rider_tip?: string;
+  tip_released?: boolean;
+  discount_amount?: string;
+  coupon_code?: string;
   total_amount: string;
   payment_method: string;
   payment_status?: string;
+  address_label?: string;
+  delivery_instructions?: string;
+  has_building_photo?: boolean;
+  building_photo_url?: string;
   step_info?: OrderStepInfo;
   eta_display?: OrderEtaDisplay;
   can_view_live_tracking: boolean;

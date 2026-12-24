@@ -2,7 +2,7 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  BackHandler,
   Pressable,
   ScrollView,
   StatusBar,
@@ -73,6 +73,8 @@ export default function ProfileScreen() {
     unreadNotificationCount,
     refreshNotifications,
     clearNotificationsLocal,
+    showDialog,
+    showToast,
   } = useStore();
 
   const [loading, setLoading] = useState(true);
@@ -139,60 +141,70 @@ export default function ProfileScreen() {
       void refreshWishlist();
       void refreshAddresses();
       void refreshNotifications();
-    }, [loadProfile, refreshCart, refreshWishlist, refreshAddresses, refreshNotifications])
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        router.replace('/(tabs)');
+        return true;
+      });
+      return () => sub.remove();
+    }, [loadProfile, refreshCart, refreshWishlist, refreshAddresses, refreshNotifications, router])
   );
 
-  const handleLogout = async () => {
-    Alert.alert(
-      'Logout',
-      'Kya aap Tipsy Cart se logout karna chahte hain?',
-      [
+  const handleLogout = () => {
+    showDialog({
+      title: 'Logout?',
+      message: 'Are you sure you want to log out of TipsyCart?',
+      tone: 'warning',
+      buttons: [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Logout',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              setLoggingOut(true);
+          onPress: () => {
+            void (async () => {
+              try {
+                setLoggingOut(true);
 
-              const savedToken = await getAuthToken();
+                const savedToken = await getAuthToken();
 
-              if (savedToken) {
-                try {
-                  await logoutCustomer(savedToken);
-                } catch (logoutErr) {
-                  const parsed = parseApiError(logoutErr, 'Logout failed.');
-                  if (parsed.status !== 401) {
-                    throw logoutErr;
+                if (savedToken) {
+                  try {
+                    await logoutCustomer(savedToken);
+                  } catch (logoutErr) {
+                    const parsed = parseApiError(logoutErr, 'Logout failed.');
+                    if (parsed.status !== 401) {
+                      throw logoutErr;
+                    }
                   }
                 }
+
+                await clearAuthSession();
+                setApiAuthToken(null);
+                await Promise.all([
+                  clearCartLocal(),
+                  clearWishlistLocal(),
+                  clearAddressesLocal(),
+                ]);
+                clearNotificationsLocal();
+
+                setToken(null);
+                setUser(null);
+
+                showToast('Logged Out', 'You have been logged out successfully.', 'success');
+              } catch {
+                showDialog({
+                  title: 'Logout Error',
+                  message:
+                    'Could not complete logout. Please check your internet connection and try again.',
+                  tone: 'error',
+                });
+              } finally {
+                setLoggingOut(false);
               }
-
-              await clearAuthSession();
-              setApiAuthToken(null);
-              await Promise.all([
-                clearCartLocal(),
-                clearWishlistLocal(),
-                clearAddressesLocal(),
-              ]);
-              clearNotificationsLocal();
-
-              setToken(null);
-              setUser(null);
-
-              Alert.alert('Success', 'Aap logout ho gaye hain.');
-            } catch {
-              Alert.alert(
-                'Error',
-                'Logout complete nahi ho paya. Internet check karein.'
-              );
-            } finally {
-              setLoggingOut(false);
-            }
+            })();
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const goToOrders = () => {
@@ -242,7 +254,7 @@ export default function ProfileScreen() {
       setUser(res.user);
       await setStoredUser(res.user);
       setEditingProfile(false);
-      Alert.alert('Profile Updated', 'Aapka profile safely save ho gaya hai.');
+      showToast('Profile Updated', 'Your profile has been saved.', 'success');
     } catch (error) {
       const parsed = parseApiError(error, 'Could not update profile.');
       setProfileEditError(parsed.message);
@@ -266,7 +278,7 @@ export default function ProfileScreen() {
           }}
         />
         <View style={styles.center}>
-          <ActivityIndicator size="large" color="#BE185D" />
+          <ActivityIndicator size="large" color="#0F2544" />
           <Text style={styles.loadingText}>Loading account...</Text>
         </View>
       </View>
@@ -401,7 +413,7 @@ export default function ProfileScreen() {
               <Text style={styles.welcome}>Welcome to Tipsy Cart!</Text>
 
               <Text style={styles.description}>
-                Login ya register karke apne orders, wishlist, aur saved delivery addresses ko manage karein.
+                Login or register to manage your orders, wishlist, and saved delivery addresses.
               </Text>
 
               <Pressable
@@ -593,17 +605,17 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFFAFD',
+    backgroundColor: '#F8FAFC',
   },
   container: {
     flex: 1,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
   },
   center: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
   },
   loadingText: {
     marginTop: 12,
@@ -621,9 +633,9 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   editPillBtn: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#BE185D',
+    borderColor: '#0F2544',
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 5,
@@ -631,19 +643,19 @@ const styles = StyleSheet.create({
   editPillText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#BE185D',
+    color: '#0F2544',
   },
   handleText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#9D174D',
+    color: '#0F2544',
     textAlign: 'center',
     marginTop: 2,
   },
   editFormCard: {
     backgroundColor: '#FFF8FB',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 14,
     padding: 12,
     marginBottom: 14,
@@ -658,14 +670,14 @@ const styles = StyleSheet.create({
   editLabel: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#513347',
+    color: '#1E293B',
     marginTop: 6,
     marginBottom: 4,
   },
   editInput: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E9D4E0',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -699,7 +711,7 @@ const styles = StyleSheet.create({
   },
   editSaveBtn: {
     flex: 1.4,
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 10,
     paddingVertical: 9,
     alignItems: 'center',
@@ -714,7 +726,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#F3DFE9',
+    borderColor: '#E2E8F0',
     elevation: 3,
     shadowColor: '#000',
     shadowOpacity: 0.06,
@@ -738,7 +750,7 @@ const styles = StyleSheet.create({
   avatarText: {
     fontSize: 34,
     fontWeight: '900',
-    color: '#D63384',
+    color: '#F97316',
   },
   username: {
     fontSize: 21,
@@ -768,7 +780,7 @@ const styles = StyleSheet.create({
     marginBottom: 15,
   },
   primaryButton: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     padding: 15,
     borderRadius: 13,
     alignItems: 'center',
@@ -804,7 +816,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     paddingHorizontal: 15,
     borderWidth: 1,
-    borderColor: '#F3DFE9',
+    borderColor: '#E2E8F0',
     elevation: 2,
     shadowColor: '#000',
     shadowOpacity: 0.04,
@@ -819,7 +831,7 @@ const styles = StyleSheet.create({
     width: 43,
     height: 43,
     borderRadius: 13,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     justifyContent: 'center',
     alignItems: 'center',
   },

@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 ACTIVE_DELIVERY_STATUSES = ("Assigned", "Accepted", "Picked Up", "Out for Delivery")
 TERMINAL_DELIVERY_STATUSES = ("Delivered", "Cancelled", "Delivery Failed", "Rejected")
 LOCATION_STALE_SECONDS = 180
+STANDBY_GPS_TTL_SECONDS = 600
 MAX_GPS_ACCURACY_METERS = 5000.0
 AVERAGE_CITY_SPEED_KMH = 22.0
 URBAN_ROAD_DETOUR_FACTOR = 1.3
@@ -75,6 +76,95 @@ def stop_partner_location_sharing(partner: DeliveryPartner, clear_coords: bool =
             "location_updated_at",
         ])
     partner.save(update_fields=update_fields)
+    if partner.availability_status == "offline":
+        clear_partner_standby_location(partner)
+
+
+def _standby_cache_key(partner_id: int) -> str:
+    return f"tc:driver:standby_gps:{partner_id}"
+
+
+def clear_partner_standby_location(partner: DeliveryPartner) -> None:
+    """Clear idle dispatch standby GPS check-in coordinates."""
+    if partner and partner.pk:
+        cache.delete(_standby_cache_key(partner.pk))
+
+
+def set_partner_standby_location(
+    partner: DeliveryPartner,
+    raw_lat,
+    raw_lng,
+    raw_accuracy=None,
+) -> tuple[bool, dict, int]:
+    """
+    Record standby dispatch GPS coordinates for an online driver without
+    enabling customer-facing live order tracking until an order is assigned.
+    """
+    if not partner or not partner.is_active:
+        return False, {"success": False, "error": "Your delivery partner account is inactive."}, 403
+    if partner.availability_status == "offline":
+        clear_partner_standby_location(partner)
+        return False, {"success": False, "error": "Standby GPS is disabled while Offline."}, 403
+
+    try:
+        lat, lng = validate_lat_lng_pair(raw_lat, raw_lng)
+    except ValidationError as exc:
+        return False, {"success": False, "error": exc.messages[0]}, 400
+
+    if lat is None or lng is None:
+        return False, {"success": False, "error": "Both latitude and longitude are required."}, 400
+
+    accuracy_val = None
+    if raw_accuracy not in (None, ""):
+        try:
+            accuracy_val = float(raw_accuracy)
+        except (TypeError, ValueError):
+            accuracy_val = None
+    if accuracy_val is not None and (accuracy_val < 0 or accuracy_val > MAX_GPS_ACCURACY_METERS):
+        return False, {
+            "success": False,
+            "error": "GPS accuracy is too coarse. Move near a window or enable High Accuracy GPS.",
+        }, 400
+
+    now = timezone.now()
+    cache.set(
+        _standby_cache_key(partner.pk),
+        {
+            "lat": str(lat),
+            "lng": str(lng),
+            "accuracy_meters": accuracy_val,
+            "updated_at": now.isoformat(),
+        },
+        timeout=STANDBY_GPS_TTL_SECONDS,
+    )
+    return True, {
+        "success": True,
+        "standby_active": True,
+        "latitude": str(lat),
+        "longitude": str(lng),
+        "accuracy_meters": accuracy_val,
+        "updated_at": now.isoformat(),
+    }, 200
+
+
+def get_partner_standby_location(partner: DeliveryPartner) -> dict | None:
+    """Return fresh standby dispatch coordinates if available and unexpired."""
+    if not partner or not partner.pk or not partner.is_active or partner.availability_status == "offline":
+        return None
+    cached = cache.get(_standby_cache_key(partner.pk))
+    if not isinstance(cached, dict):
+        return None
+    try:
+        lat = Decimal(str(cached["lat"]))
+        lng = Decimal(str(cached["lng"]))
+    except Exception:
+        return None
+    return {
+        "lat": lat,
+        "lng": lng,
+        "accuracy_meters": cached.get("accuracy_meters"),
+        "updated_at": cached.get("updated_at"),
+    }
 
 
 def stop_location_sharing_if_idle(partner: DeliveryPartner, clear_terminal_assignment: DeliveryAssignment | None = None) -> bool:
@@ -306,6 +396,27 @@ def is_user_authorized_for_order_tracking(user, order, assignment=None) -> tuple
     return False, ""
 
 
+def get_store_summary() -> dict:
+    """Return configured store metadata and coordinates using existing StoreSetting and settings."""
+    from Homepage.models import StoreSetting
+    from Homepage.seo_utils import PRIMARY_CITY, PRIMARY_STATE
+    from accounts.serviceability import get_store_coordinates
+
+    store_setting = StoreSetting.objects.first()
+    store_name = (getattr(store_setting, "store_name", "") or "TipsyCart Store").strip()
+    store_address = (
+        getattr(store_setting, "store_address", "")
+        or f"Geeta Nagar, {PRIMARY_CITY}, {PRIMARY_STATE}"
+    ).strip()
+    coords = get_store_coordinates()
+    return {
+        "name": store_name,
+        "address": store_address,
+        "latitude": float(coords[0]) if coords else None,
+        "longitude": float(coords[1]) if coords else None,
+    }
+
+
 def build_order_tracking_payload(order, viewer_user) -> tuple[dict | None, int]:
     """
     Build live delivery tracking response safely without leaking unauthorized PII
@@ -383,6 +494,30 @@ def build_order_tracking_payload(order, viewer_user) -> tuple[dict | None, int]:
             else:
                 status_message = "Driver live location is active, but destination map coordinates were not pinned for this address."
 
+    store_info = get_store_summary()
+
+    from orders.photo_service import get_order_building_photo_url
+
+    has_photo = bool(order.building_photo and not order.building_photo_deleted_at)
+    photo_url = get_order_building_photo_url(order) if has_photo else ""
+
+    rider_lat = driver_location["latitude"] if driver_location else None
+    rider_lng = driver_location["longitude"] if driver_location else None
+    dest_lat = destination["latitude"] if destination else None
+    dest_lng = destination["longitude"] if destination else None
+
+    google_maps_search_url = ""
+    google_maps_directions_url = ""
+    if rider_lat is not None and rider_lng is not None:
+        google_maps_search_url = f"https://www.google.com/maps/search/?api=1&query={rider_lat},{rider_lng}"
+        if dest_lat is not None and dest_lng is not None:
+            google_maps_directions_url = (
+                f"https://www.google.com/maps/dir/?api=1&origin={rider_lat},{rider_lng}"
+                f"&destination={dest_lat},{dest_lng}&travelmode=driving"
+            )
+    elif dest_lat is not None and dest_lng is not None:
+        google_maps_search_url = f"https://www.google.com/maps/search/?api=1&query={dest_lat},{dest_lng}"
+
     payload = {
         "success": True,
         "viewer_role": viewer_role,
@@ -393,10 +528,14 @@ def build_order_tracking_payload(order, viewer_user) -> tuple[dict | None, int]:
         "is_terminal": terminal,
         "is_stale": is_stale,
         "status_message": status_message,
+        "step_info": order.step_info,
+        "eta_display": order.eta_display,
+        "store": store_info,
         "destination": destination,
         "driver": (
             {
                 "name": partner.get_display_name(),
+                "phone": partner.phone or "",
                 "vehicle_type": partner.get_vehicle_type_display(),
                 "vehicle_number": partner.vehicle_number or "",
             }
@@ -407,5 +546,13 @@ def build_order_tracking_payload(order, viewer_user) -> tuple[dict | None, int]:
         "distance_km": distance_km,
         "eta_minutes": eta_minutes,
         "route_provider": route_provider,
+        "google_maps_search_url": google_maps_search_url,
+        "google_maps_directions_url": google_maps_directions_url,
+        "rider_tip": str(order.rider_tip),
+        "tip_released": order.tip_released,
+        "address_label": order.address_label,
+        "delivery_instructions": order.delivery_instructions,
+        "has_building_photo": has_photo,
+        "building_photo_url": photo_url,
     }
     return payload, 200

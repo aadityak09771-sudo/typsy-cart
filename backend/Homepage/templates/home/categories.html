@@ -25,9 +25,35 @@ Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, inc
                 <p class="tc-cat-subtitle">Browse active TipsyCart categories available for online ordering across Kanpur, Uttar Pradesh.</p>
             </div>
 
-            <div class="tc-home-category-grid">
+            <div id="tc-category-drilldown" class="tc-category-drilldown" hidden>
+                <div class="tc-drilldown-topbar">
+                    <button type="button" id="tc-drilldown-back" class="tc-drilldown-back-btn">← All Categories</button>
+                    <a id="tc-drilldown-shop-all" href="/shop/" class="tc-drilldown-shop-all">View All in Shop →</a>
+                </div>
+                <div class="tc-drilldown-banner">
+                    <img id="tc-drilldown-img" src="/static/home/images/cat-plastic-items.jpg" alt="" class="tc-drilldown-banner-img">
+                    <div class="tc-drilldown-banner-copy">
+                        <h2 id="tc-drilldown-title" class="tc-drilldown-title"></h2>
+                        <p id="tc-drilldown-desc" class="tc-drilldown-desc"></p>
+                    </div>
+                </div>
+                <div class="tc-drilldown-sub-header">
+                    <h3>Shop by Subcategory</h3>
+                    <span id="tc-drilldown-sub-count" class="tc-drilldown-sub-count"></span>
+                </div>
+                <div id="tc-drilldown-sub-grid" class="tc-drilldown-sub-grid"></div>
+                <div id="tc-drilldown-products-wrap" class="tc-drilldown-products-wrap" hidden>
+                    <div class="tc-drilldown-sub-header">
+                        <h3 id="tc-drilldown-products-title">Products</h3>
+                        <a id="tc-drilldown-sub-shop-link" href="/shop/" class="tc-drilldown-shop-all">Open in Shop →</a>
+                    </div>
+                    <div id="tc-drilldown-products-grid" class="tc-drilldown-products-grid"></div>
+                </div>
+            </div>
+
+            <div class="tc-home-category-grid" id="tc-home-category-grid">
                 {% for cat in categories_list %}
-                <article class="tc-home-category-card tc-cat-card-{{ cat.slug|lower|default:'default' }}">
+                <article class="tc-home-category-card tc-cat-card-{{ cat.slug|lower|default:'default' }}" data-cat-id="{{ cat.id }}" data-cat-slug="{{ cat.slug|lower }}">
                     <div class="tc-cat-card-body">
                         <div class="tc-cat-icon-badge tc-badge-{{ cat.slug|lower|default:'default' }}" aria-hidden="true">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -39,10 +65,12 @@ Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, inc
                         <h2 class="tc-cat-title">{{ cat.name }}</h2>
                         <p class="tc-cat-desc">{{ cat.clean_description|default:"Browse available products in this category for online ordering in Kanpur." }}</p>
 
-                        <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-btn">
-                            <span>Shop {{ cat.name }}</span>
-                            <span class="tc-cat-btn-arrow">→</span>
-                        </a>
+                        <div class="tc-cat-actions-row">
+                            <a href="/shop/?category={{ cat.slug|lower }}" class="tc-cat-btn" data-select-cat="{{ cat.id }}">
+                                <span>Shop {{ cat.name }}</span>
+                                <span class="tc-cat-btn-arrow">→</span>
+                            </a>
+                        </div>
                     </div>
                     <div class="tc-cat-visual-wrap">
                         <img src="{{ cat.get_image_url }}" alt="{{ cat.name }} products online in Kanpur — TipsyCart" width="320" height="320" class="tc-cat-img" loading="lazy" onerror="this.onerror=null;this.src='/static/home/images/cat-plastic-items.jpg';">
@@ -52,6 +80,7 @@ Explore all active product categories on TipsyCart in Kanpur, Uttar Pradesh, inc
                 <p class="tc-empty-notice">No categories found.</p>
                 {% endfor %}
             </div>
+            {{ categories_drilldown_data|json_script:"tc-categories-drilldown-json" }}
         </div>
     </section>
 </div>

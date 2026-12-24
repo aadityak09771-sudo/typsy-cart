@@ -158,7 +158,7 @@ export default function NotificationsScreen() {
           <Text style={styles.emptyEmoji}>🔔</Text>
           <Text style={styles.emptyTitle}>Login for Notifications</Text>
           <Text style={styles.emptySubtitle}>
-            Order confirmations, dispatch updates aur delivery alerts dekhne ke liye login karein.
+            Sign in to view order confirmations, dispatch updates, and delivery alerts.
           </Text>
           <Pressable
             style={styles.primaryBtn}
@@ -169,7 +169,7 @@ export default function NotificationsScreen() {
         </View>
       ) : notificationsLoading && notifications.length === 0 ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#D63384" />
+          <ActivityIndicator size="large" color="#F97316" />
           <Text style={styles.emptySubtitle}>Loading notifications...</Text>
         </View>
       ) : notificationsError && notifications.length === 0 ? (
@@ -195,8 +195,8 @@ export default function NotificationsScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void handleRefresh()}
-              colors={['#D63384']}
-              tintColor="#D63384"
+              colors={['#F97316']}
+              tintColor="#F97316"
             />
           }
           renderItem={({ item }) => (
@@ -238,8 +238,8 @@ export default function NotificationsScreen() {
               </Text>
               <Text style={styles.emptySubtitle}>
                 {filterMode === 'unread'
-                  ? 'Aapke saare notifications read ho chuke hain.'
-                  : 'Order updates aur alerts yahan dikhai denge.'}
+                  ? 'All your notifications have been marked as read.'
+                  : 'Order updates and alerts will appear here.'}
               </Text>
             </View>
           }
@@ -252,7 +252,7 @@ export default function NotificationsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
   },
   header: {
     flexDirection: 'row',
@@ -262,10 +262,10 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F3DFE9',
+    borderBottomColor: '#E2E8F0',
   },
   backText: {
-    color: '#D63384',
+    color: '#F97316',
     fontSize: 17,
     fontWeight: '800',
   },
@@ -298,20 +298,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cartPillBtn: {
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   cartPillText: {
-    color: '#A51655',
+    color: '#0F2544',
     fontSize: 12,
     fontWeight: '800',
   },
   markAllText: {
-    color: '#D63384',
+    color: '#F97316',
     fontSize: 13,
     fontWeight: '800',
   },
@@ -320,22 +320,22 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
   },
   filterChip: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E9D4E0',
+    borderColor: '#E2E8F0',
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 7,
   },
   filterChipActive: {
-    backgroundColor: '#D63384',
-    borderColor: '#D63384',
+    backgroundColor: '#F97316',
+    borderColor: '#F97316',
   },
   filterChipText: {
-    color: '#513347',
+    color: '#1E293B',
     fontSize: 12.5,
     fontWeight: '800',
   },
@@ -358,12 +358,12 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#F3DFE9',
+    borderColor: '#E2E8F0',
     gap: 12,
   },
   cardUnread: {
-    backgroundColor: '#FFF0F6',
-    borderColor: '#F472B6',
+    backgroundColor: '#FFF7ED',
+    borderColor: '#F97316',
   },
   iconCircle: {
     width: 40,
@@ -371,7 +371,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#F3DFE9',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     marginTop: 5,
   },
   cardMessage: {
@@ -451,7 +451,7 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     marginTop: 20,
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     paddingHorizontal: 28,
     paddingVertical: 13,
     borderRadius: 12,

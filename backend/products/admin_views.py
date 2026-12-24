@@ -98,11 +98,29 @@ def inventory_view(request):
                     raise ValueError("Stock cannot be negative.")
                 with transaction.atomic():
                     p = Product.objects.select_for_update().get(id=product_id)
-                    p.stock = new_stock
-                    if new_stock > 0 and not p.is_available:
-                        p.is_available = True
-                    elif new_stock == 0:
-                        p.is_available = False
+                    if p.product_type == "variable":
+                        active_vars = list(p.variants.select_for_update().filter(is_active=True).order_by("id"))
+                        if len(active_vars) == 1:
+                            active_vars[0].stock = new_stock
+                            active_vars[0].save(update_fields=["stock"])
+                            p.stock = new_stock
+                            p.is_available = new_stock > 0
+                        elif len(active_vars) > 1:
+                            total_var_stock = sum(max(0, v.stock) for v in active_vars)
+                            p.stock = total_var_stock
+                            p.is_available = total_var_stock > 0
+                            messages.info(
+                                request,
+                                f"'{p.name}' has {len(active_vars)} variants; update individual variant quantities in Products Quick Edit (current variant total: {total_var_stock}).",
+                            )
+                            p.save(update_fields=["stock", "is_available"])
+                            return redirect("admin_inventory")
+                        else:
+                            p.stock = new_stock
+                            p.is_available = new_stock > 0
+                    else:
+                        p.stock = new_stock
+                        p.is_available = new_stock > 0
                     p.save(update_fields=["stock", "is_available"])
                 messages.success(request, f"Updated stock for '{p.name}' to {new_stock} units.")
             except Exception as e:
@@ -110,19 +128,22 @@ def inventory_view(request):
             return redirect("admin_inventory")
 
     # Filter & Search
-    q = request.GET.get("q", "").strip()
+    from products.services.admin_search import normalize_admin_search_query, search_products_queryset
+
+    q = normalize_admin_search_query(request.GET.get("q", ""))
     status_filter = request.GET.get("status", "all")
-    category_id = request.GET.get("category", "")
+    category_id = request.GET.get("category", "").strip()
 
     products_qs = Product.objects.all().select_related("category_ref", "subcategory_ref")
 
     if q:
-        products_qs = products_qs.filter(
-            Q(name__icontains=q) | Q(product_number__icontains=q) | Q(brand__icontains=q)
-        )
+        products_qs = search_products_queryset(products_qs, q)
 
     if category_id:
-        products_qs = products_qs.filter(category_ref_id=category_id)
+        try:
+            products_qs = products_qs.filter(category_ref_id=int(category_id))
+        except (TypeError, ValueError):
+            category_id = ""
 
     if status_filter == "out_of_stock":
         products_qs = products_qs.filter(stock=0)

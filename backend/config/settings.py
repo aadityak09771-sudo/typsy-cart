@@ -408,9 +408,15 @@ LOGGING = {
     },
 }
 
-# CONFIGURABLE MAPS & GEOCODING (ENV-DRIVEN; SAFE MANUAL FALLBACK)
-MAP_TILE_URL = os.getenv("MAP_TILE_URL", "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png")
-MAP_ATTRIBUTION = os.getenv("MAP_ATTRIBUTION", "&copy; OpenStreetMap contributors")
+# CONFIGURABLE MAPS & GEOCODING (ENV-DRIVEN; PRODUCTION-COMPLIANT TILE DEFAULTS)
+MAP_TILE_URL = os.getenv(
+    "MAP_TILE_URL",
+    "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+)
+MAP_ATTRIBUTION = os.getenv(
+    "MAP_ATTRIBUTION",
+    "&copy; OpenStreetMap contributors &copy; CARTO",
+)
 GEOCODING_PROVIDER = os.getenv("GEOCODING_PROVIDER", "nominatim").strip().lower()
 GEOCODING_API_KEY = os.getenv("GEOCODING_API_KEY", "").strip()
 GEOCODING_USER_AGENT = os.getenv("GEOCODING_USER_AGENT", "TipsyCart/1.0 (+https://tipsycart.in)")

@@ -25,7 +25,9 @@ urlpatterns = [
     path("assignment/<int:assignment_id>/deliver/", views.deliver_assignment, name="deliver_order"),
     path("assignment/<int:assignment_id>/fail/", views.fail_assignment, name="fail_delivery"),
 
-    # Live GPS Location & Order Tracking APIs
+    # Live GPS Location, Availability & Order Tracking APIs
+    path("api/availability/", views.update_partner_availability_api, name="api_availability_update"),
+    path("api/standby-location/", views.update_partner_standby_location_api, name="api_standby_location_update"),
     path("api/location/update/", views.update_partner_location_api, name="api_location_update"),
     path("api/location/stop/", views.stop_partner_location_api, name="api_location_stop"),
     path("api/track/<int:order_id>/", views.order_tracking_api, name="api_order_track"),

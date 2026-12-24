@@ -32,14 +32,25 @@ class AutoAdminBackend(ModelBackend):
             except Exception:
                 pass
 
-        # 3. Allow login with Mobile Phone (for Delivery Partners)
+        # 3. Allow login with Mobile Phone (for Delivery Partners using exact normalized 10-digit match)
         digits = "".join(filter(str.isdigit, clean_user))
         if len(digits) >= 10:
             try:
-                user_match = User.objects.filter(delivery_profile__phone__icontains=digits).first()
-                if user_match and user_match.check_password(password) and self.user_can_authenticate(user_match):
-                    user_match.backend = f"{self.__module__}.{self.__class__.__name__}"
-                    return user_match
+                last10 = digits[-10:]
+                candidates = User.objects.filter(
+                    delivery_profile__phone__endswith=last10
+                ).order_by("id")
+                for user_match in candidates:
+                    partner = getattr(user_match, "delivery_profile", None)
+                    partner_digits = "".join(filter(str.isdigit, partner.phone or "")) if partner else ""
+                    if (
+                        len(partner_digits) >= 10
+                        and partner_digits[-10:] == last10
+                        and user_match.check_password(password)
+                        and self.user_can_authenticate(user_match)
+                    ):
+                        user_match.backend = f"{self.__module__}.{self.__class__.__name__}"
+                        return user_match
             except Exception:
                 pass
 

@@ -8,7 +8,16 @@
     <title>{% block title %}TipsyCart — Online Shopping in Kanpur, Uttar Pradesh{% endblock %}</title>
 
     <meta name="description" content="{% block meta_description %}TipsyCart is an online e-commerce platform serving Kanpur, Uttar Pradesh, offering everyday products across multiple categories through its website.{% endblock %}">
-    <meta name="theme-color" content="#fff7fa">
+    <meta name="theme-color" content="#0f2544">
+    <meta name="application-name" content="TipsyCart">
+    <meta name="apple-mobile-web-app-title" content="TipsyCart">
+
+    <!-- Google Branding: Favicons, App Icons & Web Manifest -->
+    <link rel="icon" type="image/png" sizes="48x48" href="{% static 'home/images/tipsycart-logo.png' %}">
+    <link rel="icon" type="image/png" sizes="192x192" href="{% static 'home/images/tipsycart-logo.png' %}">
+    <link rel="shortcut icon" href="/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="{% static 'home/images/tipsycart-logo.png' %}">
+    <link rel="manifest" href="/site.webmanifest">
 
     {% block meta_robots %}
     <meta name="robots" content="index, follow">
@@ -17,25 +26,29 @@
     <!-- Canonical URL -->
     <link rel="canonical" href="{% block canonical_url %}{{ canonical_url|default:request.build_absolute_uri }}{% endblock %}">
 
-    <!-- Open Graph / Facebook -->
+    <!-- Open Graph / WhatsApp / Facebook -->
     <meta property="og:type" content="{% block og_type %}website{% endblock %}">
+    <meta property="og:locale" content="en_IN">
     <meta property="og:site_name" content="TipsyCart">
     <meta property="og:title" content="{% block og_title %}{% block title_inner %}TipsyCart — Online Shopping in Kanpur, Uttar Pradesh{% endblock %}{% endblock %}">
     <meta property="og:description" content="{% block og_description %}{% block meta_description_inner %}TipsyCart is a Kanpur-based online e-commerce platform where customers can explore and order everyday products across multiple categories.{% endblock %}{% endblock %}">
     <meta property="og:url" content="{% block og_url %}{{ canonical_url|default:request.build_absolute_uri }}{% endblock %}">
     <meta property="og:image" content="{% block og_image %}{{ canonical_base_url }}{% static 'home/images/tipsycart-logo.png' %}{% endblock %}">
+    <meta property="og:image:alt" content="{% block og_image_alt %}TipsyCart — Online Shopping in Kanpur, Uttar Pradesh{% endblock %}">
 
     <!-- Twitter Cards -->
     <meta name="twitter:card" content="{% block twitter_card %}summary_large_image{% endblock %}">
+    <meta name="twitter:url" content="{% block twitter_url %}{{ canonical_url|default:request.build_absolute_uri }}{% endblock %}">
     <meta name="twitter:title" content="{% block twitter_title %}{% block twitter_title_inner %}TipsyCart — Online Shopping in Kanpur{% endblock %}{% endblock %}">
     <meta name="twitter:description" content="{% block twitter_description %}{% block twitter_description_inner %}TipsyCart is an online e-commerce platform serving Kanpur, Uttar Pradesh across multiple everyday product categories.{% endblock %}{% endblock %}">
     <meta name="twitter:image" content="{% block twitter_image %}{{ canonical_base_url }}{% static 'home/images/tipsycart-logo.png' %}{% endblock %}">
+    <meta name="twitter:image:alt" content="{% block twitter_image_alt %}TipsyCart — Online Shopping in Kanpur, Uttar Pradesh{% endblock %}">
 
     <!-- Schema.org JSON-LD Structured Data (OnlineStore & WebSite) -->
     <script type="application/ld+json">{{ global_schema_json }}</script>
     {% block structured_data %}{% endblock %}
 
-    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=6.2">
+    <link rel="stylesheet" href="{% static 'home/css/common.css' %}?v=6.6">
     {% if user.is_authenticated %}
     <link rel="stylesheet" href="{% static 'home/css/notifications.css' %}?v=1.0">
     {% endif %}
@@ -44,15 +57,15 @@
 
 <body class="{% block body_class %}{% endblock %}">
     {% block announcement_bar %}
-    {% if user.is_authenticated and user.delivery_profile %}
+    {% if is_driver_mode %}
     <div class="announcement-bar">
         <p>🛵 Tipsy Cart Delivery Partner Network — Order Dispatch &amp; Real-Time Delivery Management</p>
     </div>
     {% endif %}
     {% endblock %}
 
-    <header class="site-header{% if user.is_authenticated and user.delivery_profile %} is-driver-header{% endif %}">
-        {% if not user.delivery_profile %}
+    <header class="site-header{% if is_driver_mode %} is-driver-header{% endif %}">
+        {% if not is_driver_mode %}
         <button type="button" id="tc-mobile-menu-btn" class="tc-mobile-menu-btn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="tc-mobile-drawer">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -61,15 +74,15 @@
             </svg>
         </button>
         {% endif %}
-        <a href="{% if user.is_authenticated and user.delivery_profile %}{% url 'delivery:dashboard' %}{% else %}/{% endif %}" class="site-logo" aria-label="TipsyCart home">
+        <a href="{% if is_driver_mode %}{% url 'delivery:dashboard' %}{% else %}/{% endif %}" class="site-logo" aria-label="TipsyCart home">
             <img src="{% static 'home/images/tipsycart-logo.png' %}" alt="TipsyCart — Online Shopping in Kanpur" width="60" height="60" class="site-logo-img">
             <span class="site-brand-text" aria-hidden="true"><span class="brand-tipsy">Tipsy</span> <span class="brand-cart">Cart</span></span>
-            {% if user.is_authenticated and user.delivery_profile %}
+            {% if is_driver_mode %}
                 <span class="driver-nav-badge">DRIVER</span>
             {% endif %}
         </a>
 
-        {% if not user.delivery_profile %}
+        {% if not is_driver_mode %}
         <button type="button" id="nav-location-btn" class="tc-location-btn" aria-label="Select delivery location">
             <span class="tc-loc-pin" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -89,7 +102,7 @@
         </button>
         {% endif %}
 
-        {% if not user.delivery_profile %}
+        {% if not is_driver_mode %}
         <!-- Prominent Navbar Search Box (Blinkit Style) -->
         <div class="nav-search-container" id="nav-search-container">
             <form action="/search/" method="get" class="nav-search-form" id="nav-search-form" role="search">
@@ -133,7 +146,7 @@
         </div>
         {% endif %}
 
-        {% if user.is_authenticated and user.delivery_profile %}
+        {% if is_driver_mode %}
             <!-- Delivery Partner Navigation (NO consumer shop/category links) -->
             <nav class="site-nav" aria-label="Driver navigation">
                 <a href="{% url 'delivery:dashboard' %}">🛵 Dashboard</a>
@@ -145,7 +158,7 @@
 
         <div class="account-links">
 
-            {% if user.is_authenticated and user.delivery_profile %}
+            {% if is_driver_mode %}
                 <!-- Delivery Partner Action Links (NO Cart, NO Customer Orders, NO Customer Account) -->
                 <a href="{% url 'delivery:dashboard' %}" class="account-btn account-outline" style="font-weight: 700; background: #fff0f5; border-color: #a52d55; color: #a52d55;">
                     <span class="btn-text-full">🛵 Driver Portal</span>
@@ -173,6 +186,15 @@
                     <a href="/admin/" class="account-btn account-outline tc-desktop-only-action">
                         Admin
                     </a>
+                {% endif %}
+                {% if has_delivery_profile %}
+                    <form method="post" action="{% url 'switch_portal' %}" class="logout-form tc-desktop-only-action" style="margin:0;">
+                        {% csrf_token %}
+                        <input type="hidden" name="target" value="driver">
+                        <button type="submit" class="account-btn account-outline" style="font-weight:700;border-color:#0f766e;color:#0f766e;background:#f0fdfa;">
+                            🛵 Driver Portal
+                        </button>
+                    </form>
                 {% endif %}
 
                 <a href="{% url 'dashboard' %}#all-orders" class="account-btn account-outline tc-desktop-only-action" style="font-weight: 700; background: #fff0f5; border-color: #a52d55; color: #a52d55;">
@@ -248,7 +270,7 @@
         <div class="footer-inner">
             <!-- COLUMN 1 – BRAND SECTION -->
             <div class="tc-footer-col tc-footer-brand">
-                <a href="{% if user.is_authenticated and user.delivery_profile %}{% url 'delivery:dashboard' %}{% else %}/{% endif %}" class="tc-footer-logo" aria-label="TipsyCart Home">
+                <a href="{% if is_driver_mode %}{% url 'delivery:dashboard' %}{% else %}/{% endif %}" class="tc-footer-logo" aria-label="TipsyCart Home">
                     <img src="{% static 'home/images/tipsycart-logo.png' %}" alt="TipsyCart — Kanpur Online Store" width="72" height="72" loading="lazy" class="tc-footer-logo-img">
                 </a>
                 <p class="tc-footer-tagline">Online e-commerce platform serving Kanpur, Uttar Pradesh across multiple everyday product categories.</p>
@@ -356,6 +378,18 @@
                             <span>{{ support_email|default:'support@tipsycart.in' }}</span>
                         </a>
                     </li>
+                    <li>
+                        <a href="tel:+919151855005">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ec4899" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
+                            <span>+91 91518 55005</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="tel:+919151855112">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ec4899" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
+                            <span>+91 91518 55112</span>
+                        </a>
+                    </li>
                 </ul>
             </div>
 
@@ -376,6 +410,19 @@
                     <a href="https://www.instagram.com/tipsycart7/" target="_blank" rel="noopener noreferrer" class="tc-social-btn" aria-label="TipsyCart on Instagram" title="TipsyCart Instagram">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
                     </a>
+                    <button
+                        type="button"
+                        id="tc-footer-share-btn"
+                        class="tc-share-btn tc-footer-share-btn"
+                        data-tc-share-btn
+                        data-share-title="TipsyCart — Online Shopping in Kanpur"
+                        data-share-text="Shop groceries, daily essentials &amp; more online on TipsyCart Kanpur:"
+                        data-share-url="{{ canonical_base_url }}/"
+                        aria-label="Share TipsyCart website"
+                    >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+                        <span>Share Website</span>
+                    </button>
                 </div>
             </div>
         </div>
@@ -402,7 +449,7 @@
         </div>
     </footer>
 
-    {% if not user.is_authenticated or not user.delivery_profile %}
+    {% if not is_driver_mode %}
         <!-- Global Slide-Over Cart Drawer (Amazon / Flipkart Style) -->
         <div id="side-cart-overlay" class="side-cart-overlay"></div>
         <aside id="side-cart-drawer" class="side-cart-drawer" aria-label="Shopping Cart Drawer" aria-hidden="true">
@@ -500,17 +547,40 @@
             <span id="cart-toast-text">Added to cart!</span>
         </div>
 
-        <!-- Delivery Location Selector Modal (Consent-gated GPS + Embedded Map + Manual / Saved Addresses) -->
+        <!-- Delivery Location Selector Modal (Consent-gated GPS + Locality Search + Manual / Saved Addresses) -->
         <div id="tc-location-modal" class="tc-location-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="tc-loc-modal-title">
             <div class="tc-location-modal">
                 <div class="tc-loc-modal-head">
                     <h3 id="tc-loc-modal-title">Choose Your Delivery Location</h3>
                     <button type="button" id="tc-loc-close-btn" aria-label="Close location dialog">&times;</button>
                 </div>
-                <p class="tc-loc-sub">Serving Kanpur, Uttar Pradesh &amp; nearby pincodes. Share GPS only if you click below, or enter your address manually.</p>
+                <p class="tc-loc-sub">Serving Kanpur within 10 km of our Geeta Nagar store. Search a Kanpur locality, use GPS, or enter your address manually.</p>
+
+                <!-- Search Kanpur Locality / Area (No GPS Required) -->
+                <div class="tc-loc-search-wrap" id="tc-loc-search-wrap">
+                    <div class="tc-loc-search-box">
+                        <span class="tc-loc-search-icon" aria-hidden="true">🔍</span>
+                        <input
+                            type="search"
+                            id="tc-loc-search-input"
+                            class="tc-loc-search-input"
+                            placeholder="Search Geeta Nagar, Arya Nagar, Kakadeo, Swaroop Nagar, PIN..."
+                            autocomplete="off"
+                            aria-label="Search Kanpur locality or PIN code"
+                        >
+                        <button type="button" id="tc-loc-search-clear" class="tc-loc-search-clear" aria-label="Clear locality search" style="display:none;">&times;</button>
+                    </div>
+                    <div id="tc-loc-search-results" class="tc-loc-search-results" style="display:none;" role="listbox" aria-label="Kanpur locality suggestions"></div>
+                </div>
+
+                <!-- Quick Pin Popular Kanpur Areas (Matches Mobile App) -->
+                <div class="tc-loc-presets-block">
+                    <div class="tc-loc-presets-title">Quick Pin Kanpur Areas (10 km radius)</div>
+                    <div id="tc-loc-preset-chips" class="tc-loc-preset-strip" role="list" aria-label="Popular Kanpur localities"></div>
+                </div>
 
                 <button type="button" id="tc-loc-gps-btn" class="tc-loc-gps-btn">
-                    🎯 Use Current Location
+                    🎯 Use Current Location (High-Accuracy GPS)
                 </button>
                 <div id="tc-loc-status" class="tc-loc-status" aria-live="polite"></div>
                 <div id="tc-loc-restriction-box" style="display:none;margin:8px 0;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;">
@@ -522,18 +592,17 @@
                     </button>
                 </div>
 
-                <!-- Embedded Interactive Map (No external redirect) -->
-                <div id="tc-loc-map-wrap" class="tc-loc-map-wrap">
-                    <div id="tc-loc-map" class="tc-loc-map" aria-label="Interactive delivery pin map"></div>
-                    <div id="tc-loc-map-fallback" class="tc-loc-map-fallback" style="display:none;">
-                        Map preview unavailable right now — you can still use GPS or enter your address manually below.
-                    </div>
-                    <div class="tc-loc-map-hint">Drag the pin or tap on the map to fine-tune your delivery spot.</div>
+                <div id="tc-loc-distance-bar" class="tc-loc-distance-bar">
+                    <span id="tc-loc-distance-pill" class="tc-loc-distance-pill" style="display:none;"></span>
                 </div>
 
                 <div id="tc-loc-resolved-box" class="tc-loc-resolved-box" style="display:none;">
-                    <span class="tc-loc-resolved-label">Detected Address:</span>
-                    <span id="tc-loc-resolved-text"></span>
+                    <div>
+                        <span class="tc-loc-resolved-label">Detected Address:</span>
+                        <span id="tc-loc-resolved-text"></span>
+                    </div>
+                    <div id="tc-loc-gps-debug" class="tc-loc-gps-debug" style="display:none;"></div>
+                    <button type="button" id="tc-loc-apply-detected-btn" class="tc-loc-mini-link" style="display:none;margin-top:6px;">Apply Detected Address to Form</button>
                 </div>
 
                 {% if user.is_authenticated %}
@@ -546,24 +615,34 @@
                 </div>
                 {% endif %}
 
-                <form id="tc-loc-manual-form" class="tc-loc-manual-form">
+                <form id="tc-loc-manual-form" class="tc-loc-manual-form" novalidate>
                     <input id="tc-loc-lat" type="hidden" value="{{ selected_location.latitude|default:'' }}">
                     <input id="tc-loc-lng" type="hidden" value="{{ selected_location.longitude|default:'' }}">
                     <input id="tc-loc-edit-id" type="hidden" value="">
 
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div class="tc-loc-grid-2">
                         <div>
                             <label for="tc-loc-city">City *</label>
                             <input id="tc-loc-city" type="text" value="{{ selected_location.city|default:'Kanpur' }}" required>
                         </div>
                         <div>
+                            <label for="tc-loc-state">State *</label>
+                            <input id="tc-loc-state" type="text" value="{{ selected_location.state|default:'Uttar Pradesh' }}" placeholder="Uttar Pradesh" required>
+                        </div>
+                    </div>
+                    <div class="tc-loc-grid-2">
+                        <div>
                             <label for="tc-loc-pincode">PIN Code *</label>
-                            <input id="tc-loc-pincode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" value="{{ selected_location.pincode|default:'' }}" placeholder="6-digit PIN code" required>
+                            <input id="tc-loc-pincode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" value="{{ selected_location.pincode|default:'' }}" placeholder="6-digit Kanpur PIN (208xxx)" required>
+                        </div>
+                        <div>
+                            <label for="tc-loc-house">House / Flat / Building</label>
+                            <input id="tc-loc-house" type="text" value="" placeholder="Flat no, house no, floor">
                         </div>
                     </div>
                     <div>
-                        <label for="tc-loc-address">House No. / Street / Area *</label>
-                        <input id="tc-loc-address" type="text" value="{{ selected_location.address_line|default:'' }}" placeholder="House no, building, street, locality">
+                        <label for="tc-loc-address">Street / Area / Locality *</label>
+                        <input id="tc-loc-address" type="text" value="{{ selected_location.address_line|default:'' }}" placeholder="Street name, colony, locality">
                     </div>
                     <div>
                         <label for="tc-loc-landmark">Nearby Landmark (Optional)</label>
@@ -576,7 +655,16 @@
                             <input id="tc-loc-save-account" type="checkbox" style="width:auto;margin:0;">
                             <span>Save to My Saved Addresses</span>
                         </label>
-                        <div id="tc-loc-account-extra" style="display:none;margin-top:8px;grid-template-columns:1fr 1fr;gap:8px;">
+                        <div id="tc-loc-account-extra" class="tc-loc-grid-2" style="display:none;margin-top:8px;">
+                            <div class="tc-loc-label-field" style="grid-column: 1 / -1;">
+                                <label for="tc-loc-acc-label">Address Type</label>
+                                <div class="tc-loc-label-pills" id="tc-loc-label-pills" role="group" aria-label="Saved address type">
+                                    <button type="button" class="tc-loc-label-pill is-active" data-label="Home">🏠 Home</button>
+                                    <button type="button" class="tc-loc-label-pill" data-label="Work">💼 Work</button>
+                                    <button type="button" class="tc-loc-label-pill" data-label="Other">📍 Other</button>
+                                </div>
+                                <input id="tc-loc-acc-label" type="hidden" value="Home">
+                            </div>
                             <div>
                                 <label for="tc-loc-acc-name">Full Name *</label>
                                 <input id="tc-loc-acc-name" type="text" value="{{ user.get_full_name|default:user.username }}" placeholder="Receiver name">
@@ -585,6 +673,10 @@
                                 <label for="tc-loc-acc-phone">10-Digit Mobile *</label>
                                 <input id="tc-loc-acc-phone" type="tel" inputmode="numeric" maxlength="10" placeholder="9876543210">
                             </div>
+                            <label style="grid-column: 1 / -1;display:flex;align-items:center;gap:6px;margin:0;font-weight:600;cursor:pointer;font-size:12px;">
+                                <input id="tc-loc-acc-default" type="checkbox" checked style="width:auto;margin:0;">
+                                <span>Set as my default delivery address</span>
+                            </label>
                         </div>
                     </div>
                     {% endif %}
@@ -593,28 +685,34 @@
                     <div id="tc-loc-confirm-box" class="tc-loc-confirm-box" style="display:none;">
                         <div class="tc-loc-confirm-title">Confirm Delivery Location</div>
                         <div id="tc-loc-confirm-summary" class="tc-loc-confirm-summary"></div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+                        <div class="tc-loc-grid-2" style="margin-top:8px;">
                             <div>
                                 <label for="tc-loc-confirm-city">City *</label>
-                                <input id="tc-loc-confirm-city" type="text" required>
+                                <input id="tc-loc-confirm-city" type="text">
                             </div>
                             <div>
-                                <label for="tc-loc-confirm-pincode">PIN Code *</label>
-                                <input id="tc-loc-confirm-pincode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit PIN">
+                                <label for="tc-loc-confirm-state">State *</label>
+                                <input id="tc-loc-confirm-state" type="text" value="Uttar Pradesh">
                             </div>
+                        </div>
+                        <div style="margin-top:6px;">
+                            <label for="tc-loc-confirm-pincode">PIN Code *</label>
+                            <input id="tc-loc-confirm-pincode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit PIN">
                         </div>
                         <div style="margin-top:6px;">
                             <label for="tc-loc-confirm-address">House No. / Street / Area *</label>
                             <input id="tc-loc-confirm-address" type="text" placeholder="House no, building, street, locality">
                         </div>
                         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
-                            <button type="button" id="tc-loc-confirm-back" class="tc-loc-sec-btn">Edit Pin</button>
-                            <button type="button" id="tc-loc-confirm-save" class="tc-loc-apply-btn">Confirm &amp; Save</button>
+                            <button type="button" id="tc-loc-confirm-back" class="tc-loc-sec-btn">Edit Details</button>
+                            <button type="button" id="tc-loc-confirm-save" class="tc-loc-apply-btn">Save &amp; Continue</button>
                         </div>
                     </div>
 
+                    <div id="tc-loc-bottom-feedback" class="tc-loc-bottom-feedback" style="display:none;" role="alert" aria-live="polite"></div>
+
                     <div id="tc-loc-form-actions" style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:4px;">
-                        <button type="submit" class="tc-loc-apply-btn">Review &amp; Confirm Location</button>
+                        <button type="submit" id="tc-loc-review-btn" class="tc-loc-apply-btn">Review &amp; Confirm Location</button>
                     </div>
                 </form>
             </div>
@@ -648,9 +746,24 @@
                 {% if user.is_staff %}
                 <a href="/admin/" class="tc-mdrawer-link">⚙️ Admin Panel</a>
                 {% endif %}
+                {% if has_delivery_profile %}
+                <form method="post" action="{% url 'switch_portal' %}" style="margin:0;">
+                    {% csrf_token %}
+                    <input type="hidden" name="target" value="driver">
+                    <button type="submit" class="tc-mdrawer-link" style="width:100%;border:none;background:#f0fdfa;color:#0f766e;cursor:pointer;text-align:left;">🛵 Switch to Driver Portal</button>
+                </form>
+                {% endif %}
                 {% endif %}
                 <a href="/about/" class="tc-mdrawer-link{% if '/about' in request.path %} is-active{% endif %}">ℹ️ About Us</a>
                 <a href="/contact/" class="tc-mdrawer-link{% if '/contact' in request.path %} is-active{% endif %}">📞 Contact Us</a>
+                <button
+                    type="button"
+                    class="tc-mdrawer-link tc-mdrawer-share-link"
+                    data-tc-share-btn
+                    data-share-title="TipsyCart — Online Shopping in Kanpur"
+                    data-share-text="Shop groceries, daily essentials &amp; more online on TipsyCart Kanpur:"
+                    data-share-url="{{ canonical_base_url }}/"
+                >📲 Share TipsyCart</button>
             </nav>
             <div class="tc-mdrawer-foot">
                 {% if user.is_authenticated %}
@@ -668,22 +781,23 @@
 
     <script>
         window.TIPSYCART_IS_AUTHENTICATED = {% if user.is_authenticated %}true{% else %}false{% endif %};
+        window.TIPSYCART_USER_KEY = "{% if user.is_authenticated %}u{{ user.id }}{% else %}guest{% endif %}";
         window.TIPSYCART_WISHLIST_IDS = [{% for wid in wishlist_product_ids %}{{ wid }}{% if not forloop.last %},{% endif %}{% endfor %}];
-        window.TIPSYCART_MAP_TILE_URL = "{{ map_tile_url|escapejs }}";
-        window.TIPSYCART_MAP_ATTRIBUTION = "{{ map_attribution|escapejs }}";
         window.TIPSYCART_SELECTED_LOCATION = {
             address_id: {{ selected_location.address_id|default:"null" }},
+            label: "{{ selected_location.label|default:''|escapejs }}",
             pincode: "{{ selected_location.pincode|default:''|escapejs }}",
             city: "{{ selected_location.city|default:''|escapejs }}",
             state: "{{ selected_location.state|default:''|escapejs }}",
             address_line: "{{ selected_location.address_line|default:''|escapejs }}",
+            landmark: "{{ selected_location.landmark|default:''|escapejs }}",
             latitude: "{{ selected_location.latitude|default:''|escapejs }}",
             longitude: "{{ selected_location.longitude|default:''|escapejs }}",
             distance_km: {{ selected_location.distance_km|default:"null" }},
             display: "{{ selected_location.display|default:''|escapejs }}"
         };
     </script>
-    <script src="{% static 'home/js/common.js' %}?v=5.5"></script>
+    <script src="{% static 'home/js/common.js' %}?v=5.9"></script>
     <script>
         (function () {
             var menuBtn = document.getElementById('tc-mobile-menu-btn');

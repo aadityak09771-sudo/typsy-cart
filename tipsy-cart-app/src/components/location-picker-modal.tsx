@@ -5,7 +5,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,6 +17,7 @@ import {
   calculateDistanceKmToStore,
   CustomerAddressRecord,
   hasValidCoords,
+  isManualKanpurLocation,
   SelectedDeliveryLocation,
   STORE_COORDS,
 } from '@/services/location';
@@ -54,6 +54,8 @@ export function LocationPickerModal({
     addresses,
     addressesAuthRequired,
     selectedLocation,
+    pendingDetectedLocation,
+    clearPendingDetectedLocation,
     locationSelecting,
     selectLocationByAddress,
     selectLocationManual,
@@ -64,6 +66,7 @@ export function LocationPickerModal({
   const [pincode, setPincode] = useState('');
   const [addressLine, setAddressLine] = useState('');
   const [landmark, setLandmark] = useState('');
+  const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [restrictionError, setRestrictionError] = useState('');
@@ -77,7 +80,36 @@ export function LocationPickerModal({
       setRestrictionError('');
       setConfirmDraft(null);
       setLandmark('');
-      if (selectedLocation) {
+      setDeliveryInstructions(selectedLocation?.delivery_instructions || '');
+      if (pendingDetectedLocation) {
+        setCity(pendingDetectedLocation.city || 'Kanpur');
+        setStateName(pendingDetectedLocation.state || 'Uttar Pradesh');
+        setPincode(pendingDetectedLocation.pincode || '');
+        setAddressLine(pendingDetectedLocation.address_line || '');
+        setLatitude(pendingDetectedLocation.latitude || '');
+        setLongitude(pendingDetectedLocation.longitude || '');
+        if (pendingDetectedLocation.notice) {
+          setRestrictionError(pendingDetectedLocation.notice);
+        }
+        if (
+          !pendingDetectedLocation.isOutsideRadius &&
+          pendingDetectedLocation.latitude &&
+          pendingDetectedLocation.longitude &&
+          pendingDetectedLocation.address_line &&
+          /^\d{6}$/.test(pendingDetectedLocation.pincode)
+        ) {
+          setConfirmDraft({
+            label: pendingDetectedLocation.address_line,
+            city: pendingDetectedLocation.city || 'Kanpur',
+            state: pendingDetectedLocation.state || 'Uttar Pradesh',
+            pincode: pendingDetectedLocation.pincode,
+            address_line: pendingDetectedLocation.address_line,
+            latitude: pendingDetectedLocation.latitude,
+            longitude: pendingDetectedLocation.longitude,
+            displaySummary: `${pendingDetectedLocation.address_line}, ${pendingDetectedLocation.city || 'Kanpur'} - ${pendingDetectedLocation.pincode}`,
+          });
+        }
+      } else if (selectedLocation) {
         setCity(selectedLocation.city || 'Kanpur');
         setStateName(selectedLocation.state || 'Uttar Pradesh');
         setPincode(selectedLocation.pincode || '');
@@ -94,25 +126,27 @@ export function LocationPickerModal({
       }
     }, 0);
     return () => clearTimeout(syncTimer);
-  }, [visible, selectedLocation]);
+  }, [visible, selectedLocation, pendingDetectedLocation]);
 
   function handleResolvedAddress(fields: ResolvedLocationFields) {
-    if (fields.city) {
+    if (fields.overwriteEmptyFields) {
+      if (fields.city) setCity(fields.city);
+      if (fields.state) setStateName(fields.state);
+      if (fields.pincode) setPincode(fields.pincode);
+      if (fields.address_line) setAddressLine(fields.address_line);
+      return;
+    }
+    if (fields.city && !city.trim()) {
       setCity(fields.city);
     }
-    if (fields.state) {
+    if (fields.state && !stateName.trim()) {
       setStateName(fields.state);
     }
-    if (fields.overwriteEmptyFields) {
-      setPincode(fields.pincode ?? '');
-      setAddressLine(fields.address_line ?? '');
-    } else {
-      if (fields.pincode) {
-        setPincode(fields.pincode);
-      }
-      if (fields.address_line) {
-        setAddressLine(fields.address_line);
-      }
+    if (fields.pincode && !pincode.trim()) {
+      setPincode(fields.pincode);
+    }
+    if (fields.address_line && !addressLine.trim()) {
+      setAddressLine(fields.address_line);
     }
   }
 
@@ -138,23 +172,35 @@ export function LocationPickerModal({
     const cleanPin = pincode.trim();
     const cleanAddr = addressLine.trim();
     const cleanLandmark = landmark.trim();
+    const cleanInstructions = deliveryInstructions.trim();
 
     if (cleanPin && !/^\d{6}$/.test(cleanPin)) {
       setRestrictionError('Please enter a valid 6-digit PIN code.');
       return;
     }
 
-    if (!hasValidCoords(latitude, longitude)) {
-      setRestrictionError(
-        'Please tap Use Current Location, drop a pin on the map, or choose a Kanpur area to verify 10 km delivery eligibility.'
-      );
-      return;
+    const coordsPresent = hasValidCoords(latitude, longitude);
+    if (!coordsPresent) {
+      if (!/^\d{6}$/.test(cleanPin)) {
+        setRestrictionError('Please enter a valid 6-digit Kanpur PIN code (208xxx), or tap Use Current Location.');
+        return;
+      }
+      if (!isManualKanpurLocation(cleanCity, cleanPin)) {
+        setRestrictionError(
+          'Sorry! TipsyCart currently delivers only in selected areas of Kanpur (PIN starting with 208).'
+        );
+        return;
+      }
+      if (!cleanAddr) {
+        setRestrictionError('Please enter your house, street, and locality for delivery.');
+        return;
+      }
     }
 
-    const distKm = calculateDistanceKmToStore(latitude, longitude);
+    const distKm = coordsPresent ? calculateDistanceKmToStore(latitude, longitude) : null;
     if (distKm !== null && distKm > STORE_COORDS.radiusKm) {
       setRestrictionError(
-        `Sorry! Pinned location is ${distKm} km from Geeta Nagar store (max ${STORE_COORDS.radiusKm} km). Adjust your pin inside Kanpur.`
+        `Sorry! Selected location is ${distKm} km from Geeta Nagar store (max ${STORE_COORDS.radiusKm} km). Choose a Kanpur area within 10 km.`
       );
       return;
     }
@@ -164,9 +210,10 @@ export function LocationPickerModal({
         ? cleanLandmark
         : `Near ${cleanLandmark}`
       : '';
-    const combinedAddressLine = nearText
-      ? `${cleanAddr}${cleanAddr ? ', ' : ''}${nearText}`
-      : cleanAddr;
+    const instrText = cleanInstructions ? `(${cleanInstructions})` : '';
+    const combinedAddressLine = [cleanAddr, nearText, instrText]
+      .filter(Boolean)
+      .join(', ');
 
     const displaySummary = [
       combinedAddressLine,
@@ -213,8 +260,12 @@ export function LocationPickerModal({
       state: confirmDraft.state,
       pincode: finalPin,
       address_line: finalAddr,
-      latitude: confirmDraft.latitude,
-      longitude: confirmDraft.longitude,
+      latitude: hasValidCoords(confirmDraft.latitude, confirmDraft.longitude)
+        ? confirmDraft.latitude
+        : null,
+      longitude: hasValidCoords(confirmDraft.latitude, confirmDraft.longitude)
+        ? confirmDraft.longitude
+        : null,
     });
 
     if (!res.success || !res.location) {
@@ -227,37 +278,45 @@ export function LocationPickerModal({
     }
 
     setConfirmDraft(null);
+    clearPendingDetectedLocation();
     onLocationSelected?.(res.location);
+    onClose();
+  }
+
+  function handleDismissModal() {
+    clearPendingDetectedLocation();
     onClose();
   }
 
   return (
     <Modal
       visible={visible}
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      transparent
+      animationType="fade"
+      onRequestClose={handleDismissModal}
     >
-      <SafeAreaView style={styles.safeArea}>
+      <View style={styles.backdrop}>
         <KeyboardAvoidingView
-          style={styles.flex}
+          style={styles.sheetWrap}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <View style={styles.header}>
-            <Text style={styles.headerTitle}>Choose Delivery Location</Text>
-            <Pressable onPress={onClose} disabled={locationSelecting}>
-              <Text style={styles.closeBtn}>✕</Text>
-            </Pressable>
-          </View>
+          <View style={styles.sheetCard}>
+            <View style={styles.header}>
+              <Text style={styles.headerTitle}>Choose Delivery Location</Text>
+              <Pressable onPress={handleDismissModal} disabled={locationSelecting} hitSlop={8}>
+                <Text style={styles.closeBtn}>✕</Text>
+              </Pressable>
+            </View>
 
-          <ScrollView
-            contentContainerStyle={styles.content}
-            keyboardShouldPersistTaps="handled"
-          >
+            <ScrollView
+              contentContainerStyle={styles.content}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
             <Text style={styles.subtitle}>
               Serving Kanpur, Uttar Pradesh within 10 km of our store. Tap Use
-              Current Location below, choose a saved address, or pin your Kanpur
-              area to check delivery availability.
+              Current Location below, choose a saved address, or select a Kanpur
+              area / enter your Kanpur address manually.
             </Text>
 
             {confirmDraft ? (
@@ -266,10 +325,13 @@ export function LocationPickerModal({
                   CONFIRM &amp; EDIT DELIVERY DETAILS
                 </Text>
                 <Text style={styles.confirmDraftCoords}>
-                  📍 Pin: {confirmDraft.latitude}, {confirmDraft.longitude}
-                  {calculateDistanceKmToStore(confirmDraft.latitude, confirmDraft.longitude) !== null
-                    ? ` • ${calculateDistanceKmToStore(confirmDraft.latitude, confirmDraft.longitude)} km from Geeta Nagar Store`
-                    : ''}
+                  {hasValidCoords(confirmDraft.latitude, confirmDraft.longitude)
+                    ? `📍 GPS: ${confirmDraft.latitude}, ${confirmDraft.longitude}${
+                        calculateDistanceKmToStore(confirmDraft.latitude, confirmDraft.longitude) !== null
+                          ? ` • ${calculateDistanceKmToStore(confirmDraft.latitude, confirmDraft.longitude)} km from Geeta Nagar Store`
+                          : ''
+                      }`
+                    : `📍 Manual Kanpur Delivery • PIN ${confirmDraft.pincode}`}
                 </Text>
 
                 <View style={styles.row}>
@@ -333,7 +395,7 @@ export function LocationPickerModal({
                       setConfirmDraft(null);
                     }}
                   >
-                    <Text style={styles.confirmEditBtnText}>✎ Edit Pin</Text>
+                    <Text style={styles.confirmEditBtnText}>✎ Edit Details</Text>
                   </Pressable>
                   <Pressable
                     style={[
@@ -477,6 +539,15 @@ export function LocationPickerModal({
               editable={!locationSelecting}
             />
 
+            <Text style={styles.fieldLabel}>Delivery Instructions (Optional)</Text>
+            <TextInput
+              style={styles.input}
+              value={deliveryInstructions}
+              onChangeText={setDeliveryInstructions}
+              placeholder="e.g. Ring bell, call at gate, leave with guard"
+              editable={!locationSelecting}
+            />
+
             {!confirmDraft ? (
               <Pressable
                 style={[styles.confirmBtn, locationSelecting && styles.disabled]}
@@ -496,25 +567,51 @@ export function LocationPickerModal({
             <Pressable
               style={styles.skipBtn}
               disabled={locationSelecting}
-              onPress={onClose}
+              onPress={handleDismissModal}
             >
               <Text style={styles.skipBtnText}>Skip for now</Text>
             </Pressable>
-          </ScrollView>
+            </ScrollView>
+          </View>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  safeArea: { flex: 1, backgroundColor: '#FFFAFD' },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+  },
+  sheetWrap: {
+    width: '100%',
+    maxWidth: 440,
+    maxHeight: '84%',
+  },
+  sheetCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 20,
+    overflow: 'hidden',
+    maxHeight: '100%',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F2544',
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 8,
+  },
+  safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
   confirmDraftCard: {
     marginTop: 14,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1.5,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 16,
     padding: 14,
     gap: 6,
@@ -523,7 +620,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.7,
-    color: '#BE185D',
+    color: '#0F2544',
   },
   confirmDraftSummary: {
     fontSize: 14,
@@ -537,7 +634,7 @@ const styles = StyleSheet.create({
     color: '#0F766E',
   },
   confirmFieldLabel: {
-    color: '#513347',
+    color: '#1E293B',
     fontSize: 11.5,
     fontWeight: '800',
     marginTop: 6,
@@ -546,7 +643,7 @@ const styles = StyleSheet.create({
   confirmFieldInput: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E9D4E0',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     paddingHorizontal: 11,
     paddingVertical: 9,
@@ -563,19 +660,19 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
   },
   confirmEditBtnText: {
-    color: '#9D174D',
+    color: '#0F2544',
     fontSize: 13.5,
     fontWeight: '800',
   },
   confirmSaveBtn: {
     flex: 1.4,
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
@@ -598,11 +695,11 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#351B2A',
+    color: '#0F2544',
   },
   closeBtn: {
     fontSize: 20,
-    color: '#806676',
+    color: '#64748B',
     fontWeight: '700',
     paddingHorizontal: 6,
   },
@@ -612,7 +709,7 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 12.5,
-    color: '#806676',
+    color: '#64748B',
     lineHeight: 18,
   },
   restrictionBox: {
@@ -642,12 +739,12 @@ const styles = StyleSheet.create({
   sectionHeading: {
     fontSize: 14,
     fontWeight: '900',
-    color: '#351B2A',
+    color: '#0F2544',
     marginTop: 12,
     marginBottom: 6,
   },
   manageLink: {
-    color: '#C21868',
+    color: '#0F2544',
     fontSize: 12.5,
     fontWeight: '800',
   },
@@ -663,8 +760,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   savedCardActive: {
-    backgroundColor: '#FFF0F6',
-    borderColor: '#D63384',
+    backgroundColor: '#FFF7ED',
+    borderColor: '#F97316',
     borderWidth: 1.5,
   },
   savedInfo: {
@@ -706,7 +803,7 @@ const styles = StyleSheet.create({
   savedName: {
     fontSize: 13.5,
     fontWeight: '800',
-    color: '#351B2A',
+    color: '#0F2544',
   },
   savedText: {
     fontSize: 12,
@@ -714,7 +811,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   useText: {
-    color: '#BE185D',
+    color: '#0F2544',
     fontWeight: '900',
     fontSize: 13,
   },
@@ -726,7 +823,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   fieldLabel: {
-    color: '#513347',
+    color: '#1E293B',
     fontSize: 12.5,
     fontWeight: '800',
     marginTop: 12,
@@ -735,15 +832,15 @@ const styles = StyleSheet.create({
   input: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E9D4E0',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     paddingHorizontal: 13,
     paddingVertical: 11,
-    color: '#351B2A',
+    color: '#0F2544',
     fontSize: 13.5,
   },
   confirmBtn: {
-    backgroundColor: '#BE185D',
+    backgroundColor: '#0F2544',
     borderRadius: 14,
     paddingVertical: 15,
     alignItems: 'center',

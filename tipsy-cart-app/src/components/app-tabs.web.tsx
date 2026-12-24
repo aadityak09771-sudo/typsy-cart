@@ -82,7 +82,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F1E6EE',
+    borderTopColor: '#E2E8F0',
     justifyContent: 'center',
     alignItems: 'center',
     flexDirection: 'row',

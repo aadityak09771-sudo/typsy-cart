@@ -282,9 +282,25 @@ class MyOrdersAPIView(APIView):
                 order.status in ("Pending", "Confirmed")
                 and (not assignment or assignment.status not in ("Out for Delivery", "Delivered"))
             )
+            from orders.photo_service import get_order_building_photo_url
+
+            has_photo = bool(order.building_photo and not order.building_photo_deleted_at)
+            photo_url = get_order_building_photo_url(order, request=request) if has_photo else ""
+            item_total = (
+                order.item_total
+                if order.item_total is not None
+                else max(order.total_amount + order.discount_amount - order.rider_tip, 0)
+            )
+            partner = getattr(assignment, "partner", None) if assignment else None
+            is_terminal = order.status in ("Delivered", "Cancelled", "Delivery Failed", "Failed")
 
             order_data.append({
                 "id": order.id,
+                "item_total": str(item_total),
+                "tax_amount": str(order.tax_amount),
+                "delivery_fee": str(order.delivery_fee),
+                "rider_tip": str(order.rider_tip),
+                "tip_released": order.tip_released,
                 "total_amount": str(order.total_amount),
                 "discount_amount": str(order.discount_amount),
                 "coupon_code": order.coupon.code if order.coupon else "",
@@ -295,6 +311,14 @@ class MyOrdersAPIView(APIView):
                 "created_at": order.created_at.isoformat(),
                 "full_name": order.full_name,
                 "phone": order.phone,
+                "address_label": order.address_label,
+                "house_flat_number": order.house_flat_number,
+                "floor_number": order.floor_number,
+                "building_street": order.building_street,
+                "area_locality": order.area_locality,
+                "delivery_instructions": order.delivery_instructions,
+                "has_building_photo": has_photo,
+                "building_photo_url": photo_url,
                 "address": order.address,
                 "city": order.city,
                 "state": order.state,
@@ -302,6 +326,16 @@ class MyOrdersAPIView(APIView):
                 "can_cancel": can_cancel,
                 "step_info": order.step_info,
                 "eta_display": order.eta_display,
+                "driver": (
+                    {
+                        "name": partner.get_display_name(),
+                        "phone": partner.phone or "",
+                        "vehicle_type": partner.get_vehicle_type_display(),
+                        "vehicle_number": partner.vehicle_number or "",
+                    }
+                    if partner and not is_terminal
+                    else None
+                ),
                 "items": items_data,
             })
 

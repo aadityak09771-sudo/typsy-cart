@@ -11,6 +11,8 @@ from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.utils import timezone
 from django.utils.text import slugify
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
@@ -265,6 +267,65 @@ def _serialize_store_setting(store_setting, now=None):
         "deals_timer_mode": store_setting.deals_timer_mode,
         "deals_end_datetime": deals_end_dt.isoformat() if deals_end_dt else None,
         "is_deals_expired": bool(store_setting.is_deals_expired(now)),
+    }
+
+
+def _serialize_mobile_welcome_card(store_setting, now=None):
+    if not store_setting:
+        return {
+            "visible": True,
+            "badge_text": "KANPUR'S HYPERLOCAL STORE",
+            "title": "Welcome to TipsyCart",
+            "subtitle": "Everything you need delivered with ease.",
+            "cta_text": "Shop Now",
+            "cta_link": "/categories/",
+            "image_url": "",
+            "bg_color": "#0F2544",
+            "accent_color": "#F59E0B",
+        }
+    return {
+        "visible": bool(getattr(store_setting, "show_mobile_welcome_card", True)),
+        "badge_text": getattr(store_setting, "mobile_welcome_badge", "") or "KANPUR'S HYPERLOCAL STORE",
+        "title": getattr(store_setting, "mobile_welcome_title", "") or "Welcome to TipsyCart",
+        "subtitle": getattr(store_setting, "mobile_welcome_subtitle", "") or "Everything you need delivered with ease.",
+        "cta_text": getattr(store_setting, "mobile_welcome_cta_text", "") or "",
+        "cta_link": getattr(store_setting, "mobile_welcome_cta_link", "") or "/categories/",
+        "image_url": store_setting.get_mobile_welcome_image_url() if hasattr(store_setting, "get_mobile_welcome_image_url") else "",
+        "bg_color": getattr(store_setting, "mobile_welcome_bg_color", "") or "#0F2544",
+        "accent_color": getattr(store_setting, "mobile_welcome_accent_color", "") or "#F59E0B",
+    }
+
+
+def _serialize_mobile_sections(store_setting):
+    default_order = [
+        "welcome",
+        "shop_by_category",
+        "todays_deals",
+        "promo_cards",
+        "explore_categories",
+        "category_sections",
+    ]
+    if not store_setting:
+        return {
+            "order": default_order,
+            "visibility": {k: True for k in default_order},
+        }
+    raw_order = getattr(store_setting, "mobile_section_order", "") or ""
+    parsed = [part.strip() for part in raw_order.split(",") if part.strip() in default_order]
+    for key in default_order:
+        if key not in parsed:
+            parsed.append(key)
+    return {
+        "order": parsed,
+        "visibility": {
+            "welcome": bool(getattr(store_setting, "show_mobile_welcome_card", True)),
+            "shop_by_category": bool(getattr(store_setting, "show_mobile_shop_by_category", True)),
+            "todays_deals": bool(getattr(store_setting, "show_mobile_todays_deals", True)),
+            "promo_cards": bool(getattr(store_setting, "show_mobile_promo_cards", True)),
+            "all_categories": bool(getattr(store_setting, "show_mobile_all_categories", True)),
+            "explore_categories": bool(getattr(store_setting, "show_mobile_explore_categories", True)),
+            "category_sections": bool(getattr(store_setting, "show_mobile_category_sections", True)),
+        },
     }
 
 
@@ -680,8 +741,12 @@ def home(request):
     try:
         cached_context = cache.get(cache_key)
         if cached_context and isinstance(cached_context, dict):
+            live_setting = StoreSetting.get_settings()
+            deals_expired = bool(live_setting and live_setting.is_deals_expired(now))
             render_context = {
                 **cached_context,
+                "store_setting": live_setting,
+                "todays_deals": [] if deals_expired else cached_context.get("todays_deals", []),
                 "first_order_offer": _get_first_order_offer_for_request(request),
             }
             return render(request, "home/index.html", render_context)
@@ -708,6 +773,7 @@ def home(request):
     return render(request, "home/index.html", render_context)
 
 
+@never_cache
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([AllowAny])
@@ -753,6 +819,8 @@ def homepage_api(request):
             "daywise_offers": context.get("daywise_offers", []),
             "promo_banner_cards": context.get("promo_banners", []),
             "store_setting": _serialize_store_setting(store_setting, now=now),
+            "mobile_welcome_card": _serialize_mobile_welcome_card(store_setting, now=now),
+            "mobile_sections": _serialize_mobile_sections(store_setting),
             "first_order_offer": _get_first_order_offer_for_request(request),
             "todays_deals": {
                 "title": context.get("deals_title", "Today's Deals"),
@@ -786,6 +854,27 @@ def categories(request):
 
     for cat in categories_list:
         cat.clean_description = clean_seo_copy(cat.description)
+
+    categories_drilldown_data = [
+        {
+            "id": cat.id,
+            "name": cat.name,
+            "slug": (cat.slug or "").lower(),
+            "image_url": cat.get_image_url(),
+            "description": cat.clean_description or "Browse available products in this category for online ordering in Kanpur.",
+            "product_count": getattr(cat, "active_product_count", 0),
+            "subcategories": [
+                {
+                    "id": sub.id,
+                    "name": sub.name,
+                    "slug": sub.slug or "",
+                    "image_url": sub.get_image_url(),
+                }
+                for sub in cat.subcategories.all()
+            ],
+        }
+        for cat in categories_list
+    ]
 
     item_list = [
         {
@@ -825,6 +914,7 @@ def categories(request):
 
     return render(request, "home/categories.html", {
         "categories_list": categories_list,
+        "categories_drilldown_data": categories_drilldown_data,
         "categories_schema_json": to_json_ld(categories_schema),
     })
 
@@ -855,6 +945,7 @@ def _is_subcategory_indexable(sub, product_count: int) -> bool:
     return len(cleaned_desc) >= MIN_INDEXABLE_SUBCATEGORY_DESC_LEN
 
 
+@never_cache
 def shop(request):
     base_url = get_canonical_base_url()
     category_slug = request.GET.get("category", "").strip().lower()
@@ -1311,7 +1402,11 @@ def search_suggestions_api(request):
             "url": f"/shop/?category={cat.slug}",
         })
     for sub in Subcategory.objects.filter(
-        is_active=True, approval_status="approved", category__approval_status="approved", name__icontains=norm_q
+        is_active=True,
+        approval_status="approved",
+        category__is_active=True,
+        category__approval_status="approved",
+        name__icontains=norm_q,
     ).select_related("category")[:3]:
         cat_results.append({
             "name": sub.name,
@@ -1565,23 +1660,30 @@ def track_order(request):
     if order_query:
         search_performed = True
         clean_id = order_query.lstrip("#").strip()
-        try:
-            from orders.models import Order
-            found_order = (
-                Order.objects.filter(id=int(clean_id))
-                .select_related("delivery_assignment", "delivery_assignment__partner", "delivery_assignment__partner__user")
-                .first()
-            )
-            if not found_order:
-                error_message = f"No order found with ID #{clean_id}. Please check the number and try again."
-            else:
-                assignment = getattr(found_order, "delivery_assignment", None)
-                authorized, _ = is_user_authorized_for_order_tracking(request.user, found_order, assignment)
-                if authorized:
+        if not request.user.is_authenticated:
+            error_message = "Please sign in to track your order."
+        else:
+            try:
+                from orders.models import Order
+                candidate_order = (
+                    Order.objects.filter(id=int(clean_id))
+                    .select_related("delivery_assignment", "delivery_assignment__partner", "delivery_assignment__partner__user")
+                    .first()
+                )
+                assignment = getattr(candidate_order, "delivery_assignment", None) if candidate_order else None
+                authorized, _ = (
+                    is_user_authorized_for_order_tracking(request.user, candidate_order, assignment)
+                    if candidate_order
+                    else (False, "")
+                )
+                if not candidate_order or not authorized:
+                    error_message = f"No order found with ID #{clean_id}. Please check the number and try again."
+                else:
+                    found_order = candidate_order
                     can_view_live_tracking = True
                     live_tracking, _ = build_order_tracking_payload(found_order, request.user)
-        except ValueError:
-            error_message = "Please enter a valid numeric Order ID (e.g. 1 or #1042)."
+            except ValueError:
+                error_message = "Please enter a valid numeric Order ID (e.g. 1 or #1042)."
 
     user_orders = []
     if request.user.is_authenticated and not hasattr(request.user, "delivery_profile"):
@@ -1710,6 +1812,7 @@ def wishlist_view(request):
     return render(request, "home/wishlist.html", {"wishlist_items": items})
 
 
+@never_cache
 def product_detail(request, pk):
     import json
     from django.shortcuts import get_object_or_404
@@ -1887,6 +1990,90 @@ def product_detail(request, pk):
     return render(request, "home/product_detail.html", context)
 
 
+@never_cache
+@require_GET
+def product_stock_api(request, pk):
+    """Public live-stock endpoint so product detail pages stay synced without stale cache."""
+    from django.shortcuts import get_object_or_404
+
+    product = get_object_or_404(
+        Product.objects.prefetch_related("variants"),
+        pk=pk,
+        is_active=True,
+        approval_status="approved",
+    )
+    active_variants = [v for v in product.variants.all() if v.is_active]
+    is_var = bool(product.is_variable and active_variants)
+    total_stock = sum(max(0, v.stock) for v in active_variants) if is_var else max(0, int(product.stock or 0))
+    return JsonResponse({
+        "success": True,
+        "product_id": product.id,
+        "is_variable": is_var,
+        "stock": int(product.stock or 0),
+        "total_stock": total_stock,
+        "is_available": bool(product.is_available and total_stock > 0),
+        "price": str(product.price),
+        "original_price": str(product.original_price or product.price),
+        "variants": [
+            {
+                "id": v.id,
+                "stock": int(v.stock or 0),
+                "is_in_stock": bool(v.is_in_stock),
+                "price": str(v.price),
+                "original_price": str(v.original_price or v.price),
+            }
+            for v in active_variants
+        ],
+    })
+
+
+@require_GET
+def favicon_ico(request):
+    """Serve /favicon.ico cleanly from the official TipsyCart logo for browsers and Google crawlers."""
+    import io
+    import os
+    from django.conf import settings
+    from PIL import Image
+
+    logo_path = os.path.join(settings.BASE_DIR, "Homepage", "static", "home", "images", "tipsycart-logo.png")
+    if not os.path.exists(logo_path):
+        return HttpResponse(status=404)
+    try:
+        with Image.open(logo_path) as img:
+            rgba = img.convert("RGBA")
+            buf = io.BytesIO()
+            rgba.save(buf, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+            resp = HttpResponse(buf.getvalue(), content_type="image/x-icon")
+    except Exception:
+        with open(logo_path, "rb") as fh:
+            resp = HttpResponse(fh.read(), content_type="image/png")
+    resp["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@require_GET
+def site_webmanifest(request):
+    """Serve Web App Manifest with official TipsyCart icons and brand colors."""
+    base_url = get_canonical_base_url()
+    icon_src = f"{base_url}/static/home/images/tipsycart-logo.png"
+    manifest = {
+        "name": BRAND_NAME,
+        "short_name": BRAND_NAME,
+        "description": BRAND_OVERVIEW_TEXT,
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#0f2544",
+        "icons": [
+            {"src": icon_src, "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": icon_src, "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ],
+    }
+    resp = HttpResponse(json.dumps(manifest), content_type="application/manifest+json; charset=utf-8")
+    resp["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
 def subscribe_newsletter(request):
     if request.method != "POST":
         from django.http import JsonResponse
@@ -1968,6 +2155,9 @@ def robots_txt(request):
     lines = [
         "User-agent: *",
         "Allow: /",
+        "Allow: /static/",
+        "Allow: /favicon.ico",
+        "Allow: /site.webmanifest",
         "Allow: /shop/",
         "Allow: /categories/",
         "Allow: /product/",

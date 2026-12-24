@@ -293,7 +293,8 @@ class AdminInlineQuickEditTests(TestCase):
             self.assertEqual(detail_res.status_code, 200)
             detail_html = detail_res.content.decode("utf-8")
             self.assertIn("280", detail_html)
-            self.assertNotIn("OUT OF STOCK", detail_html)
+            self.assertIn(f"IN STOCK ({qty} available)", detail_html)
+            self.assertNotIn('class="tc-stock-indicator out-of-stock"', detail_html)
 
         # Updating stock to 0 shows Out of Stock on product detail and disables availability
         res0 = self.client.post(

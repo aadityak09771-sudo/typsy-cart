@@ -138,22 +138,54 @@ export type SearchSuggestionsResponse = {
   helpful_suggestions?: string[];
 };
 
-export function resolveMediaUrl(rawUrl?: string | null): string {
+const CLOUDINARY_UPLOAD_RE =
+  /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/i;
+
+function applyCloudinaryOptimization(url: string, width?: number): string {
+  const match = CLOUDINARY_UPLOAD_RE.exec(url);
+  if (!match) {
+    return url;
+  }
+  const [, prefix, rest] = match;
+  const targetTransform = width
+    ? `f_auto,q_auto,c_limit,w_${Math.max(80, Math.round(width))}`
+    : 'f_auto,q_auto';
+
+  if (rest.startsWith('f_auto,q_auto/')) {
+    return width ? `${prefix}${targetTransform}/${rest.slice('f_auto,q_auto/'.length)}` : url;
+  }
+  const firstSlash = rest.indexOf('/');
+  const firstSeg = firstSlash >= 0 ? rest.slice(0, firstSlash) : '';
+  const hasExplicitTransform =
+    firstSeg.length > 0 &&
+    !/^v\d+$/i.test(firstSeg) &&
+    /(?:^|,)(?:w_|h_|c_|f_|q_|ar_|g_|e_)/.test(firstSeg);
+  if (hasExplicitTransform) {
+    return url;
+  }
+  return `${prefix}${targetTransform}/${rest}`;
+}
+
+export function resolveMediaUrl(rawUrl?: string | null, width?: number): string {
   const value = String(rawUrl ?? '').trim();
   if (!value) {
     return '';
   }
   if (/^https:\/\//i.test(value)) {
-    return value;
+    return applyCloudinaryOptimization(value, width);
   }
   if (/^http:\/\/((www\.)?tipsycart\.in|res\.cloudinary\.com)(\/|$)/i.test(value)) {
-    return value.replace(/^http:\/\//i, 'https://');
+    return applyCloudinaryOptimization(value.replace(/^http:\/\//i, 'https://'), width);
   }
   if (/^http:\/\//i.test(value)) {
     return value;
   }
   const path = value.startsWith('/') ? value : `/${value}`;
   return `${API_BASE_URL}${path}`;
+}
+
+export function optimizeThumbnailUrl(rawUrl?: string | null, width = 360): string {
+  return resolveMediaUrl(rawUrl, width);
 }
 
 export function formatINR(amount: number): string {
@@ -319,6 +351,14 @@ export function normalizeCatalogProduct(raw: any): CatalogProduct | null {
   };
 }
 
+export function normalizeCatalogLabel(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
 export async function fetchCategories(): Promise<Category[]> {
   const response = await apiClient.get<{ categories?: unknown[] }>(
     '/orders/api/categories/'
@@ -341,7 +381,11 @@ export async function fetchProducts(): Promise<CatalogProduct[]> {
     : [];
   return rawList
     .map(normalizeCatalogProduct)
-    .filter((p): p is CatalogProduct => p !== null);
+    .filter(
+      (p): p is CatalogProduct =>
+        p !== null &&
+        Boolean(p.category_id || p.category_slug.trim() || p.category.trim())
+    );
 }
 
 export async function searchProducts(
@@ -450,4 +494,50 @@ export function findMatchingVariant(
     product.variants[0] ??
     null
   );
+}
+
+export function getProductGalleryImages(
+  product: CatalogProduct,
+  selectedVariant?: ProductVariant | null
+): string[] {
+  const candidates: string[] = [];
+
+  if (selectedVariant?.image_url) {
+    candidates.push(selectedVariant.image_url);
+  }
+  if (selectedVariant?.images?.length) {
+    candidates.push(...selectedVariant.images);
+  }
+  if (product.image_url) {
+    candidates.push(product.image_url);
+  }
+  if (product.gallery_images?.length) {
+    candidates.push(...product.gallery_images);
+  }
+  for (const c of product.colours ?? []) {
+    if (c.image_url) {
+      candidates.push(c.image_url);
+    }
+  }
+  if (!selectedVariant) {
+    for (const v of product.variants ?? []) {
+      if (v.image_url) {
+        candidates.push(v.image_url);
+      }
+      if (v.images?.length) {
+        candidates.push(...v.images);
+      }
+    }
+  }
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of candidates) {
+    const resolved = resolveMediaUrl(raw);
+    if (resolved && !seen.has(resolved)) {
+      seen.add(resolved);
+      unique.push(resolved);
+    }
+  }
+  return unique;
 }

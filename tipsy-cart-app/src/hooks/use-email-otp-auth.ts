@@ -64,7 +64,7 @@ export function useEmailOtpAuth(options: UseEmailOtpAuthOptions = {}) {
     const cleanUsername = username.trim();
 
     if (requireUsername && !cleanUsername) {
-      const msg = 'Apna name ya username enter karein.';
+      const msg = 'Please enter your name or username.';
       setErrorMessage(msg);
       Alert.alert('Required', msg);
       return null;
@@ -72,21 +72,21 @@ export function useEmailOtpAuth(options: UseEmailOtpAuthOptions = {}) {
 
     if (cleanUsername && !USERNAME_REGEX.test(cleanUsername)) {
       const msg =
-        'Name/Username 2-40 characters ka hona chahiye (letters, numbers, spaces, _, ., -).';
+        'Name/Username must be 2–40 characters (letters, numbers, spaces, _, ., -).';
       setErrorMessage(msg);
       Alert.alert('Invalid Name', msg);
       return null;
     }
 
     if (!cleanEmail) {
-      const msg = 'Email address enter karein.';
+      const msg = 'Please enter your email address.';
       setErrorMessage(msg);
       Alert.alert('Required', msg);
       return null;
     }
 
     if (!EMAIL_REGEX.test(cleanEmail)) {
-      const msg = 'Valid email address enter karein.';
+      const msg = 'Please enter a valid email address.';
       setErrorMessage(msg);
       Alert.alert('Invalid Email', msg);
       return null;
@@ -120,7 +120,7 @@ export function useEmailOtpAuth(options: UseEmailOtpAuthOptions = {}) {
       });
 
       if (!data.success) {
-        const msg = data.error || data.message || 'OTP send nahi ho paya.';
+        const msg = data.error || data.message || 'Could not send OTP.';
         setErrorMessage(msg);
         if (typeof data.cooldown_remaining === 'number' && data.cooldown_remaining > 0) {
           setCooldownSeconds(data.cooldown_remaining);
@@ -138,10 +138,10 @@ export function useEmailOtpAuth(options: UseEmailOtpAuthOptions = {}) {
           : 60
       );
       setInfoMessage(
-        data.message || `6-digit verification code ${validated.cleanEmail} par bhej diya gaya hai.`
+        data.message || `A 6-digit verification code has been sent to ${validated.cleanEmail}.`
       );
     } catch (error) {
-      const parsed = parseApiError(error, 'OTP send nahi ho paya.');
+      const parsed = parseApiError(error, 'Could not send OTP.');
       setErrorMessage(parsed.message);
       if (parsed.cooldownRemaining && parsed.cooldownRemaining > 0) {
         setCooldownSeconds(parsed.cooldownRemaining);
@@ -166,7 +166,7 @@ export function useEmailOtpAuth(options: UseEmailOtpAuthOptions = {}) {
 
     const cleanOtp = otp.replace(/\D/g, '').trim();
     if (!/^\d{6}$/.test(cleanOtp)) {
-      const msg = '6-digit numeric OTP enter karein.';
+      const msg = 'Please enter the 6-digit numeric OTP.';
       setErrorMessage(msg);
       Alert.alert('Invalid OTP', msg);
       return;
@@ -185,7 +185,7 @@ export function useEmailOtpAuth(options: UseEmailOtpAuthOptions = {}) {
         const msg =
           data.error ||
           data.message ||
-          'OTP verification fail ho gaya. Dobara try karein.';
+          'OTP verification failed. Please try again.';
         setErrorMessage(msg);
         Alert.alert('Verification Failed', msg);
         return;
@@ -218,21 +218,11 @@ export function useEmailOtpAuth(options: UseEmailOtpAuthOptions = {}) {
         registerForPushNotifications(data.token),
       ]);
 
-      const title = data.is_new_user ? 'Account Created' : 'Welcome Back!';
-      const body = data.is_new_user
-        ? 'Your Tipsy Cart account is ready!'
-        : 'Welcome to Tipsy Cart!';
-
-      Alert.alert(title, body, [
-        {
-          text: 'Continue',
-          onPress: () => router.replace('/profile'),
-        },
-      ]);
+      router.replace('/(tabs)');
     } catch (error) {
       const parsed = parseApiError(
         error,
-        'OTP verify nahi ho paya. Code check karke dobara try karein.'
+        'Could not verify OTP. Please check the code and try again.'
       );
       const lower = parsed.message.toLowerCase();
       if (

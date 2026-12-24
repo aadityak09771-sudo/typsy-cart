@@ -43,8 +43,13 @@ def validate_customer_otp_username(username_input: str, email_input: str = "") -
 
     clean_user = re.sub(r"[^\w.-]", "_", username)
     email = normalize_email(email_input)
+    if email and User.objects.filter(
+        Q(email__iexact=email) | Q(delivery_profile__email__iexact=email)
+    ).exists():
+        return True, "", username
+
     existing_with_username = User.objects.filter(username__iexact=clean_user).first()
-    if existing_with_username and email and existing_with_username.email.lower() != email:
+    if existing_with_username and (not email or existing_with_username.email.lower() != email):
         return False, "This username is already taken. Please choose another username.", ""
 
     return True, "", username
@@ -52,13 +57,20 @@ def validate_customer_otp_username(username_input: str, email_input: str = "") -
 
 def resolve_or_create_customer_from_otp(email_input: str, submitted_username: str = ""):
     """
-    Resolve an existing customer account by normalized email or create a new
-    passwordless customer account once OTP verification succeeds.
+    Resolve an existing user by normalized email (preserving existing username
+    and any separate Delivery Partner profile) or create a new passwordless
+    customer account once OTP verification succeeds.
     Returns `(user, is_new_user, error_message, http_status)`.
     """
     email = normalize_email(email_input)
     submitted_username = str(submitted_username or "").strip()
     user = User.objects.filter(email__iexact=email).order_by("is_staff", "id").first()
+    if not user:
+        user = User.objects.filter(delivery_profile__email__iexact=email).order_by("is_staff", "id").first()
+        if user and not user.email:
+            user.email = email
+            user.save(update_fields=["email"])
+
     is_new_user = False
 
     if not user:
@@ -85,12 +97,16 @@ def resolve_or_create_customer_from_otp(email_input: str, submitted_username: st
     if user.is_staff or user.is_superuser:
         return None, False, "Administrator accounts must use the Admin Portal at /admin/.", 403
 
-    if submitted_username:
-        clean_base = re.sub(r"[^\w.-]", "_", submitted_username)
-        if clean_base and not User.objects.filter(username__iexact=clean_base).exclude(pk=user.pk).exists():
-            user.username = clean_base
+    # Never overwrite an existing user's username or any Driver/Staff/Vendor profile name.
+    if (
+        submitted_username
+        and not user.first_name
+        and not hasattr(user, "delivery_profile")
+        and not hasattr(user, "staff_profile")
+        and not hasattr(user, "vendor_profile")
+    ):
         user.first_name = submitted_username
-        user.save(update_fields=["username", "first_name"])
+        user.save(update_fields=["first_name"])
 
     return user, is_new_user, "", 200
 

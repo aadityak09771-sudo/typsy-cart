@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from django.db import transaction
 from django.db.models.signals import post_save, post_delete, m2m_changed
 from django.dispatch import receiver
 from django.core.cache import cache
@@ -49,9 +50,9 @@ def purge_homepage_cache():
 @receiver([post_save, post_delete], sender=PromoBannerCard)
 @receiver([post_save, post_delete], sender=Coupon)
 def invalidate_homepage_cache(sender, **kwargs):
-    purge_homepage_cache()
+    transaction.on_commit(purge_homepage_cache)
 
 
 @receiver(m2m_changed, sender=DayWiseOffer.featured_products.through)
 def invalidate_homepage_cache_on_offer_m2m(sender, **kwargs):
-    purge_homepage_cache()
+    transaction.on_commit(purge_homepage_cache)

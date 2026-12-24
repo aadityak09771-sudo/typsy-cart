@@ -1359,6 +1359,17 @@ class ProductVariantInline(admin.TabularInline):
             )
         return "—"
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        from products.models import sync_product_stock_from_variants
+        sync_product_stock_from_variants(obj.product)
+
+    def delete_model(self, request, obj):
+        parent = obj.product
+        super().delete_model(request, obj)
+        from products.models import sync_product_stock_from_variants
+        sync_product_stock_from_variants(parent)
+
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         object_id = None
         if request and request.resolver_match and "object_id" in request.resolver_match.kwargs:
@@ -1382,9 +1393,20 @@ class ProductVariantInline(admin.TabularInline):
 class ProductVariantAdmin(admin.ModelAdmin):
     list_display = ("get_full_name", "product", "colour", "size", "sku", "price", "original_price", "stock", "is_active")
     list_filter = ("product", "is_active", "colour", "size")
-    search_fields = ("sku", "barcode", "product__name", "colour__name", "size__name")
+    search_fields = ("sku", "barcode", "variant_name", "product__name", "product__product_number", "product__brand", "colour__name", "size__name")
     list_editable = ("price", "stock", "is_active")
     inlines = [ProductVariantImageInline]
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        from products.models import sync_product_stock_from_variants
+        sync_product_stock_from_variants(obj.product)
+
+    def delete_model(self, request, obj):
+        parent = obj.product
+        super().delete_model(request, obj)
+        from products.models import sync_product_stock_from_variants
+        sync_product_stock_from_variants(parent)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name in ("size", "colour"):
@@ -1464,7 +1486,10 @@ class ProductAdmin(admin.ModelAdmin):
         "description",
         "category",
         "subcategory",
+        "category_ref__name",
+        "subcategory_ref__name",
         "variants__sku",
+        "variants__barcode",
         "variants__variant_name",
     )
 
@@ -1483,60 +1508,19 @@ class ProductAdmin(admin.ModelAdmin):
     change_list_template = "admin/products/product/change_list.html"
 
     def get_search_results(self, request, queryset, search_term):
-        qs, use_distinct = super().get_search_results(request, queryset, search_term)
-        cleaned = (search_term or "").strip()
-        if qs.exists() or not cleaned:
-            return qs, use_distinct
+        from products.services.admin_search import filter_admin_products, normalize_admin_search_query
 
-        from django.db.models import Case, IntegerField, Q, Value, When
+        cleaned = normalize_admin_search_query(search_term)
+        if not cleaned:
+            return queryset, False
 
-        stopwords = {"a", "an", "and", "by", "for", "in", "of", "on", "or", "the", "to", "with", "ka", "ki", "ke"}
-        raw_words = [w.strip() for w in cleaned.split() if w.strip()]
-        words = [w for w in raw_words if len(w) >= 2 and w.lower() not in stopwords] or raw_words
-        if not words:
-            return qs, use_distinct
-
-        or_q = Q()
-        for w in words[:6]:
-            or_q |= (
-                Q(product_number__icontains=w)
-                | Q(barcode__icontains=w)
-                | Q(name__icontains=w)
-                | Q(brand__icontains=w)
-                | Q(description__icontains=w)
-                | Q(category__icontains=w)
-                | Q(subcategory__icontains=w)
-                | Q(variants__sku__icontains=w)
-                | Q(variants__variant_name__icontains=w)
-            )
-
-        matched_ids = list(queryset.filter(or_q).values_list("id", flat=True).distinct())
-        if not matched_ids:
-            return qs, use_distinct
-
-        score_expr = Value(0, output_field=IntegerField())
-        for w in words[:6]:
-            direct_q = Q(name__icontains=w) | Q(brand__icontains=w)
-            other_q = (
-                Q(category__icontains=w)
-                | Q(subcategory__icontains=w)
-                | Q(description__icontains=w)
-                | Q(product_number__icontains=w)
-                | Q(barcode__icontains=w)
-            )
-            score_expr = score_expr + Case(
-                When(direct_q, then=Value(3)),
-                When(other_q, then=Value(1)),
-                default=Value(0),
-                output_field=IntegerField(),
-            )
-
-        related_qs = (
-            queryset.filter(id__in=matched_ids)
-            .annotate(_admin_rel_score=score_expr)
-            .order_by("-_admin_rel_score", "-created_at")
+        preserve_order = not bool((request.GET.get("o") or "").strip())
+        return filter_admin_products(
+            queryset,
+            cleaned,
+            allow_related_fallback=True,
+            preserve_order=preserve_order,
         )
-        return related_qs, False
 
     fieldsets = (
         (
@@ -2030,12 +2014,16 @@ class ProductAdmin(admin.ModelAdmin):
 
     @admin.action(description="✓ Mark selected products as In Stock / Available")
     def mark_available(self, request, queryset):
+        from Homepage.signals import purge_homepage_cache
         updated = queryset.update(is_available=True)
+        purge_homepage_cache()
         self.message_user(request, f"{updated} products marked as Available.", level=messages.SUCCESS)
 
     @admin.action(description="✗ Mark selected products as Unavailable")
     def mark_unavailable(self, request, queryset):
+        from Homepage.signals import purge_homepage_cache
         updated = queryset.update(is_available=False)
+        purge_homepage_cache()
         self.message_user(request, f"{updated} products marked as Unavailable.", level=messages.SUCCESS)
 
     @admin.action(description="★ Mark selected products as Featured on Homepage")
@@ -2097,12 +2085,16 @@ class ProductAdmin(admin.ModelAdmin):
 
     @admin.action(description="👁️ Activate selected products (Visible in Store)")
     def activate_products(self, request, queryset):
+        from Homepage.signals import purge_homepage_cache
         updated = queryset.update(is_active=True)
+        purge_homepage_cache()
         self.message_user(request, f"{updated} products activated.", level=messages.SUCCESS)
 
     @admin.action(description="🚫 Deactivate selected products (Hide from Store)")
     def deactivate_products(self, request, queryset):
+        from Homepage.signals import purge_homepage_cache
         updated = queryset.update(is_active=False)
+        purge_homepage_cache()
         self.message_user(request, f"{updated} products hidden from store.", level=messages.SUCCESS)
 
     @admin.action(description="⚡ Generate Variant Combinations for selected products")
@@ -2312,6 +2304,10 @@ class ProductAdmin(admin.ModelAdmin):
                             if first_vimg:
                                 first_vimg.is_primary = True
                                 first_vimg.save(update_fields=["is_primary"])
+
+        if form.instance and form.instance.pk and form.instance.product_type == "variable":
+            from products.models import sync_product_stock_from_variants
+            sync_product_stock_from_variants(form.instance)
 
     def generate_variants_view(self, request, product_id):
         product = self.get_object(request, product_id)
@@ -2575,7 +2571,7 @@ class ProductAdmin(admin.ModelAdmin):
                         product.price = product.original_price
                     product.stock = raw_stock
                     product.is_available = raw_stock > 0
-                    product.full_clean()
+                    product.full_clean(exclude=["category"])
                     product.save()
 
                     parent_stock = product.stock
@@ -2714,15 +2710,11 @@ class ProductAdmin(admin.ModelAdmin):
             queryset = queryset.filter(stock__gt=10)
 
         # 5. Search query
-        search_query = request.GET.get("q")
+        from products.services.admin_search import normalize_admin_search_query, search_products_queryset
+
+        search_query = normalize_admin_search_query(request.GET.get("q") or "")
         if search_query:
-            search_query = search_query.strip()
-            queryset = queryset.filter(
-                Q(name__icontains=search_query)
-                | Q(product_number__icontains=search_query)
-                | Q(brand__icontains=search_query)
-                | Q(description__icontains=search_query)
-            )
+            queryset = search_products_queryset(queryset, search_query)
 
         # 6. Active status filter
         is_active_param = request.GET.get("is_active__exact")

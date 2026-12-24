@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   Modal,
   Pressable,
@@ -14,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { RiderTrackingMap } from '@/components/rider-tracking-map';
 import { useStore } from '@/context/store-context';
 import {
   apiClient,
@@ -37,6 +37,11 @@ type OrderItem = {
 
 type Order = {
   id: number;
+  item_total?: string;
+  tax_amount?: string;
+  delivery_fee?: string;
+  rider_tip?: string;
+  tip_released?: boolean;
   total_amount: string;
   discount_amount?: string;
   coupon_code?: string;
@@ -47,6 +52,10 @@ type Order = {
   created_at: string;
   full_name?: string;
   phone?: string;
+  address_label?: string;
+  delivery_instructions?: string;
+  has_building_photo?: boolean;
+  building_photo_url?: string;
   address?: string;
   city?: string;
   state?: string;
@@ -54,15 +63,32 @@ type Order = {
   can_cancel?: boolean;
   step_info?: OrderStepInfo;
   eta_display?: OrderEtaDisplay;
+  driver?: {
+    name: string;
+    phone?: string;
+    vehicle_type: string;
+    vehicle_number: string;
+  } | null;
   items: OrderItem[];
 };
 
-const TERMINAL_STATUSES = ['Delivered', 'Cancelled', 'Delivery Failed'];
+const TERMINAL_STATUSES = ['Delivered', 'Cancelled', 'Delivery Failed', 'Rejected'];
+const CANCELLED_STATUSES = ['Cancelled', 'Delivery Failed', 'Rejected'];
+
+type OrderFilterTab = 'active' | 'completed' | 'cancelled';
 
 export default function OrdersScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ orderId?: string }>();
-  const { refreshHomepage, refreshProducts, refreshNotifications, cartCount, openCart } = useStore();
+  const {
+    refreshHomepage,
+    refreshProducts,
+    refreshNotifications,
+    cartCount,
+    openCart,
+    showToast,
+    showDialog,
+  } = useStore();
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,6 +98,7 @@ export default function OrdersScreen() {
     Record<number, boolean>
   >({});
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [orderFilter, setOrderFilter] = useState<OrderFilterTab>('active');
 
   const [trackingOrderId, setTrackingOrderId] = useState<number | null>(null);
   const [trackingData, setTrackingData] = useState<OrderTrackingPayload | null>(null);
@@ -82,13 +109,23 @@ export default function OrdersScreen() {
   useEffect(() => {
     const requestedId = Number(params.orderId);
     if (Number.isInteger(requestedId) && requestedId > 0) {
+      const matched = orders.find((o) => o.id === requestedId);
       const timer = setTimeout(() => {
         setExpandedOrders((prev) => ({ ...prev, [requestedId]: true }));
+        if (matched) {
+          if (matched.status === 'Delivered') {
+            setOrderFilter('completed');
+          } else if (CANCELLED_STATUSES.includes(matched.status)) {
+            setOrderFilter('cancelled');
+          } else {
+            setOrderFilter('active');
+          }
+        }
       }, 0);
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [params.orderId]);
+  }, [params.orderId, orders]);
 
   const loadOrders = useCallback(async () => {
     try {
@@ -118,12 +155,12 @@ export default function OrdersScreen() {
       const data = response.data;
 
       if (!data.success) {
-        throw new Error(data.error || 'Orders load nahi ho paye.');
+        throw new Error(data.error || 'Could not load orders.');
       }
 
       setOrders(data.orders || []);
     } catch (err) {
-      const parsed = parseApiError(err, 'Orders load nahi ho paye.');
+      const parsed = parseApiError(err, 'Could not load orders.');
       if (parsed.status === 401) {
         setOrders([]);
         setError('Your session has expired. Please login again.');
@@ -156,12 +193,12 @@ export default function OrdersScreen() {
       }
       const data = await fetchOrderLiveTracking(orderId, token);
       if (!data?.success) {
-        throw new Error(data?.error || 'Live tracking load nahi ho saki.');
+        throw new Error(data?.error || 'Could not load live tracking.');
       }
       trackingTerminalRef.current = Boolean(data.is_terminal);
       setTrackingData(data);
     } catch (err) {
-      const parsed = parseApiError(err, 'Live tracking load nahi ho saki.');
+      const parsed = parseApiError(err, 'Could not load live tracking.');
       setTrackingError(parsed.message);
     } finally {
       setTrackingLoading(false);
@@ -189,7 +226,7 @@ export default function OrdersScreen() {
           return;
         }
         if (!data?.success) {
-          throw new Error(data?.error || 'Live tracking load nahi ho saki.');
+          throw new Error(data?.error || 'Could not load live tracking.');
         }
         trackingTerminalRef.current = Boolean(data.is_terminal);
         setTrackingData(data);
@@ -198,7 +235,7 @@ export default function OrdersScreen() {
         if (cancelled) {
           return;
         }
-        const parsed = parseApiError(err, 'Live tracking load nahi ho saki.');
+        const parsed = parseApiError(err, 'Could not load live tracking.');
         setTrackingError(parsed.message);
       } finally {
         if (!cancelled) {
@@ -234,65 +271,58 @@ export default function OrdersScreen() {
   };
 
   const handleCancelOrder = (order: Order) => {
-    Alert.alert(
-      `Cancel Order #${order.id}?`,
-      'Kya aap yeh order cancel karna chahte hain? Stock restore ho jayega aur coupon (agar laga ho) release ho jayega.',
-      [
+    showDialog({
+      title: `Cancel Order #${order.id}?`,
+      message: 'Are you sure you want to cancel this order? Product stock and any applied coupon will be restored.',
+      tone: 'warning',
+      buttons: [
         { text: 'Keep Order', style: 'cancel' },
         {
           text: 'Cancel Order',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              setCancellingId(order.id);
-              const token = await getAuthToken();
-              if (!token) {
-                Alert.alert('Login Required', 'Order cancel karne ke liye login karein.');
-                return;
+          onPress: () => {
+            void (async () => {
+              try {
+                setCancellingId(order.id);
+                const token = await getAuthToken();
+                if (!token) {
+                  showDialog({
+                    title: 'Login Required',
+                    message: 'Please sign in to cancel your order.',
+                    tone: 'warning',
+                  });
+                  return;
+                }
+                const res = await cancelCustomerOrder(order.id, token);
+                if (!res?.success) {
+                  throw new Error(res?.error || 'Could not cancel order.');
+                }
+                showToast(
+                  'Order Cancelled',
+                  res.message || `Order #${order.id} cancelled successfully.`,
+                  'success'
+                );
+                await Promise.allSettled([
+                  loadOrders(),
+                  refreshHomepage(),
+                  refreshProducts(),
+                  refreshNotifications(token),
+                ]);
+              } catch (err) {
+                const parsed = parseApiError(err, 'Could not cancel order.');
+                showDialog({
+                  title: 'Cancellation Failed',
+                  message: parsed.message,
+                  tone: 'error',
+                });
+              } finally {
+                setCancellingId(null);
               }
-              const res = await cancelCustomerOrder(order.id, token);
-              if (!res?.success) {
-                throw new Error(res?.error || 'Order cancel nahi ho paya.');
-              }
-              Alert.alert(
-                'Order Cancelled',
-                res.message || `Order #${order.id} cancelled successfully.`
-              );
-              await Promise.allSettled([
-                loadOrders(),
-                refreshHomepage(),
-                refreshProducts(),
-                refreshNotifications(token),
-              ]);
-            } catch (err) {
-              const parsed = parseApiError(err, 'Order cancel nahi ho paya.');
-              Alert.alert('Cancellation Failed', parsed.message);
-            } finally {
-              setCancellingId(null);
-            }
+            })();
           },
         },
-      ]
-    );
-  };
-
-  const openRouteInMaps = async (tracking: OrderTrackingPayload) => {
-    let url = '';
-    if (tracking.driver_location && tracking.destination) {
-      url = `https://www.google.com/maps/dir/?api=1&origin=${tracking.driver_location.latitude},${tracking.driver_location.longitude}&destination=${tracking.destination.latitude},${tracking.destination.longitude}&travelmode=two-wheeler`;
-    } else if (tracking.driver_location) {
-      url = `https://www.google.com/maps/search/?api=1&query=${tracking.driver_location.latitude},${tracking.driver_location.longitude}`;
-    } else if (tracking.destination) {
-      url = `https://www.google.com/maps/search/?api=1&query=${tracking.destination.latitude},${tracking.destination.longitude}`;
-    }
-    if (!url) {
-      return;
-    }
-    try {
-      await Linking.openURL(url);
-    } catch {
-      Alert.alert('Map Error', 'Maps app open nahi ho saka.');
-    }
+      ],
+    });
   };
 
   const formatDate = (date: string) => {
@@ -452,6 +482,17 @@ export default function OrdersScreen() {
     );
   };
 
+  const activeOrders = orders.filter((o) => !TERMINAL_STATUSES.includes(o.status));
+  const completedOrders = orders.filter((o) => o.status === 'Delivered');
+  const cancelledOrders = orders.filter((o) => CANCELLED_STATUSES.includes(o.status));
+
+  const filteredOrders =
+    orderFilter === 'completed'
+      ? completedOrders
+      : orderFilter === 'cancelled'
+        ? cancelledOrders
+        : activeOrders;
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
@@ -470,9 +511,39 @@ export default function OrdersScreen() {
         </Pressable>
       </View>
 
+      {!loading && !error && orders.length > 0 ? (
+        <View style={styles.filterBar}>
+          {(
+            [
+              { key: 'active', label: `Active (${activeOrders.length})` },
+              { key: 'completed', label: `Completed (${completedOrders.length})` },
+              { key: 'cancelled', label: `Cancelled (${cancelledOrders.length})` },
+            ] as const
+          ).map((tab) => {
+            const active = orderFilter === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                style={[styles.filterTab, active && styles.filterTabActive]}
+                onPress={() => setOrderFilter(tab.key)}
+              >
+                <Text
+                  style={[
+                    styles.filterTabText,
+                    active && styles.filterTabTextActive,
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color="#D63384" />
+          <ActivityIndicator size="large" color="#F97316" />
           <Text style={styles.muted}>Loading your orders...</Text>
         </View>
       ) : error ? (
@@ -513,6 +584,37 @@ export default function OrdersScreen() {
             <Text style={styles.buttonText}>Start Shopping</Text>
           </Pressable>
         </ScrollView>
+      ) : filteredOrders.length === 0 ? (
+        <ScrollView
+          contentContainerStyle={styles.center}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          }
+        >
+          <Text style={styles.emptyIcon}>📦</Text>
+          <Text style={styles.emptyTitle}>
+            {orderFilter === 'active'
+              ? 'No Active Orders'
+              : orderFilter === 'completed'
+                ? 'No Completed Orders'
+                : 'No Cancelled Orders'}
+          </Text>
+          <Text style={styles.muted}>
+            {orderFilter === 'active'
+              ? 'Your newly placed and in-progress orders will appear here.'
+              : orderFilter === 'completed'
+                ? 'Delivered orders will appear here.'
+                : 'Cancelled or failed orders will appear here.'}
+          </Text>
+          {orderFilter === 'active' ? (
+            <Pressable
+              style={styles.button}
+              onPress={() => router.replace('/' as any)}
+            >
+              <Text style={styles.buttonText}>Start Shopping</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
       ) : (
         <ScrollView
           contentContainerStyle={styles.list}
@@ -521,10 +623,10 @@ export default function OrdersScreen() {
           }
         >
           <Text style={styles.count}>
-            {orders.length} order{orders.length !== 1 ? 's' : ''} found
+            {filteredOrders.length} {orderFilter} order{filteredOrders.length !== 1 ? 's' : ''}
           </Text>
 
-          {orders.map((order) => {
+          {filteredOrders.map((order) => {
             const expanded = !!expandedOrders[order.id];
             const statusStyle = getStatusColor(order.status);
             const canCancel =
@@ -700,6 +802,19 @@ export default function OrdersScreen() {
                       </View>
                     ) : null}
 
+                    {Number(order.rider_tip ?? 0) > 0 ? (
+                      <View style={styles.totalRow}>
+                        <Text style={styles.totalLabel}>🙏 Rider Tip</Text>
+                        <Text style={styles.payment}>₹{order.rider_tip}</Text>
+                      </View>
+                    ) : null}
+
+                    {order.delivery_instructions ? (
+                      <Text style={styles.detailValue}>
+                        Instructions: {order.delivery_instructions}
+                      </Text>
+                    ) : null}
+
                     <View style={styles.totalRow}>
                       <Text style={styles.totalLabel}>Order Total</Text>
                       <Text style={styles.total}>₹{order.total_amount}</Text>
@@ -743,7 +858,7 @@ export default function OrdersScreen() {
           <ScrollView contentContainerStyle={styles.trackingModalBody}>
             {trackingLoading && !trackingData ? (
               <View style={styles.center}>
-                <ActivityIndicator size="large" color="#D63384" />
+                <ActivityIndicator size="large" color="#F97316" />
                 <Text style={styles.muted}>Fetching live delivery status...</Text>
               </View>
             ) : trackingError && !trackingData ? (
@@ -833,36 +948,52 @@ export default function OrdersScreen() {
                         ? ` • ${trackingData.driver.vehicle_number}`
                         : ''}
                     </Text>
+                    {trackingData.driver.phone && !trackingData.is_terminal ? (
+                      <Pressable
+                        style={styles.mapBtn}
+                        onPress={() => void Linking.openURL(`tel:${trackingData.driver!.phone}`)}
+                      >
+                        <Text style={styles.mapBtnText}>
+                          📞 Call Rider ({trackingData.driver.phone})
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : !trackingData.is_terminal ? (
+                  <View style={styles.liveCard}>
+                    <Text style={styles.sectionTitle}>🛵 Delivery Partner</Text>
+                    <Text style={styles.driverMeta}>
+                      Delivery Partner will be assigned once your order is packed.
+                    </Text>
                   </View>
                 ) : null}
 
-                {trackingData.driver_location || trackingData.destination ? (
+                {trackingData.tracking_active &&
+                trackingData.driver_location &&
+                trackingData.destination ? (
                   <View style={styles.liveCard}>
-                    <Text style={styles.sectionTitle}>📍 Live Coordinates</Text>
-                    {trackingData.driver_location ? (
-                      <Text style={styles.coordLine}>
-                        Driver GPS: {trackingData.driver_location.latitude.toFixed(5)},{' '}
-                        {trackingData.driver_location.longitude.toFixed(5)} (
-                        {trackingData.driver_location.age_seconds}s ago)
-                      </Text>
+                    <Text style={styles.sectionTitle}>📍 Live Rider Map</Text>
+                    <RiderTrackingMap
+                      driverLocation={trackingData.driver_location}
+                      destination={trackingData.destination}
+                      isStale={trackingData.is_stale}
+                      driverName={trackingData.driver?.name}
+                    />
+                    {trackingData.google_maps_directions_url ||
+                    trackingData.google_maps_search_url ? (
+                      <Pressable
+                        style={styles.mapBtn}
+                        onPress={() =>
+                          void Linking.openURL(
+                            trackingData.google_maps_directions_url ||
+                              trackingData.google_maps_search_url ||
+                              ''
+                          )
+                        }
+                      >
+                        <Text style={styles.mapBtnText}>🗺️ Open in Google Maps →</Text>
+                      </Pressable>
                     ) : null}
-                    {trackingData.destination ? (
-                      <Text style={styles.coordLine}>
-                        Destination: {trackingData.destination.city} -{' '}
-                        {trackingData.destination.pincode} (
-                        {trackingData.destination.latitude.toFixed(5)},{' '}
-                        {trackingData.destination.longitude.toFixed(5)})
-                      </Text>
-                    ) : null}
-
-                    <Pressable
-                      style={styles.mapBtn}
-                      onPress={() => void openRouteInMaps(trackingData)}
-                    >
-                      <Text style={styles.mapBtnText}>
-                        🗺️ Open Route in Google Maps
-                      </Text>
-                    </Pressable>
                   </View>
                 ) : null}
 
@@ -883,11 +1014,11 @@ export default function OrdersScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#FFF7FA',
+    backgroundColor: '#F8FAFC',
   },
   header: {
     flexDirection: 'row',
@@ -896,10 +1027,10 @@ const styles = StyleSheet.create({
     padding: 18,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F3DFE9',
+    borderBottomColor: '#E2E8F0',
   },
   back: {
-    color: '#D63384',
+    color: '#F97316',
     fontSize: 16,
     fontWeight: '700',
   },
@@ -915,16 +1046,45 @@ const styles = StyleSheet.create({
     color: '#29202A',
   },
   cartHeaderPill: {
-    backgroundColor: '#FDF2F8',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 999,
     paddingHorizontal: 11,
     paddingVertical: 6,
   },
   cartHeaderPillText: {
-    color: '#A51655',
+    color: '#0F2544',
     fontSize: 12.5,
+    fontWeight: '800',
+  },
+  filterBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  filterTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterTabActive: {
+    backgroundColor: '#0F2544',
+  },
+  filterTabText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  filterTabTextActive: {
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   center: {
@@ -949,7 +1109,7 @@ const styles = StyleSheet.create({
     color: '#29202A',
   },
   button: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
     paddingHorizontal: 25,
     paddingVertical: 14,
     borderRadius: 12,
@@ -964,7 +1124,7 @@ const styles = StyleSheet.create({
     padding: 15,
   },
   retryText: {
-    color: '#D63384',
+    color: '#F97316',
     fontWeight: '700',
   },
   list: {
@@ -1054,7 +1214,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   total: {
-    color: '#D63384',
+    color: '#F97316',
     fontSize: 18,
     fontWeight: '900',
   },
@@ -1107,13 +1267,13 @@ const styles = StyleSheet.create({
     minWidth: 120,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     paddingHorizontal: 13,
     paddingVertical: 11,
     borderRadius: 11,
   },
   detailsButtonText: {
-    color: '#D63384',
+    color: '#F97316',
     fontWeight: '800',
     fontSize: 13.5,
   },
@@ -1140,9 +1300,9 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   etaBox: {
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
     borderRadius: 12,
     padding: 12,
     marginBottom: 14,
@@ -1150,7 +1310,7 @@ const styles = StyleSheet.create({
   etaTime: {
     fontSize: 15,
     fontWeight: '900',
-    color: '#9D174D',
+    color: '#0F2544',
   },
   etaSub: {
     fontSize: 12.5,
@@ -1181,8 +1341,8 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   timelineCircleActive: {
-    borderColor: '#D63384',
-    backgroundColor: '#D63384',
+    borderColor: '#F97316',
+    backgroundColor: '#F97316',
   },
   timelineCircleCurrent: {
     borderWidth: 3,
@@ -1201,7 +1361,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#E7DDE2',
   },
   timelineLineActive: {
-    backgroundColor: '#D63384',
+    backgroundColor: '#F97316',
   },
   trackingTextContainer: {
     paddingLeft: 12,
@@ -1224,7 +1384,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   currentStatus: {
-    color: '#D63384',
+    color: '#F97316',
     fontSize: 11,
     marginTop: 3,
     fontWeight: '700',
@@ -1259,7 +1419,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#F3DFE9',
+    borderColor: '#E2E8F0',
   },
   liveTopRow: {
     flexDirection: 'row',
@@ -1307,16 +1467,16 @@ const styles = StyleSheet.create({
   },
   metricPill: {
     flex: 1,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF7ED',
     borderRadius: 12,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#FBCFE8',
+    borderColor: '#FED7AA',
   },
   metricLabel: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#9D174D',
+    color: '#0F2544',
     letterSpacing: 0.6,
   },
   metricValue: {

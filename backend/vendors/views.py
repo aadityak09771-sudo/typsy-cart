@@ -188,11 +188,16 @@ def vendor_dashboard_view(request):
 
 @vendor_required("can_view_products", "can_manage_inventory")
 def vendor_products_view(request):
+    from products.services.admin_search import normalize_admin_search_query, search_products_queryset
+
     vendor = request.vendor_profile
     status_filter = request.GET.get("approval_status", "").strip()
-    qs = Product.objects.filter(vendor=vendor).select_related("category_ref").order_by("-created_at")
+    q = normalize_admin_search_query(request.GET.get("q", ""))
+    qs = Product.objects.filter(vendor=vendor).select_related("category_ref", "subcategory_ref").order_by("-created_at")
     if status_filter in ("approved", "pending", "rejected"):
         qs = qs.filter(approval_status=status_filter)
+    if q:
+        qs = search_products_queryset(qs, q)
 
     paginator = Paginator(qs, 20)
     page_obj = paginator.get_page(request.GET.get("page"))
@@ -201,6 +206,7 @@ def vendor_products_view(request):
         "vendor": vendor,
         "page_obj": page_obj,
         "status_filter": status_filter,
+        "query": q,
     })
 
 

@@ -1,24 +1,62 @@
-import React, { useEffect, useState } from 'react';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Image as ExpoImage } from 'expo-image';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
+  Animated,
+  Easing,
+  FlatList,
   Image,
+  ImageSourcePropType,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
-import { CatalogProduct, Category, formatINR } from '@/services/catalog';
 import {
-  DayWiseOfferData,
-  HeroPromoCardData,
+  CatalogProduct,
+  Category,
+  formatINR,
+  optimizeThumbnailUrl,
+  resolveMediaUrl,
+} from '@/services/catalog';
+import {
   HomepageDealProduct,
   HomepagePayload,
   PromoBannerCardData,
-  TopCategoryTabData,
 } from '@/services/homepage';
+import { getCategoryVectorIcon } from '@/utils/category-icons';
+
+type FestiveThemeId = 'christmas' | 'diwali' | 'holi' | 'new_year';
+
+type FestiveThemeConfig = {
+  id: FestiveThemeId;
+  badgeLabel: string;
+  badgeIcon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+  badgeBg: string;
+  particleIcon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+  accentIcon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+  backgroundSource: ImageSourcePropType;
+  scrimColor: string;
+  primaryCtaBg: string;
+  secondaryCtaBg: string;
+};
+
+const ACTIVE_FESTIVE_THEME: FestiveThemeConfig = {
+  id: 'christmas',
+  badgeLabel: 'Christmas Special',
+  badgeIcon: 'pine-tree',
+  badgeBg: '#B91C1C',
+  particleIcon: 'snowflake',
+  accentIcon: 'gift-outline',
+  backgroundSource: require('@/assets/images/christmas-hero-bg.jpg'),
+  scrimColor: 'rgba(7, 23, 52, 0.28)',
+  primaryCtaBg: '#15803D',
+  secondaryCtaBg: '#DC2626',
+};
 
 type HomepageSectionsProps = {
   homepage: HomepagePayload | null;
@@ -31,6 +69,7 @@ type HomepageSectionsProps = {
   selectedCategorySlug: string;
   onSelectCategory: (slug: string) => void;
   onViewAllCategories: () => void;
+  onViewDeals?: () => void;
   onNavigateTarget: (targetUrl: string) => void;
   onOpenProduct: (productId: number, variantId?: number | null) => void;
   onQuickAddDeal: (deal: HomepageDealProduct) => void;
@@ -38,62 +77,14 @@ type HomepageSectionsProps = {
   isWishlisted: (productId: number) => boolean;
   wishlistTogglingIds: Record<number, boolean>;
   storeProducts: CatalogProduct[];
-  onOpenInfoRoute: (
+  getProductInCartQty?: (productId: number, variantId?: number | null) => number;
+  onChangeQuantity?: (productId: number, variantId: number | null, delta: number) => void;
+  cartLoaded?: boolean;
+  userName?: string | null;
+  onOpenInfoRoute?: (
     route: '/about' | '/contact' | '/faqs' | '/help' | '/track-order'
   ) => void;
 };
-
-const FEATURE_ICON_MAP: Record<string, string> = {
-  truck: '🚚',
-  bolt: '⚡',
-  badge: '🏷️',
-  tag: '🔖',
-  shield: '🛡️',
-  star: '⭐',
-};
-
-const PROMO_CARD_THEMES: Record<string, { bg: string; border: string }> = {
-  mint: { bg: '#ECFDF5', border: '#A7F3D0' },
-  pink: { bg: '#FDF2F8', border: '#FBCFE8' },
-  blue: { bg: '#EFF6FF', border: '#BFDBFE' },
-  amber: { bg: '#FEFCE8', border: '#FDE68A' },
-  orange: { bg: '#FFF7ED', border: '#FED7AA' },
-  lavender: { bg: '#FAF5FF', border: '#E9D5FF' },
-};
-
-const BADGE_TONES: Record<string, string> = {
-  green: '#16A34A',
-  pink: '#BE185D',
-  blue: '#2563EB',
-  orange: '#EA580C',
-  amber: '#D97706',
-};
-
-const DAYWISE_TAG_COLORS: Record<string, { bg: string; text: string }> = {
-  mon: { bg: '#DCFCE7', text: '#166534' },
-  tue: { bg: '#FEF9C3', text: '#854D0E' },
-  wed: { bg: '#F3E8FF', text: '#6B21A8' },
-  thu: { bg: '#FCE7F3', text: '#9D174D' },
-  fri: { bg: '#FFEDD5', text: '#9A3412' },
-  sat: { bg: '#E0F2FE', text: '#075985' },
-  sun: { bg: '#FFE4E6', text: '#9F1239' },
-};
-
-const SPOTLIGHT_THEMES: Record<string, { bg: string; border: string }> = {
-  lavender: { bg: '#FDF2F8', border: '#F3E8FF' },
-  amber: { bg: '#FFFBEB', border: '#FEF3C7' },
-  mint: { bg: '#ECFDF5', border: '#A7F3D0' },
-  sky: { bg: '#EFF6FF', border: '#BFDBFE' },
-};
-
-const EXPLORE_PANEL_THEMES: { bg: string; border: string }[] = [
-  { bg: '#FFF5F9', border: '#FBCFE8' },
-  { bg: '#FFFAF3', border: '#FED7AA' },
-  { bg: '#F3FCF6', border: '#BBF7D0' },
-  { bg: '#F2FAFF', border: '#BAE6FD' },
-  { bg: '#FBF7FF', border: '#E9D5FF' },
-  { bg: '#FEFDF2', border: '#FDE047' },
-];
 
 function computeCountdownLabel(
   timerMode: string,
@@ -121,1780 +112,1405 @@ function computeCountdownLabel(
   const hrs = Math.floor(diffSec / 3600);
   const mins = Math.floor((diffSec % 3600) / 60);
   const secs = diffSec % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(hrs)} : ${pad(mins)} : ${pad(secs)}`;
+  return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
 }
 
-export function HomepageSections({
+const ProductImageWithFallback = React.memo(function ProductImageWithFallback({
+  uri,
+  style,
+}: {
+  uri: string;
+  style: object;
+}) {
+  const [failedUri, setFailedUri] = useState('');
+  const thumbUri = optimizeThumbnailUrl(uri, 360);
+  if (!thumbUri || failedUri === thumbUri) {
+    return (
+      <Ionicons name="bag-handle-outline" size={26} color="#94A3B8" />
+    );
+  }
+  return (
+    <ExpoImage
+      source={{ uri: thumbUri }}
+      style={style}
+      contentFit="contain"
+      cachePolicy="memory-disk"
+      recyclingKey={thumbUri}
+      transition={120}
+      onError={() => setFailedUri(thumbUri)}
+    />
+  );
+});
+
+const DealCountdownPill = React.memo(function DealCountdownPill({
+  timerMode,
+  endDatetime,
+}: {
+  timerMode: string;
+  endDatetime: string | null;
+}) {
+  const [countdownLabel, setCountdownLabel] = useState(() =>
+    computeCountdownLabel(timerMode, endDatetime)
+  );
+
+  useEffect(() => {
+    const tick = () => {
+      setCountdownLabel(computeCountdownLabel(timerMode, endDatetime));
+    };
+    const refreshId = setTimeout(tick, 0);
+    const id = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(refreshId);
+      clearInterval(id);
+    };
+  }, [timerMode, endDatetime]);
+
+  return (
+    <View style={styles.timerPill}>
+      <Ionicons name="time-outline" size={12} color="#0F2544" />
+      <Text style={styles.timerText}>{countdownLabel}</Text>
+    </View>
+  );
+});
+
+function FestiveCtaButton({
+  label,
+  icon,
+  backgroundColor,
+  glowColor,
+  onPress,
+}: {
+  label: string;
+  icon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+  backgroundColor: string;
+  glowColor: string;
+  onPress: () => void;
+}) {
+  const [scaleAnim] = useState(() => new Animated.Value(1));
+  const [hovered, setHovered] = useState(false);
+
+  const handlePressIn = () => {
+    Animated.spring(scaleAnim, {
+      toValue: 0.95,
+      useNativeDriver: true,
+      speed: 40,
+      bounciness: 4,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    Animated.spring(scaleAnim, {
+      toValue: 1,
+      useNativeDriver: true,
+      speed: 32,
+      bounciness: 6,
+    }).start();
+  };
+
+  return (
+    <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        style={({ pressed }) => [
+          styles.ctaPillBtn,
+          {
+            backgroundColor,
+            shadowColor: glowColor,
+            shadowOpacity: pressed || hovered ? 0.65 : 0.42,
+            shadowRadius: pressed || hovered ? 12 : 8,
+            elevation: pressed || hovered ? 7 : 4,
+          },
+        ]}
+      >
+        <MaterialCommunityIcons name={icon} size={14} color="#FFFFFF" />
+        <Text style={styles.ctaBtnText}>{label}</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+export const HomepageSections = React.memo(function HomepageSections({
   homepage,
   homepageLoading,
   homepageError,
   onRetryHomepage,
   categories,
   categoriesLoading,
-  categoriesError,
   selectedCategorySlug,
   onSelectCategory,
   onViewAllCategories,
+  onViewDeals,
   onNavigateTarget,
   onOpenProduct,
   onQuickAddDeal,
   onToggleDealWishlist,
   isWishlisted,
   wishlistTogglingIds,
-  onOpenInfoRoute,
+  storeProducts,
+  getProductInCartQty = () => 0,
+  onChangeQuantity = () => undefined,
+  cartLoaded = true,
+  userName,
 }: HomepageSectionsProps) {
-  const [copiedCode, setCopiedCode] = useState(false);
-
-  const timerMode = homepage?.todays_deals?.timer_mode ?? 'daily_midnight';
-  const timerEndIso = homepage?.todays_deals?.end_datetime ?? null;
-  const [countdown, setCountdown] = useState(() =>
-    computeCountdownLabel(timerMode, timerEndIso)
-  );
+  const { width: screenWidth } = useWindowDimensions();
+  const [snowAnim] = useState(() => new Animated.Value(0));
+  const dealsScrollRef = useRef<FlatList<HomepageDealProduct> | null>(null);
+  const dealsOffsetRef = useRef(0);
+  const dealsPausedRef = useRef(false);
+  const dealsResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dealsContentWidthRef = useRef(0);
+  const dealsViewportWidthRef = useRef(screenWidth);
 
   useEffect(() => {
-    const immediate = setTimeout(() => {
-      setCountdown(computeCountdownLabel(timerMode, timerEndIso));
-    }, 0);
+    const loop = Animated.loop(
+      Animated.timing(snowAnim, {
+        toValue: 1,
+        duration: 4200,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [snowAnim]);
+
+  const snowDropA = snowAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-18, 250],
+  });
+  const snowDropB = snowAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-34, 260],
+  });
+  const snowOpacity = snowAnim.interpolate({
+    inputRange: [0, 0.12, 0.88, 1],
+    outputRange: [0, 0.9, 0.9, 0],
+  });
+
+  const dealsMeta = homepage?.todays_deals;
+  const dealItems =
+    dealsMeta && !dealsMeta.is_expired && Array.isArray(dealsMeta.items)
+      ? dealsMeta.items
+      : [];
+  const dealsList = Array.isArray(dealItems) ? dealItems.slice(0, 10) : [];
+  const dealCardWidth = Math.max(142, Math.min(162, Math.round(screenWidth * 0.4)));
+  const dealCardStep = dealCardWidth + 10;
+
+  useEffect(() => {
+    if (dealsList.length <= 1) {
+      return;
+    }
+
     const interval = setInterval(() => {
-      setCountdown(computeCountdownLabel(timerMode, timerEndIso));
-    }, 1000);
+      if (dealsPausedRef.current || !dealsScrollRef.current) {
+        return;
+      }
+      const maxOffset = Math.max(
+        0,
+        dealsContentWidthRef.current - dealsViewportWidthRef.current
+      );
+      if (maxOffset <= 8) {
+        return;
+      }
+      const nextOffset = dealsOffsetRef.current + dealCardStep;
+      const targetOffset = nextOffset > maxOffset + 6 ? 0 : nextOffset;
+      dealsOffsetRef.current = targetOffset;
+      dealsScrollRef.current.scrollToOffset({ offset: targetOffset, animated: true });
+    }, 2800);
+
     return () => {
-      clearTimeout(immediate);
       clearInterval(interval);
+      if (dealsResumeTimerRef.current) {
+        clearTimeout(dealsResumeTimerRef.current);
+      }
     };
-  }, [timerMode, timerEndIso]);
+  }, [dealsList.length, dealCardStep]);
 
-  const activeBanner =
-    homepage?.hero_banner?.mobile ?? homepage?.hero_banner?.desktop ?? null;
+  const pauseDealsAutoScroll = () => {
+    dealsPausedRef.current = true;
+    if (dealsResumeTimerRef.current) {
+      clearTimeout(dealsResumeTimerRef.current);
+      dealsResumeTimerRef.current = null;
+    }
+  };
 
-  const featureItems =
-    homepage?.hero_feature_items?.mobile?.length
-      ? homepage.hero_feature_items.mobile
-      : (homepage?.hero_feature_items?.desktop ?? []);
+  const scheduleDealsResume = () => {
+    if (dealsResumeTimerRef.current) {
+      clearTimeout(dealsResumeTimerRef.current);
+    }
+    dealsResumeTimerRef.current = setTimeout(() => {
+      dealsPausedRef.current = false;
+    }, 3400);
+  };
 
-  const heroPromoCards: HeroPromoCardData[] =
-    homepage?.hero_promo_cards?.mobile?.length
-      ? homepage.hero_promo_cards.mobile
-      : (homepage?.hero_promo_cards?.desktop ?? []);
+  if (homepageLoading && !homepage) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.skeletonWelcome} />
+        <View style={styles.skeletonCatGrid}>
+          {[0, 1, 2, 3].map((idx) => (
+            <View key={idx} style={styles.skeletonCatBox} />
+          ))}
+        </View>
+      </View>
+    );
+  }
 
-  const daywiseOffers: DayWiseOfferData[] = homepage?.daywise_offers ?? [];
-  const promoBanners: PromoBannerCardData[] = homepage?.promo_banner_cards ?? [];
-  const topCategoryTabs: TopCategoryTabData[] =
-    homepage?.top_categories_tabs ?? [];
-  const storeSetting = homepage?.store_setting ?? null;
-  const firstOrderOffer = homepage?.first_order_offer ?? null;
-  const todaysDeals = homepage?.todays_deals;
-  const showDeals =
-    Boolean(todaysDeals) &&
-    !todaysDeals?.is_expired &&
-    (todaysDeals?.items?.length ?? 0) > 0;
+  // Dedicated Admin-Controlled Mobile Welcome Card (NOT desktop website HeroBanner)
+  const welcomeCfg = homepage?.mobile_welcome_card ?? {
+    visible: true,
+    badge_text: "KANPUR'S HYPERLOCAL STORE",
+    title: 'Welcome to TipsyCart',
+    subtitle: 'Everything you need delivered with ease.',
+    cta_text: 'Shop Now',
+    cta_link: '/categories/',
+    image_url: '',
+    bg_color: '#0F2544',
+    accent_color: '#F59E0B',
+  };
 
-  const renderHomepageProductCard = (deal: HomepageDealProduct) => {
+  const promoBannerCards: PromoBannerCardData[] = homepage?.promo_banner_cards ?? [];
+  const topCategoryTabs = homepage?.top_categories_tabs ?? [];
+  const exploreTopCategories = categories.slice(0, 6);
+
+  const sectionConfig = homepage?.mobile_sections ?? {
+    order: [
+      'welcome',
+      'shop_by_category',
+      'todays_deals',
+      'promo_cards',
+      'explore_categories',
+      'category_sections',
+    ],
+    visibility: {
+      welcome: welcomeCfg.visible,
+      shop_by_category: true,
+      todays_deals: true,
+      promo_cards: true,
+      explore_categories: true,
+      category_sections: true,
+    },
+  };
+
+  const renderHorizontalProductCard = (deal: HomepageDealProduct) => {
     const wishlisted = isWishlisted(deal.id);
-    const busyWishlist = Boolean(wishlistTogglingIds[deal.id]);
-    const variantIdNum =
-      typeof deal.selected_variant_id === 'number'
-        ? deal.selected_variant_id
-        : null;
+    const busy = Boolean(wishlistTogglingIds[deal.id]);
+    const matchedStoreProd = storeProducts.find((p) => p.id === deal.id);
+    const maxStock = matchedStoreProd ? matchedStoreProd.stock : 99;
+    const inStock = matchedStoreProd
+      ? matchedStoreProd.is_available && matchedStoreProd.stock > 0
+      : true;
+    const qtyInCart = getProductInCartQty(deal.id, null);
+    const imgUri = resolveMediaUrl(deal.image_url || matchedStoreProd?.image_url);
+    const priceNum = Number(deal.price_raw || deal.price || 0);
+    const origNum = Number(deal.original_price_raw || deal.original_price || 0);
 
     return (
       <Pressable
         key={deal.id}
-        style={styles.dealCard}
-        onPress={() => onOpenProduct(deal.id, variantIdNum)}
+        style={[styles.dealCard, { width: dealCardWidth }]}
+        onPress={() => onOpenProduct(deal.id)}
       >
-        <View style={styles.dealImgBox}>
-          {deal.image_url ? (
-            <Image
-              source={{ uri: deal.image_url }}
-              style={styles.dealImg}
-              resizeMode="contain"
-            />
-          ) : (
-            <Text style={styles.dealEmoji}>🛍️</Text>
-          )}
-
-          {deal.has_discount && deal.discount_percentage > 0 ? (
+        <View style={styles.dealImageWrap}>
+          <ProductImageWithFallback uri={imgUri} style={styles.dealImage} />
+          {deal.discount_percentage > 0 ? (
             <View style={styles.dealDiscountBadge}>
               <Text style={styles.dealDiscountText}>
-                {Math.round(deal.discount_percentage)}% OFF
+                {deal.discount_percentage}% OFF
               </Text>
             </View>
           ) : null}
-
           <Pressable
-            style={[
-              styles.dealWishlistBtn,
-              wishlisted && styles.dealWishlistBtnActive,
-            ]}
-            disabled={busyWishlist}
-            hitSlop={8}
-            onPress={(e) => {
-              e.stopPropagation();
-              onToggleDealWishlist(deal);
-            }}
+            style={styles.dealWishlistBtn}
+            disabled={busy}
+            onPress={() => onToggleDealWishlist(deal)}
+            hitSlop={6}
           >
-            <Text
-              style={[
-                styles.dealWishlistIcon,
-                wishlisted && styles.dealWishlistIconActive,
-              ]}
-            >
-              {wishlisted ? '♥' : '♡'}
-            </Text>
+            <Ionicons
+              name={wishlisted ? 'heart' : 'heart-outline'}
+              size={15}
+              color={wishlisted ? '#EF4444' : '#475569'}
+            />
           </Pressable>
         </View>
 
-        <View style={styles.dealBody}>
-          {deal.brand ? (
-            <Text style={styles.dealBrand} numberOfLines={1}>
-              {deal.brand}
-            </Text>
+        <Text style={styles.dealName} numberOfLines={2}>
+          {deal.name}
+        </Text>
+
+        <View style={styles.dealPriceRow}>
+          <Text style={styles.dealPrice}>{formatINR(priceNum)}</Text>
+          {deal.discount_percentage > 0 && origNum > priceNum ? (
+            <Text style={styles.dealOrigPrice}>{formatINR(origNum)}</Text>
           ) : null}
-          <Text style={styles.dealName} numberOfLines={2}>
-            {deal.name}
-          </Text>
-          {deal.pack_size ? (
-            <View style={styles.dealUnitPill}>
-              <Text style={styles.dealUnit} numberOfLines={1}>
-                {deal.pack_size}
-              </Text>
-            </View>
-          ) : null}
-
-          {deal.is_variable && deal.colours.length > 0 ? (
-            <View style={styles.swatchRow}>
-              {deal.colours.slice(0, 6).map((c) => (
-                <View
-                  key={c.id}
-                  style={[
-                    styles.swatchDot,
-                    { backgroundColor: c.color_code || '#000000' },
-                  ]}
-                />
-              ))}
-              {deal.extra_colours_count > 0 || deal.colours.length > 6 ? (
-                <Text style={styles.swatchMore}>
-                  +{deal.extra_colours_count || deal.colours.length - 6}
-                </Text>
-              ) : null}
-            </View>
-          ) : null}
-
-          <View
-            style={[
-              styles.stockBadge,
-              deal.in_stock ? styles.stockBadgeIn : styles.stockBadgeOut,
-            ]}
-          >
-            <Text
-              style={[
-                styles.stockBadgeText,
-                deal.in_stock
-                  ? styles.stockBadgeTextIn
-                  : styles.stockBadgeTextOut,
-              ]}
-            >
-              {deal.in_stock ? 'IN STOCK' : 'OUT OF STOCK'}
-            </Text>
-          </View>
-
-          <View style={styles.dealPriceRow}>
-            <Text style={styles.dealPrice}>
-              {deal.has_price_range
-                ? `₹${deal.min_price}–₹${deal.max_price}`
-                : `₹${deal.price}`}
-            </Text>
-            {deal.has_discount ? (
-              <Text style={styles.dealOrigPrice}>₹{deal.original_price}</Text>
-            ) : null}
-          </View>
-
-          <Pressable
-            style={[
-              styles.dealAddBtn,
-              !deal.in_stock && styles.dealAddBtnDisabled,
-            ]}
-            disabled={!deal.in_stock}
-            onPress={(e) => {
-              e.stopPropagation();
-              if (deal.is_variable) {
-                onOpenProduct(deal.id, variantIdNum);
-              } else {
-                onQuickAddDeal(deal);
-              }
-            }}
-          >
-            <Text style={styles.dealAddText}>
-              {!deal.in_stock
-                ? 'Out of Stock'
-                : deal.is_variable
-                  ? 'Select Options'
-                  : 'Add to Cart 🛒'}
-            </Text>
-          </Pressable>
         </View>
+
+        {!inStock ? (
+          <View style={styles.outStockBadge}>
+            <Text style={styles.outStockText}>OUT OF STOCK</Text>
+          </View>
+        ) : deal.is_variable ? (
+          <Pressable
+            style={styles.cardActionBtnOrange}
+            onPress={() => onOpenProduct(deal.id)}
+          >
+            <Text style={styles.cardActionBtnText}>Select Options</Text>
+          </Pressable>
+        ) : qtyInCart > 0 ? (
+          <View style={styles.stepperRow}>
+            <Pressable
+              style={styles.stepperBtn}
+              disabled={!cartLoaded}
+              onPress={() => onChangeQuantity(deal.id, null, -1)}
+              hitSlop={4}
+            >
+              <Ionicons name="remove" size={14} color="#FFFFFF" />
+            </Pressable>
+            <Text style={styles.stepperQtyText}>{qtyInCart}</Text>
+            <Pressable
+              style={[
+                styles.stepperBtn,
+                (!cartLoaded || qtyInCart >= maxStock) && styles.dealAddBtnDisabled,
+              ]}
+              disabled={!cartLoaded || qtyInCart >= maxStock}
+              onPress={() => onChangeQuantity(deal.id, null, 1)}
+              hitSlop={4}
+            >
+              <Ionicons name="add" size={14} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            style={[styles.cardActionBtnNavy, !cartLoaded && styles.dealAddBtnDisabled]}
+            disabled={!cartLoaded}
+            onPress={() => onQuickAddDeal(deal)}
+          >
+            <Text style={styles.cardActionBtnText}>Add to Cart</Text>
+          </Pressable>
+        )}
       </Pressable>
     );
   };
 
-  const handleFirstOrderCodePress = (code: string) => {
-    setCopiedCode(true);
-    Alert.alert(
-      `Welcome Code: ${code}`,
-      `Checkout mein "${code}" apply karke apna first-order discount paayein.`
-    );
-    setTimeout(() => setCopiedCode(false), 3000);
-  };
+  const renderSection = (key: string) => {
+    if (sectionConfig.visibility[key] === false) {
+      return null;
+    }
 
-  return (
-    <View style={styles.container}>
-      {/* Store Announcement & Operating Status from StoreSetting */}
-      {storeSetting && (storeSetting.announcement_text || !storeSetting.is_store_open) ? (
+    if (key === 'welcome') {
+      if (!welcomeCfg.visible) return null;
+      const firstName =
+        userName?.trim().split(/\s+/)[0] || 'Shopper';
+      const isCompactScreen = screenWidth < 360;
+      const naturalImageHeight = Math.round(screenWidth * 0.5);
+      const theme = ACTIVE_FESTIVE_THEME;
+
+      return (
         <View
+          key="welcome"
           style={[
-            styles.announcementBar,
-            !storeSetting.is_store_open && styles.announcementBarClosed,
+            styles.welcomeCard,
+            { width: screenWidth, minHeight: naturalImageHeight },
           ]}
         >
-          <Text style={styles.announcementText} numberOfLines={2}>
-            {storeSetting.is_store_open
-              ? storeSetting.announcement_text
-              : `Store abhi closed hai${storeSetting.operating_hours ? ` • Hours: ${storeSetting.operating_hours}` : ''}`}
-          </Text>
-          {storeSetting.free_delivery_threshold ? (
-            <Text style={styles.deliveryMetaText}>
-              Free delivery above {formatINR(Number(storeSetting.free_delivery_threshold))}
-              {storeSetting.operating_hours ? ` • ${storeSetting.operating_hours}` : ''}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
+          <Image
+            source={theme.backgroundSource}
+            style={[
+              styles.welcomeBgImage,
+              { width: screenWidth, height: naturalImageHeight },
+            ]}
+            resizeMode="contain"
+          />
+          <View
+            style={[styles.welcomeScrim, { backgroundColor: theme.scrimColor }]}
+            pointerEvents="none"
+          />
 
-      {/* Loading / Error State for /api/homepage/ */}
-      {homepageLoading && !homepage ? (
-        <View style={styles.homepageStateCard}>
-          <ActivityIndicator size="small" color="#BE185D" />
-          <Text style={styles.homepageStateText}>
-            Loading store highlights & offers...
-          </Text>
-        </View>
-      ) : null}
-
-      {!homepageLoading && homepageError && !homepage ? (
-        <View style={styles.homepageErrorCard}>
-          <View style={styles.homepageErrorCopy}>
-            <Text style={styles.homepageErrorTitle}>
-              Homepage highlights unavailable
-            </Text>
-            <Text style={styles.homepageErrorSub}>{homepageError}</Text>
-          </View>
-          <Pressable style={styles.retryPillBtn} onPress={onRetryHomepage}>
-            <Text style={styles.retryPillText}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* 1. Dynamic HeroBanner (shown cleanly when mobile promo cards are absent) */}
-      {activeBanner && heroPromoCards.length === 0 ? (
-        <View style={styles.heroCard}>
-          <View style={styles.heroCopyCol}>
-            {activeBanner.badge_text ? (
-              <View style={styles.heroBadgePill}>
-                <Text style={styles.heroBadgeText}>{activeBanner.badge_text}</Text>
-              </View>
-            ) : null}
-
-            <Text style={styles.heroTitle}>
-              {activeBanner.title_before}
-              {activeBanner.title_highlight ? (
-                <Text style={styles.heroTitleHighlight}>
-                  {activeBanner.title_highlight}
-                </Text>
-              ) : null}
-              {activeBanner.title_after}
-            </Text>
-
-            {activeBanner.subtitle ? (
-              <Text style={styles.heroSubtitle}>{activeBanner.subtitle}</Text>
-            ) : null}
-
-            {activeBanner.button_text ? (
-              <Pressable
-                style={styles.heroCtaBtn}
-                onPress={() => onNavigateTarget(activeBanner.button_link || '/categories/')}
-              >
-                <Text style={styles.heroCtaText}>
-                  {activeBanner.button_text} →
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-
-          {activeBanner.image_url ? (
-            <Image
-              source={{ uri: activeBanner.image_url }}
-              style={styles.heroImage}
-              resizeMode="contain"
-            />
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* 2. Dynamic HeroFeatureItem Strip */}
-      {featureItems.length > 0 ? (
-        <View style={styles.featureStrip}>
-          {featureItems.slice(0, 4).map((item, idx) => (
-            <Pressable
-              key={item.id || idx}
-              style={[
-                styles.featureCell,
-                idx < Math.min(featureItems.length, 4) - 1 && styles.featureCellDivider,
-              ]}
-              onPress={() => {
-                if (item.target_url) {
-                  onNavigateTarget(item.target_url);
-                }
-              }}
-            >
-              <View style={styles.featureIconWrap}>
-                {item.image_url ? (
-                  <Image
-                    source={{ uri: item.image_url }}
-                    style={styles.featureIconImg}
-                    resizeMode="contain"
-                  />
-                ) : (
-                  <Text style={styles.featureIconGlyph}>
-                    {FEATURE_ICON_MAP[item.icon_key] ?? '✨'}
-                  </Text>
-                )}
-              </View>
-              <Text style={styles.featureTitle} numberOfLines={2}>
-                {item.title}
-              </Text>
-              {item.subtitle ? (
-                <Text style={styles.featureSub} numberOfLines={1}>
-                  {item.subtitle}
-                </Text>
-              ) : null}
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
-      {/* 3. Dynamic HeroPromoCard Stacked Mobile Cards */}
-      {heroPromoCards.length > 0 ? (
-        <View style={styles.promoStripList}>
-          {heroPromoCards.map((card) => {
-            const themeStyle =
-              PROMO_CARD_THEMES[card.theme] ?? PROMO_CARD_THEMES.pink;
-            const badgeBg = BADGE_TONES[card.badge_tone] ?? BADGE_TONES.pink;
-            const mediaUri = card.mobile_image_url || card.image_url;
-
-            return (
-              <Pressable
-                key={card.id}
+          {/* Continuous Snowfall above background, behind interactive content */}
+          <View style={styles.snowLayer} pointerEvents="none">
+            {[
+              { left: '7%', size: 13, color: '#FFFFFF', drop: snowDropA },
+              { left: '22%', size: 10, color: '#E0F2FE', drop: snowDropB },
+              { left: '39%', size: 14, color: '#FFFFFF', drop: snowDropA },
+              { left: '56%', size: 11, color: '#E0F2FE', drop: snowDropB },
+              { left: '74%', size: 13, color: '#FFFFFF', drop: snowDropA },
+              { left: '89%', size: 10, color: '#E0F2FE', drop: snowDropB },
+            ].map((flake, idx) => (
+              <Animated.View
+                key={idx}
                 style={[
-                  styles.mobilePromoCard,
+                  styles.snowflakeAbs,
                   {
-                    backgroundColor: themeStyle.bg,
-                    borderColor: themeStyle.border,
+                    left: flake.left as `${number}%`,
+                    opacity: snowOpacity,
+                    transform: [{ translateY: flake.drop }],
                   },
                 ]}
-                onPress={() => onNavigateTarget(card.target_url)}
               >
-                <View style={styles.mobilePromoCopy}>
-                  {card.badge_text ? (
-                    <View
-                      style={[styles.mobilePromoBadge, { backgroundColor: badgeBg }]}
-                    >
-                      <Text style={styles.mobilePromoBadgeText} numberOfLines={1}>
-                        {card.badge_text}
-                      </Text>
-                    </View>
-                  ) : null}
-                  <Text style={styles.mobilePromoTitle} numberOfLines={2}>
-                    {card.title}
-                  </Text>
-                  {card.short_description ? (
-                    <Text style={styles.mobilePromoSub} numberOfLines={2}>
-                      {card.short_description}
-                    </Text>
-                  ) : null}
-                </View>
-
-                <View style={styles.mobilePromoRight}>
-                  {mediaUri ? (
-                    <View style={styles.mobilePromoMedia}>
-                      <Image
-                        source={{ uri: mediaUri }}
-                        style={styles.mobilePromoImg}
-                        resizeMode="contain"
-                      />
-                    </View>
-                  ) : null}
-                  <View style={styles.mobilePromoArrowCircle}>
-                    <Text style={styles.mobilePromoArrowText}>
-                      {card.cta_text || '→'}
-                    </Text>
-                  </View>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-
-      {/* 4. All Categories 4-Column Visual Grid (matching Website Mobile All Categories) */}
-      <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionTitleAccentWrap}>
-            <View style={styles.sectionAccentBar} />
-            <Text style={styles.sectionHeadingText}>All Categories</Text>
+                <MaterialCommunityIcons
+                  name={theme.particleIcon}
+                  size={flake.size}
+                  color={flake.color}
+                />
+              </Animated.View>
+            ))}
           </View>
-          {categoriesLoading ? (
-            <ActivityIndicator size="small" color="#BE185D" />
-          ) : (
-            <Pressable onPress={onViewAllCategories}>
-              <Text style={styles.viewAllLink}>View All →</Text>
-            </Pressable>
-          )}
-        </View>
 
-        {categoriesError && categories.length === 0 ? (
-          <Text style={styles.emptyNoticeText}>{categoriesError}</Text>
-        ) : categories.length > 0 ? (
-          <View style={styles.catVisualGrid}>
-            {categories.map((cat) => {
-              const active =
-                selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase();
-              return (
-                <Pressable
-                  key={cat.id}
-                  style={[
-                    styles.catVisualCard,
-                    active && styles.catVisualCardActive,
-                  ]}
-                  onPress={() => onSelectCategory(active ? 'all' : cat.slug)}
-                >
-                  <View style={styles.catVisualImgBox}>
-                    {cat.image_url ? (
-                      <Image
-                        source={{ uri: cat.image_url }}
-                        style={styles.catVisualImg}
-                        resizeMode="contain"
-                      />
-                    ) : (
-                      <Text style={styles.catVisualEmoji}>🛍️</Text>
-                    )}
-                  </View>
-                  <Text
-                    style={[
-                      styles.catVisualName,
-                      active && styles.catVisualNameActive,
-                    ]}
-                    numberOfLines={2}
-                  >
-                    {cat.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
-      </View>
-
-      {/* 5. TipsyCart Offers & Deals (First-Order Coupon + DayWiseOffer Schedule) */}
-      {(firstOrderOffer || daywiseOffers.length > 0) ? (
-        <View style={styles.offersOuterCard}>
-          <View style={styles.offersHeaderRow}>
-            <View style={styles.offersTitleWrap}>
-              <View style={styles.offersGiftIcon}>
-                <Text style={styles.offersGiftEmoji}>🎁</Text>
+          <View style={styles.welcomeForeground}>
+            <View style={styles.welcomeTopRow}>
+              <View
+                style={[styles.festiveBadgePill, { backgroundColor: theme.badgeBg }]}
+              >
+                <MaterialCommunityIcons
+                  name={theme.badgeIcon}
+                  size={12}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.festiveBadgeText} numberOfLines={1}>
+                  {theme.badgeLabel}
+                </Text>
               </View>
-              <Text style={styles.offersHeadingText}>
-                <Text style={styles.offersHeadingBrand}>TipsyCart </Text>
-                Offers & Deals
+
+              <View style={styles.festiveIconsRow}>
+                <MaterialCommunityIcons
+                  name={theme.accentIcon}
+                  size={13}
+                  color="#FFFFFF"
+                />
+                <MaterialCommunityIcons
+                  name={theme.particleIcon}
+                  size={12}
+                  color="#E0F2FE"
+                />
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.welcomeContentArea,
+                { maxWidth: isCompactScreen ? '72%' : '62%' },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.welcomeMainHeading,
+                  isCompactScreen && styles.welcomeMainHeadingCompact,
+                ]}
+                numberOfLines={1}
+              >
+                Welcome Back, {firstName}!
+              </Text>
+
+              <Text
+                style={[
+                  styles.welcomeSubHeadingGreen,
+                  isCompactScreen && styles.welcomeSubHeadingGreenCompact,
+                ]}
+                numberOfLines={1}
+              >
+                Your Favourite Shopping Destination
+              </Text>
+
+              <Text
+                style={[
+                  styles.welcomeTagline,
+                  isCompactScreen && styles.welcomeTaglineCompact,
+                ]}
+                numberOfLines={2}
+              >
+                Explore groceries, fresh fruits, beauty essentials and amazing deals — all in one place!
               </Text>
             </View>
-            <Pressable onPress={() => onNavigateTarget('/shop/?sort=discount')}>
-              <Text style={styles.viewAllLink}>View All Offers →</Text>
-            </Pressable>
+
+            <View style={styles.welcomeBtnRow}>
+              <FestiveCtaButton
+                label="Explore Categories"
+                icon="view-grid-outline"
+                backgroundColor={theme.primaryCtaBg}
+                glowColor="#22C55E"
+                onPress={onViewAllCategories}
+              />
+
+              <FestiveCtaButton
+                label="Grab the Deal"
+                icon="fire"
+                backgroundColor={theme.secondaryCtaBg}
+                glowColor="#EF4444"
+                onPress={() => {
+                  if (onViewDeals) {
+                    onViewDeals();
+                  } else {
+                    onNavigateTarget('/deals/');
+                  }
+                }}
+              />
+            </View>
           </View>
-
-          {firstOrderOffer ? (
-            <View style={styles.welcomeOfferCard}>
-              <View style={styles.welcomeGiftCircle}>
-                <Text style={styles.welcomeGiftEmoji}>🎀</Text>
-              </View>
-              <View style={styles.welcomeOfferCopy}>
-                <Text style={styles.welcomeEyebrow}>NEW HERE?</Text>
-                <Text style={styles.welcomeTitle}>
-                  Get{' '}
-                  <Text style={styles.welcomeAmount}>
-                    {firstOrderOffer.discount_type === 'percentage'
-                      ? `${firstOrderOffer.discount_amount}% OFF`
-                      : `₹${firstOrderOffer.discount_amount} OFF`}
-                  </Text>{' '}
-                  on Your First Order
-                </Text>
-
-                <Pressable
-                  style={[
-                    styles.offerCodeBtn,
-                    copiedCode && styles.offerCodeBtnCopied,
-                  ]}
-                  onPress={() => handleFirstOrderCodePress(firstOrderOffer.code)}
-                >
-                  <Text style={styles.offerCodePrefix}>Use Code:</Text>
-                  <Text style={styles.offerCodeValue}>{firstOrderOffer.code}</Text>
-                </Pressable>
-
-                <Text style={styles.welcomeTerms}>
-                  Minimum Order: ₹{firstOrderOffer.min_order_amount} • Only for New Customers • COD
-                </Text>
-              </View>
-            </View>
-          ) : null}
-
-          {daywiseOffers.length > 0 ? (
-            <View style={styles.daywisePanel}>
-              <View style={styles.daywisePill}>
-                <Text style={styles.daywisePillText}>
-                  📅 Day-Wise Special Offers
-                </Text>
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.daywiseRail}
-              >
-                {daywiseOffers.map((offer) => {
-                  const tagColors =
-                    DAYWISE_TAG_COLORS[offer.theme_key] ?? DAYWISE_TAG_COLORS.mon;
-                  return (
-                    <Pressable
-                      key={offer.id}
-                      style={[
-                        styles.daywiseCard,
-                        offer.is_today && styles.daywiseCardToday,
-                      ]}
-                      onPress={() => onNavigateTarget(offer.target_url)}
-                    >
-                      <View
-                        style={[
-                          styles.daywiseDayTag,
-                          { backgroundColor: tagColors.bg },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.daywiseDayText,
-                            { color: tagColors.text },
-                          ]}
-                        >
-                          {offer.short_day}
-                        </Text>
-                        {offer.is_today ? (
-                          <View style={styles.daywiseTodayPill}>
-                            <Text style={styles.daywiseTodayText}>TODAY</Text>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      <View style={styles.daywiseTextBody}>
-                        <Text style={styles.daywiseTitle} numberOfLines={2}>
-                          {offer.title}
-                        </Text>
-                        {offer.subtitle ? (
-                          <Text style={styles.daywiseSub} numberOfLines={2}>
-                            {offer.subtitle}
-                          </Text>
-                        ) : null}
-                        {offer.badge_text ? (
-                          <View style={styles.daywiseBadgePill}>
-                            <Text style={styles.daywiseBadgeText} numberOfLines={1}>
-                              {offer.badge_text}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      {offer.image_url ? (
-                        <View style={styles.daywiseThumbBox}>
-                          <Image
-                            source={{ uri: offer.image_url }}
-                            style={styles.daywiseThumbImg}
-                            resizeMode="contain"
-                          />
-                        </View>
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          ) : null}
         </View>
-      ) : null}
+      );
+    }
 
-      {/* 6. Dynamic Today's Deals Carousel */}
-      {showDeals && todaysDeals ? (
-        <View style={styles.sectionBlock}>
-          <View style={styles.dealsHeaderRow}>
-            <View style={styles.dealsTitleWrap}>
-              <Text style={styles.sectionHeadingText}>
-                ⚡ {todaysDeals.title || "Today's Deals"}
-              </Text>
-              <View style={styles.countdownBadge}>
-                <Text style={styles.countdownText}>Ends in {countdown}</Text>
-              </View>
+    if (key === 'shop_by_category') {
+      if (categories.length === 0) {
+        return categoriesLoading ? (
+          <View key="shop_by_category" style={styles.skeletonCatGrid}>
+            {[0, 1, 2, 3].map((idx) => (
+              <View key={idx} style={styles.skeletonCatBox} />
+            ))}
+          </View>
+        ) : null;
+      }
+      return (
+        <View key="shop_by_category" style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWrap}>
+              <Ionicons name="grid" size={15} color="#0F2544" />
+              <Text style={styles.sectionTitle}>Shop by Category</Text>
             </View>
-            <Pressable onPress={() => onNavigateTarget('/shop/?sort=discount')}>
-              <Text style={styles.viewAllLink}>View All →</Text>
+            <Pressable
+              style={styles.viewAllBtn}
+              onPress={onViewAllCategories}
+              hitSlop={6}
+            >
+              <Text style={styles.viewAllText}>View All</Text>
+              <Ionicons name="chevron-forward" size={14} color="#F97316" />
             </Pressable>
           </View>
 
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.dealsRail}
+            contentContainerStyle={styles.shopCatScroll}
           >
-            {todaysDeals.items.map(renderHomepageProductCard)}
+            {categories.map((cat) => {
+              const isSelected =
+                selectedCategorySlug.toLowerCase() === cat.slug.toLowerCase();
+              const iconName = getCategoryVectorIcon(cat.slug || cat.name);
+              const catImg = optimizeThumbnailUrl(cat.image_url, 200);
+              return (
+                <Pressable
+                  key={cat.id}
+                  style={[
+                    styles.shopCatCard,
+                    isSelected && styles.shopCatCardSelected,
+                  ]}
+                  onPress={() => onSelectCategory(cat.slug)}
+                >
+                  <View style={styles.shopCatImgWrap}>
+                    {catImg ? (
+                      <ExpoImage
+                        source={{ uri: catImg }}
+                        style={styles.catImage}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        recyclingKey={catImg}
+                        transition={120}
+                      />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name={iconName}
+                        size={26}
+                        color="#0F2544"
+                      />
+                    )}
+                  </View>
+                  <Text style={styles.shopCatName} numberOfLines={2}>
+                    {cat.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </ScrollView>
         </View>
-      ) : null}
+      );
+    }
 
-      {/* 7. Dynamic PromoBannerCard Spotlights */}
-      {promoBanners.length > 0 ? (
-        <View style={styles.spotlightsList}>
-          {promoBanners.map((card) => {
-            const themeStyle =
-              SPOTLIGHT_THEMES[card.theme] ?? SPOTLIGHT_THEMES.lavender;
-            return (
-              <Pressable
-                key={card.id}
-                style={[
-                  styles.spotlightCard,
-                  {
-                    backgroundColor: themeStyle.bg,
-                    borderColor: themeStyle.border,
-                  },
-                ]}
-                onPress={() => onNavigateTarget(card.target_url)}
-              >
-                <View style={styles.spotlightCopy}>
+    if (key === 'todays_deals') {
+      if (dealsList.length === 0) return null;
+      return (
+        <View key="todays_deals" style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWrap}>
+              <Ionicons name="flash" size={15} color="#F97316" />
+              <Text style={styles.sectionTitle}>
+                {dealsMeta?.title || "Today's Deals"}
+              </Text>
+            </View>
+            <DealCountdownPill
+              timerMode={dealsMeta?.timer_mode ?? 'daily_midnight'}
+              endDatetime={dealsMeta?.end_datetime ?? null}
+            />
+          </View>
+
+          <FlatList
+            ref={dealsScrollRef}
+            horizontal
+            data={dealsList}
+            keyExtractor={(deal) => String(deal.id)}
+            renderItem={({ item: deal }) => renderHorizontalProductCard(deal)}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.dealsScrollContent}
+            initialNumToRender={4}
+            maxToRenderPerBatch={4}
+            windowSize={3}
+            removeClippedSubviews={Platform.OS === 'android'}
+            scrollEventThrottle={32}
+            onLayout={(e) => {
+              dealsViewportWidthRef.current = e.nativeEvent.layout.width;
+            }}
+            onContentSizeChange={(w) => {
+              dealsContentWidthRef.current = w;
+            }}
+            onScroll={(e) => {
+              dealsOffsetRef.current = e.nativeEvent.contentOffset.x;
+            }}
+            onScrollBeginDrag={pauseDealsAutoScroll}
+            onScrollEndDrag={scheduleDealsResume}
+            onMomentumScrollEnd={scheduleDealsResume}
+          />
+        </View>
+      );
+    }
+
+    if (key === 'promo_cards') {
+      if (promoBannerCards.length === 0) return null;
+      return (
+        <View key="promo_cards" style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWrap}>
+              <Ionicons name="sparkles" size={15} color="#F97316" />
+              <Text style={styles.sectionTitle}>Featured Highlights</Text>
+            </View>
+          </View>
+
+          <View style={styles.promoGrid}>
+            {promoBannerCards.map((card) => {
+              const cardImg = optimizeThumbnailUrl(card.image_url, 480);
+              const isCool = card.theme === 'sky' || card.theme === 'mint';
+              return (
+                <Pressable
+                  key={card.id}
+                  style={[
+                    styles.spotlightCard,
+                    isCool ? styles.spotlightCool : styles.spotlightWarm,
+                  ]}
+                  onPress={() => onNavigateTarget(card.target_url)}
+                >
                   {card.badge_text ? (
                     <View style={styles.spotlightBadge}>
-                      <Text style={styles.spotlightBadgeText}>
+                      <Text style={styles.spotlightBadgeText} numberOfLines={1}>
                         {card.badge_text}
                       </Text>
                     </View>
                   ) : null}
-                  <Text style={styles.spotlightTitle}>{card.title}</Text>
+
+                  <Text style={styles.spotlightTitle} numberOfLines={2}>
+                    {card.title}
+                  </Text>
                   {card.subtitle ? (
-                    <Text style={styles.spotlightSub}>{card.subtitle}</Text>
-                  ) : null}
-                  <View style={styles.spotlightBtn}>
-                    <Text style={styles.spotlightBtnText}>
-                      {card.button_text || 'Shop Now →'}
+                    <Text style={styles.spotlightSubtitle} numberOfLines={3}>
+                      {card.subtitle}
                     </Text>
+                  ) : null}
+
+                  <View style={styles.spotlightImageCenter}>
+                    {cardImg ? (
+                      <ExpoImage
+                        source={{ uri: cardImg }}
+                        style={styles.spotlightImage}
+                        contentFit="contain"
+                        cachePolicy="memory-disk"
+                        recyclingKey={cardImg}
+                        transition={120}
+                      />
+                    ) : (
+                      <Ionicons name="sparkles" size={32} color="#F97316" />
+                    )}
                   </View>
-                </View>
 
-                {card.image_url ? (
-                  <Image
-                    source={{ uri: card.image_url }}
-                    style={styles.spotlightImg}
-                    resizeMode="contain"
-                  />
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-
-      {/* 8. Explore Our Top Categories (matching Website Category-Wise Product Panels) */}
-      {topCategoryTabs.length > 0 ? (
-        <View style={styles.sectionBlock}>
-          <View style={styles.sectionHeaderRow}>
-            <View style={styles.sectionTitleAccentWrap}>
-              <View style={styles.sectionAccentBar} />
-              <Text style={styles.sectionHeadingText}>
-                Explore Our Top Categories
-              </Text>
-            </View>
-            <Pressable onPress={onViewAllCategories}>
-              <Text style={styles.viewAllLink}>View All →</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.exploreRowsList}>
-            {topCategoryTabs.map((tab, idx) => {
-              const panelTheme =
-                EXPLORE_PANEL_THEMES[idx % EXPLORE_PANEL_THEMES.length];
-              return (
-                <View key={tab.id || tab.slug} style={styles.explorePanel}>
-                  <Pressable
-                    style={[
-                      styles.exploreBannerRow,
-                      {
-                        backgroundColor: panelTheme.bg,
-                        borderColor: panelTheme.border,
-                      },
-                    ]}
-                    onPress={() => onSelectCategory(tab.slug)}
-                  >
-                    <View style={styles.exploreCatVisual}>
-                      {tab.image_url ? (
-                        <Image
-                          source={{ uri: tab.image_url }}
-                          style={styles.exploreCatImg}
-                          resizeMode="contain"
-                        />
-                      ) : (
-                        <Text style={styles.catVisualEmoji}>🛍️</Text>
-                      )}
-                    </View>
-                    <View style={styles.exploreCatMeta}>
-                      <Text style={styles.exploreCatName} numberOfLines={2}>
-                        {tab.name}
-                      </Text>
-                      <View style={styles.exploreViewAllPill}>
-                        <Text style={styles.exploreViewAllPillText}>
-                          View All →
-                        </Text>
-                      </View>
-                    </View>
-                  </Pressable>
-
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.dealsRail}
-                  >
-                    {tab.products.map(renderHomepageProductCard)}
-                  </ScrollView>
-                </View>
+                  <View style={styles.spotlightCtaFull}>
+                    <Text style={styles.spotlightCtaText} numberOfLines={1}>
+                      {card.button_text || 'Explore'}
+                    </Text>
+                    <Ionicons name="arrow-forward" size={12} color="#FFFFFF" />
+                  </View>
+                </Pressable>
               );
             })}
           </View>
         </View>
+      );
+    }
+
+    if (key === 'all_categories') {
+      return null;
+    }
+
+    if (key === 'explore_categories') {
+      if (exploreTopCategories.length === 0) return null;
+      return (
+        <View key="explore_categories" style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWrap}>
+              <Ionicons name="compass-outline" size={16} color="#0F2544" />
+              <Text style={styles.sectionTitle}>Explore Our Top Categories</Text>
+            </View>
+            <Pressable
+              style={styles.viewAllBtn}
+              onPress={onViewAllCategories}
+              hitSlop={6}
+            >
+              <Text style={styles.viewAllText}>See All</Text>
+              <Ionicons name="chevron-forward" size={14} color="#F97316" />
+            </Pressable>
+          </View>
+
+          <View style={styles.categoryGrid}>
+            {exploreTopCategories.map((cat) => {
+              const iconName = getCategoryVectorIcon(cat.slug || cat.name);
+              const catImg = optimizeThumbnailUrl(cat.image_url, 240);
+              return (
+                <Pressable
+                  key={`top-${cat.id}`}
+                  style={styles.catCard}
+                  onPress={() => onSelectCategory(cat.slug)}
+                >
+                  <View style={styles.catImageBox}>
+                    {catImg ? (
+                      <ExpoImage
+                        source={{ uri: catImg }}
+                        style={styles.catImage}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        recyclingKey={catImg}
+                        transition={120}
+                      />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name={iconName}
+                        size={24}
+                        color="#0F2544"
+                      />
+                    )}
+                  </View>
+                  <View style={styles.catTextCol}>
+                    <Text style={styles.catCardTitle} numberOfLines={2}>
+                      {cat.name}
+                    </Text>
+                    {cat.subcategories.length > 0 ? (
+                      <Text style={styles.catSubCount}>
+                        {cat.subcategories.length} types
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      );
+    }
+
+    if (key === 'category_sections') {
+      const populatedTabs = topCategoryTabs.filter(
+        (tab) => Array.isArray(tab.products) && tab.products.length > 0
+      );
+      if (populatedTabs.length === 0) return null;
+      return (
+        <View key="category_sections" style={styles.categorySectionsGroup}>
+          {populatedTabs.map((tab) => (
+            <View key={tab.id} style={styles.sectionBlock}>
+              <View style={styles.sectionHeaderRow}>
+                <View style={styles.sectionTitleWrap}>
+                  <MaterialCommunityIcons
+                    name={getCategoryVectorIcon(tab.slug || tab.name)}
+                    size={16}
+                    color="#F97316"
+                  />
+                  <Text style={styles.sectionTitle}>{tab.name}</Text>
+                </View>
+                <Pressable
+                  style={styles.viewAllBtn}
+                  onPress={() => onSelectCategory(tab.slug)}
+                  hitSlop={6}
+                >
+                  <Text style={styles.viewAllText}>See All</Text>
+                  <Ionicons name="chevron-forward" size={14} color="#F97316" />
+                </Pressable>
+              </View>
+
+              <FlatList
+                horizontal
+                data={tab.products}
+                keyExtractor={(deal) => String(deal.id)}
+                renderItem={({ item: deal }) => renderHorizontalProductCard(deal)}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.dealsScrollContent}
+                initialNumToRender={4}
+                maxToRenderPerBatch={4}
+                windowSize={3}
+                removeClippedSubviews={Platform.OS === 'android'}
+              />
+            </View>
+          ))}
+        </View>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <View style={styles.container}>
+      {homepageError && !homepage ? (
+        <View style={styles.errorCard}>
+          <Text style={styles.errorText}>{homepageError}</Text>
+          <Pressable style={styles.retryBtn} onPress={onRetryHomepage}>
+            <Text style={styles.retryBtnText}>Retry</Text>
+          </Pressable>
+        </View>
       ) : null}
 
-      {/* 9. Website Kanpur Overview & Quick Answers Card */}
-      <View style={styles.geoAeoCard}>
-        <Text style={styles.geoAeoTitle}>
-          TipsyCart Online Shopping in Kanpur, Uttar Pradesh
-        </Text>
-        <Text style={styles.geoAeoDesc}>
-          Explore and order groceries, fresh cuts, daily essentials, personal
-          care, beauty, fashion, and household products across Kanpur.
-        </Text>
-        <View style={styles.geoMiniGrid}>
-          <View style={styles.geoMiniCard}>
-            <Text style={styles.geoMiniHeading}>Where does TipsyCart serve?</Text>
-            <Text style={styles.geoMiniText}>
-              Serving Kanpur, Uttar Pradesh. Pin your delivery location to
-              verify availability within 10 km.
-            </Text>
-          </View>
-          <View style={styles.geoMiniCard}>
-            <Text style={styles.geoMiniHeading}>How do I place an order?</Text>
-            <Text style={styles.geoMiniText}>
-              Browse categories, add items to your cart, and place your order
-              with Cash on Delivery or online UPI payment.
-            </Text>
-          </View>
-        </View>
-        <View style={styles.geoLinksRow}>
-          <Pressable onPress={onViewAllCategories}>
-            <Text style={styles.geoLinkText}>Browse Categories →</Text>
-          </Pressable>
-          <Pressable onPress={() => onOpenInfoRoute('/about')}>
-            <Text style={styles.geoLinkText}>About Us</Text>
-          </Pressable>
-          <Pressable onPress={() => onOpenInfoRoute('/contact')}>
-            <Text style={styles.geoLinkText}>Contact Support</Text>
-          </Pressable>
-          <Pressable onPress={() => onOpenInfoRoute('/faqs')}>
-            <Text style={styles.geoLinkText}>FAQs</Text>
-          </Pressable>
-        </View>
-      </View>
+      {sectionConfig.order.map(renderSection)}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
+    paddingTop: 10,
+    paddingBottom: 14,
+    gap: 16,
+  },
+  categorySectionsGroup: {
+    gap: 16,
+  },
+  skeletonWelcome: {
+    marginHorizontal: 14,
+    height: 104,
+    borderRadius: 16,
+    backgroundColor: '#E2E8F0',
+  },
+  skeletonCatGrid: {
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: 10,
+  },
+  skeletonCatBox: {
+    width: '48.5%',
+    height: 68,
+    borderRadius: 14,
+    backgroundColor: '#E2E8F0',
+  },
+  welcomeCard: {
+    marginHorizontal: -14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    backgroundColor: '#06183D',
+    overflow: 'hidden',
+    position: 'relative',
+    justifyContent: 'space-between',
+  },
+  welcomeBgImage: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+  },
+  welcomeScrim: {
+    ...StyleSheet.absoluteFill,
+  },
+  snowLayer: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 1,
+    overflow: 'hidden',
+  },
+  welcomeForeground: {
+    zIndex: 2,
+    justifyContent: 'space-between',
+  },
+  snowflakeAbs: {
+    position: 'absolute',
+    top: 0,
+  },
+  welcomeTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+    gap: 8,
+  },
+  festiveBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    flexShrink: 1,
+    shadowColor: '#000000',
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  festiveBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  festiveIconsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(10, 34, 68, 0.45)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  welcomeContentArea: {
     marginBottom: 8,
   },
-  announcementBar: {
-    backgroundColor: '#FFF0F6',
-    borderWidth: 1,
-    borderColor: '#FBCFE8',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    gap: 3,
-  },
-  announcementBarClosed: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-  },
-  announcementText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#9D174D',
-    lineHeight: 17,
-  },
-  deliveryMetaText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  homepageStateCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#FBCFE8',
-    borderRadius: 16,
-    padding: 16,
-  },
-  homepageStateText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  homepageErrorCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    backgroundColor: '#FFF5F7',
-    borderWidth: 1,
-    borderColor: '#FECDD3',
-    borderRadius: 14,
-    padding: 12,
-  },
-  homepageErrorCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  homepageErrorTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#9F1239',
-  },
-  homepageErrorSub: {
-    fontSize: 11.5,
-    color: '#64748B',
-  },
-  retryPillBtn: {
-    backgroundColor: '#BE185D',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  retryPillText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  heroCard: {
-    backgroundColor: '#FFF0F6',
-    borderWidth: 1,
-    borderColor: '#F7D6E6',
-    borderRadius: 22,
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    elevation: 2,
-    shadowColor: '#BE185D',
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-  },
-  heroCopyCol: {
-    flex: 1,
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  heroBadgePill: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#FBCFE8',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  heroBadgeText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    color: '#BE185D',
-    textTransform: 'uppercase',
-  },
-  heroTitle: {
-    fontSize: 21,
-    lineHeight: 26,
+  welcomeMainHeading: {
+    fontSize: 18.5,
+    lineHeight: 22,
     fontWeight: '900',
-    color: '#0F172A',
-  },
-  heroTitleHighlight: {
-    color: '#BE185D',
-  },
-  heroSubtitle: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: '#475569',
-    fontWeight: '500',
-  },
-  heroCtaBtn: {
-    marginTop: 2,
-    backgroundColor: '#BE185D',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 999,
-  },
-  heroCtaText: {
     color: '#FFFFFF',
-    fontSize: 12.5,
+    textShadowColor: 'rgba(6, 20, 48, 0.9)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+  },
+  welcomeMainHeadingCompact: {
+    fontSize: 16,
+    lineHeight: 20,
+  },
+  welcomeSubHeadingGreen: {
+    fontSize: 13,
+    lineHeight: 17,
     fontWeight: '800',
+    color: '#4ADE80',
+    marginTop: 2,
+    textShadowColor: 'rgba(6, 20, 48, 0.9)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
   },
-  heroImage: {
-    width: 96,
-    height: 112,
-    borderRadius: 14,
-  },
-  featureStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF6F9',
-    borderWidth: 1,
-    borderColor: '#F5DCE8',
-    borderRadius: 13,
-    paddingVertical: 6,
-    paddingHorizontal: 2,
-  },
-  featureCell: {
-    flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: 3,
-    gap: 2,
-  },
-  featureCellDivider: {
-    borderRightWidth: 1,
-    borderRightColor: '#F5DCE8',
-  },
-  featureIconWrap: {
-    width: 24,
-    height: 24,
-    borderRadius: 7,
-    backgroundColor: '#FFF0F6',
-    borderWidth: 1,
-    borderColor: '#FBCFE8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  featureIconImg: {
-    width: 15,
-    height: 15,
-  },
-  featureIconGlyph: {
+  welcomeSubHeadingGreenCompact: {
     fontSize: 12,
+    lineHeight: 15,
   },
-  featureTitle: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: '#0F172A',
-    textAlign: 'center',
-    lineHeight: 11.5,
+  welcomeTagline: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#F8FAFC',
+    marginTop: 3,
+    lineHeight: 15.5,
+    textShadowColor: 'rgba(6, 20, 48, 0.85)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
   },
-  featureSub: {
-    fontSize: 8.5,
-    fontWeight: '500',
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 10.5,
+  welcomeTaglineCompact: {
+    fontSize: 10.5,
+    lineHeight: 14,
   },
-  promoStripList: {
+  welcomeBtnRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
-  mobilePromoCard: {
+  ctaPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    shadowColor: '#000000',
+    shadowOpacity: 0.22,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
+  ctaBtnText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  errorCard: {
+    marginHorizontal: 14,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    minHeight: 74,
+    gap: 10,
   },
-  mobilePromoCopy: {
+  errorText: {
     flex: 1,
-    minWidth: 0,
-    alignItems: 'flex-start',
-    gap: 2.5,
+    fontSize: 12,
+    color: '#B91C1C',
+    fontWeight: '600',
   },
-  mobilePromoBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
+  retryBtn: {
+    backgroundColor: '#0F2544',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
-  mobilePromoBadgeText: {
-    fontSize: 9,
-    fontWeight: '800',
+  retryBtnText: {
     color: '#FFFFFF',
-    lineHeight: 11,
-  },
-  mobilePromoTitle: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    color: '#0F172A',
-    lineHeight: 17,
-  },
-  mobilePromoSub: {
-    fontSize: 10.5,
-    color: '#475569',
-    lineHeight: 13.5,
-    fontWeight: '500',
-  },
-  mobilePromoRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 0,
-  },
-  mobilePromoMedia: {
-    width: 78,
-    height: 58,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.06)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    padding: 3,
-  },
-  mobilePromoImg: {
-    width: '100%',
-    height: '100%',
-  },
-  mobilePromoArrowCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#F1DCE6',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mobilePromoArrowText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#BE185D',
   },
   sectionBlock: {
     gap: 10,
   },
   sectionHeaderRow: {
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
   },
-  sectionTitleAccentWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  sectionAccentBar: {
-    width: 4,
-    height: 20,
-    borderRadius: 999,
-    backgroundColor: '#BE185D',
-  },
-  sectionHeadingText: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#0F172A',
-  },
-  viewAllLink: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: '#BE185D',
-  },
-  emptyNoticeText: {
-    fontSize: 12.5,
-    color: '#64748B',
-  },
-  catVisualGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: 10,
-  },
-  catVisualCard: {
-    width: '23.4%',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#F1E6EE',
-    borderRadius: 14,
-    padding: 6,
-    alignItems: 'center',
-    gap: 5,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
-  },
-  catVisualCardActive: {
-    borderColor: '#BE185D',
-    backgroundColor: '#FDF2F8',
-    borderWidth: 1.5,
-  },
-  catVisualImgBox: {
-    width: '100%',
-    aspectRatio: 1,
-    borderRadius: 10,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 4,
-    overflow: 'hidden',
-  },
-  catVisualImg: {
-    width: '100%',
-    height: '100%',
-  },
-  catVisualEmoji: {
-    fontSize: 28,
-  },
-  catVisualName: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0F172A',
-    textAlign: 'center',
-    lineHeight: 14,
-  },
-  catVisualNameActive: {
-    color: '#BE185D',
-    fontWeight: '800',
-  },
-  offersOuterCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#FBCFE8',
-    borderRadius: 18,
-    padding: 13,
-    gap: 12,
-  },
-  offersHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  offersTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  offersGiftIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    backgroundColor: '#FDF2F8',
-    borderWidth: 1,
-    borderColor: '#FBCFE8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  offersGiftEmoji: {
-    fontSize: 15,
-  },
-  offersHeadingText: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#0F172A',
-  },
-  offersHeadingBrand: {
-    color: '#BE185D',
-  },
-  welcomeOfferCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: '#FCE7F3',
-    borderWidth: 1,
-    borderColor: '#F9A8D4',
-  },
-  welcomeGiftCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: '#FFFFFFCC',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  welcomeGiftEmoji: {
-    fontSize: 26,
-  },
-  welcomeOfferCopy: {
-    flex: 1,
-    alignItems: 'flex-start',
-    gap: 4,
-  },
-  welcomeEyebrow: {
-    fontSize: 10.5,
-    fontWeight: '900',
-    color: '#1E293B',
-    letterSpacing: 0.4,
-  },
-  welcomeTitle: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    color: '#1E293B',
-    lineHeight: 19,
-  },
-  welcomeAmount: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: '#BE185D',
-  },
-  offerCodeBtn: {
+  sectionTitleWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#9D174D',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginTop: 2,
-  },
-  offerCodeBtnCopied: {
-    backgroundColor: '#15803D',
-  },
-  offerCodePrefix: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    opacity: 0.92,
-  },
-  offerCodeValue: {
-    fontSize: 11.5,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  welcomeTerms: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#475569',
-    marginTop: 2,
-  },
-  daywisePanel: {
-    gap: 8,
-  },
-  daywisePill: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#9D174D',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  daywisePillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  daywiseRail: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  daywiseCard: {
-    width: 106,
-    backgroundColor: '#FFFAFB',
-    borderWidth: 1,
-    borderColor: '#F1E4EB',
-    borderRadius: 12,
-    overflow: 'hidden',
-    paddingBottom: 8,
-    justifyContent: 'space-between',
-  },
-  daywiseCardToday: {
-    borderWidth: 2,
-    borderColor: '#BE185D',
-    backgroundColor: '#FFF5F9',
-  },
-  daywiseDayTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-  },
-  daywiseDayText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  daywiseTodayPill: {
-    backgroundColor: '#BE185D',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 999,
-  },
-  daywiseTodayText: {
-    fontSize: 8,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  daywiseTextBody: {
-    paddingHorizontal: 6,
-    paddingTop: 6,
-    paddingBottom: 4,
-    alignItems: 'center',
-    gap: 3,
-  },
-  daywiseTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#1E293B',
-    textAlign: 'center',
-    lineHeight: 14,
-  },
-  daywiseSub: {
-    fontSize: 9.5,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 12,
-  },
-  daywiseBadgePill: {
-    backgroundColor: '#FDF2F8',
-    borderWidth: 1,
-    borderColor: '#FBCFE8',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 999,
-    marginTop: 2,
-  },
-  daywiseBadgeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#BE185D',
-  },
-  daywiseThumbBox: {
-    width: 66,
-    height: 46,
-    alignSelf: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    borderRadius: 8,
-    padding: 3,
-    overflow: 'hidden',
-  },
-  daywiseThumbImg: {
-    width: '100%',
-    height: '100%',
-  },
-  dealsHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  dealsTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
     flex: 1,
   },
-  countdownBadge: {
-    backgroundColor: '#BE185D',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 3.5,
+  sectionTitle: {
+    fontSize: 15.5,
+    fontWeight: '900',
+    color: '#0F2544',
+    letterSpacing: -0.2,
   },
-  countdownText: {
-    color: '#FFFFFF',
-    fontSize: 10.5,
+  viewAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  viewAllText: {
+    fontSize: 12.5,
     fontWeight: '800',
+    color: '#F97316',
   },
-  dealsRail: {
+  shopCatScroll: {
+    paddingHorizontal: 14,
     gap: 10,
-    paddingVertical: 2,
   },
-  dealCard: {
-    width: 152,
+  shopCatCard: {
+    width: 82,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#ECEFF4',
     borderRadius: 14,
-    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 6,
+    alignItems: 'center',
+    gap: 5,
   },
-  dealImgBox: {
-    height: 112,
-    backgroundColor: '#FAFBFD',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+  shopCatCardSelected: {
+    borderColor: '#F97316',
+    backgroundColor: '#FFF7ED',
+  },
+  shopCatImgWrap: {
+    width: 58,
+    height: 58,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 6,
-    position: 'relative',
+    overflow: 'hidden',
   },
-  dealImg: {
+  shopCatName: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#0F2544',
+    textAlign: 'center',
+    lineHeight: 13,
+  },
+  promoGrid: {
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  spotlightCard: {
+    width: '48.5%',
+    minHeight: 205,
+    borderRadius: 16,
+    padding: 12,
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    gap: 6,
+  },
+  spotlightWarm: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#FED7AA',
+  },
+  spotlightCool: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  spotlightBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#F59E0B',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  spotlightBadgeText: {
+    fontSize: 9,
+    fontWeight: '900',
+    color: '#0F2544',
+  },
+  spotlightTitle: {
+    fontSize: 14.5,
+    fontWeight: '900',
+    color: '#0F2544',
+    lineHeight: 18,
+  },
+  spotlightSubtitle: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#475569',
+    lineHeight: 15,
+  },
+  spotlightImageCenter: {
+    height: 70,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 2,
+  },
+  spotlightCtaFull: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#0F2544',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    width: '100%',
+  },
+  spotlightCtaText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  spotlightImage: {
+    width: 68,
+    height: 68,
+    borderRadius: 10,
+  },
+  categoryGrid: {
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  catCard: {
+    width: '48.5%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  catImageBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  catImage: {
     width: '100%',
     height: '100%',
   },
-  dealEmoji: {
-    fontSize: 34,
+  catIconBadge: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#0F2544',
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  catCardTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F2544',
+    lineHeight: 15,
+  },
+  catSubCount: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  timerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  timerText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0F2544',
+  },
+  dealsScrollContent: {
+    paddingHorizontal: 14,
+    gap: 10,
+  },
+  dealCard: {
+    width: 148,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 9,
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  dealImageWrap: {
+    height: 94,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  dealImage: {
+    width: '92%',
+    height: '92%',
   },
   dealDiscountBadge: {
     position: 'absolute',
-    top: 6,
-    left: 6,
-    backgroundColor: '#DC2626',
-    borderRadius: 5,
+    top: 5,
+    left: 5,
+    backgroundColor: '#F97316',
+    borderRadius: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
   dealDiscountText: {
     color: '#FFFFFF',
     fontSize: 9.5,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   dealWishlistBtn: {
     position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFFEB',
-    borderWidth: 1,
-    borderColor: '#EED6E2',
+    top: 5,
+    right: 5,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  dealWishlistBtnActive: {
-    backgroundColor: '#FFF0F6',
-    borderColor: '#D63384',
-  },
-  dealWishlistIcon: {
-    fontSize: 14,
-    color: '#8A6D7E',
-    lineHeight: 16,
-  },
-  dealWishlistIconActive: {
-    color: '#D63384',
-  },
-  dealBody: {
-    padding: 9,
-    gap: 3,
-    flex: 1,
-  },
-  dealBrand: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: '#A51655',
-    textTransform: 'uppercase',
   },
   dealName: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#1E293B',
+    color: '#0F172A',
     lineHeight: 16,
     minHeight: 32,
   },
-  dealUnitPill: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    marginTop: 1,
-  },
-  dealUnit: {
-    fontSize: 9.5,
-    color: '#475569',
-    fontWeight: '700',
-  },
-  swatchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 3,
-    marginBottom: 1,
-  },
-  swatchDot: {
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.2)',
-  },
-  swatchMore: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: '#64748B',
-  },
-  stockBadge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 999,
-    borderWidth: 1,
-    marginTop: 3,
-  },
-  stockBadgeIn: {
-    backgroundColor: '#DCFCE7',
-    borderColor: '#BBF7D0',
-  },
-  stockBadgeOut: {
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FECACA',
-  },
-  stockBadgeText: {
-    fontSize: 8.5,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
-  stockBadgeTextIn: {
-    color: '#15803D',
-  },
-  stockBadgeTextOut: {
-    color: '#B91C1C',
-  },
   dealPriceRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 5,
-    marginTop: 2,
-    marginBottom: 6,
+    alignItems: 'center',
+    gap: 6,
   },
   dealPrice: {
-    fontSize: 14.5,
+    fontSize: 13.5,
     fontWeight: '900',
-    color: '#A51655',
+    color: '#0F2544',
   },
   dealOrigPrice: {
-    fontSize: 11,
+    fontSize: 10.5,
     color: '#94A3B8',
     textDecorationLine: 'line-through',
+    fontWeight: '600',
   },
-  dealAddBtn: {
-    marginTop: 'auto',
-    backgroundColor: '#BE185D',
+  outStockBadge: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 8,
+    paddingVertical: 6,
+    alignItems: 'center',
+  },
+  outStockText: {
+    color: '#991B1B',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  cardActionBtnNavy: {
+    backgroundColor: '#0F2544',
     borderRadius: 9,
     paddingVertical: 7,
     alignItems: 'center',
   },
-  dealAddBtnDisabled: {
-    backgroundColor: '#CBD5E1',
+  cardActionBtnOrange: {
+    backgroundColor: '#EA580C',
+    borderRadius: 9,
+    paddingVertical: 7,
+    alignItems: 'center',
   },
-  dealAddText: {
+  cardActionBtnText: {
     color: '#FFFFFF',
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '800',
   },
-  spotlightsList: {
-    gap: 10,
-  },
-  spotlightCard: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 16,
+  stepperRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
-  },
-  spotlightCopy: {
-    flex: 1,
-    alignItems: 'flex-start',
-    gap: 6,
-  },
-  spotlightBadge: {
-    backgroundColor: '#FFFFFFD9',
-    borderWidth: 1,
-    borderColor: '#F9A8D4',
-    borderRadius: 999,
-    paddingHorizontal: 9,
+    backgroundColor: '#0F2544',
+    borderRadius: 9,
+    paddingHorizontal: 4,
     paddingVertical: 3,
   },
-  spotlightBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#9D174D',
-    textTransform: 'uppercase',
-  },
-  spotlightTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#0F172A',
-    lineHeight: 23,
-  },
-  spotlightSub: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: '#475569',
-    fontWeight: '500',
-  },
-  spotlightBtn: {
-    backgroundColor: '#BE185D',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    marginTop: 2,
-  },
-  spotlightBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  spotlightImg: {
-    width: 96,
-    height: 96,
-    borderRadius: 14,
-  },
-  exploreRowsList: {
-    gap: 14,
-  },
-  explorePanel: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#F1E6EE',
-    borderRadius: 16,
-    padding: 10,
-    gap: 10,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  exploreBannerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  exploreCatVisual: {
-    width: 104,
-    height: 68,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(190, 24, 93, 0.08)',
+  stepperBtn: {
+    width: 26,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: '#F97316',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 4,
-    overflow: 'hidden',
   },
-  exploreCatImg: {
-    width: '100%',
-    height: '100%',
-  },
-  exploreCatMeta: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-  },
-  exploreCatName: {
-    fontSize: 13.5,
+  stepperQtyText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
     fontWeight: '900',
-    color: '#0F172A',
-    textAlign: 'center',
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
   },
-  exploreViewAllPill: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.25,
-    borderColor: '#BE185D',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-  },
-  exploreViewAllPillText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    color: '#BE185D',
-  },
-  geoAeoCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#F1DCE6',
-    borderRadius: 16,
-    padding: 16,
-    gap: 10,
-  },
-  geoAeoTitle: {
-    fontSize: 15.5,
-    fontWeight: '900',
-    color: '#0F172A',
-    lineHeight: 21,
-  },
-  geoAeoDesc: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: '#475569',
-  },
-  geoMiniGrid: {
-    gap: 8,
-  },
-  geoMiniCard: {
-    backgroundColor: '#FDF8FA',
-    borderWidth: 1,
-    borderColor: '#F5E6EE',
-    borderRadius: 10,
-    padding: 10,
-    gap: 3,
-  },
-  geoMiniHeading: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: '#9D174D',
-  },
-  geoMiniText: {
-    fontSize: 11.5,
-    lineHeight: 16,
-    color: '#475569',
-  },
-  geoLinksRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 14,
-    paddingTop: 4,
-  },
-  geoLinkText: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: '#A52D55',
+  dealAddBtnDisabled: {
+    backgroundColor: '#CBD5E1',
   },
 });
