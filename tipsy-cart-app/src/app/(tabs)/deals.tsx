@@ -30,7 +30,11 @@ import {
   optimizeThumbnailUrl,
   SearchSuggestionsResponse,
 } from '@/services/catalog';
-import { HomepageDealProduct, parseStoreTargetUrl } from '@/services/homepage';
+import {
+  buildCatalogProductFromDeal,
+  HomepageDealProduct,
+  parseStoreTargetUrl,
+} from '@/services/homepage';
 
 const DAYWISE_TAG_COLORS: Record<string, { bg: string; text: string }> = {
   mon: { bg: '#DCFCE7', text: '#166534' },
@@ -229,54 +233,7 @@ export default function DealsScreen() {
   }
 
   function buildCatalogAdapterFromDeal(deal: HomepageDealProduct): CatalogProduct {
-    const existing = products.find((p) => p.id === deal.id);
-    if (existing) return existing;
-    const priceNum = Number(deal.price_raw || deal.price || 0);
-    const origNum = Math.max(
-      priceNum,
-      Number(deal.original_price_raw || deal.original_price || priceNum)
-    );
-    return {
-      id: deal.id,
-      product_number: '',
-      product_type: deal.is_variable ? 'variable' : 'simple',
-      is_variable: deal.is_variable,
-      name: deal.name,
-      description: '',
-      category: deal.category,
-      subcategory: deal.subcategory,
-      category_id: null,
-      category_slug: deal.category_slug,
-      subcategory_id: null,
-      subcategory_slug: deal.subcategory_slug,
-      brand: deal.brand,
-      image_url: deal.image_url,
-      gallery_images: deal.gallery_images,
-      unit_type: 'none',
-      unit: deal.unit,
-      unit_value: deal.unit,
-      pack_size: deal.pack_size,
-      pieces_count: deal.pieces_count,
-      unit_selector_label: 'Select Option',
-      price: priceNum,
-      original_price: origNum,
-      min_price: Number(deal.min_price || priceNum),
-      max_price: Number(deal.max_price || priceNum),
-      price_range_display: deal.has_price_range
-        ? `₹${deal.min_price} – ₹${deal.max_price}`
-        : formatINR(priceNum),
-      discount_enabled: deal.has_discount,
-      discount_type: 'percentage',
-      discount_value: deal.discount_percentage,
-      discount_percentage: deal.discount_percentage,
-      savings_amount: Math.max(0, origNum - priceNum),
-      is_featured: false,
-      is_available: deal.in_stock,
-      stock: deal.in_stock ? 99 : 0,
-      colours: [],
-      sizes: [],
-      variants: [],
-    };
+    return buildCatalogProductFromDeal(deal, products);
   }
 
   const firstOrderOffer = homepage?.first_order_offer ?? null;

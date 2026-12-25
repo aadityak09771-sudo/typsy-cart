@@ -17,6 +17,7 @@ import { useStore } from '@/context/store-context';
 import { WishlistItemRecord } from '@/services/api';
 import {
   CatalogProduct,
+  createCatalogProductAdapter,
   formatINR,
   ProductVariant,
   resolveMediaUrl,
@@ -54,45 +55,29 @@ function buildFallbackCatalogProduct(
         }
       : null;
 
-  const product: CatalogProduct = {
+  const product: CatalogProduct = createCatalogProductAdapter({
     id: p.id,
-    product_number: '',
+    barcode: p.barcode ?? '',
     product_type: p.is_variable ? 'variable' : 'simple',
     is_variable: Boolean(p.is_variable),
     name: p.name,
-    description: '',
-    category: '',
-    subcategory: '',
-    category_id: null,
-    category_slug: '',
-    subcategory_id: null,
-    subcategory_slug: '',
     brand: p.brand || '',
     image_url: resolveMediaUrl(p.image_url),
     gallery_images: p.image_url ? [resolveMediaUrl(p.image_url)] : [],
-    unit_type: 'none',
-    unit: '',
-    unit_value: '',
     pack_size: p.pack_size || '',
     pieces_count: p.pieces_count ?? null,
-    unit_selector_label: 'Select Option',
     price,
     original_price: orig,
-    min_price: price,
-    max_price: price,
-    price_range_display: formatINR(price),
     discount_enabled: orig > price,
     discount_type: 'percentage',
     discount_value: p.discount_percentage || 0,
     discount_percentage: p.discount_percentage || 0,
     savings_amount: Math.max(0, orig - price),
-    is_featured: false,
     is_available: p.is_purchasable && p.in_stock,
     stock,
-    colours: [],
-    sizes: [],
+    food_info: p.food_info ?? null,
     variants: fallbackVariant ? [fallbackVariant] : [],
-  };
+  });
 
   return { product, variant: fallbackVariant };
 }

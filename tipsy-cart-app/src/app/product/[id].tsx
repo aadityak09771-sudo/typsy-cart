@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ActivityIndicator,
   Image,
+  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   ScrollView,
+  Share,
   StatusBar,
   StyleSheet,
   Text,
@@ -16,12 +18,17 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { SimilarProductsSection } from '@/components/similar-products-section';
 import { useStore } from '@/context/store-context';
+import { parseApiError } from '@/services/api';
 import {
   CatalogProduct,
+  fetchSimilarProducts,
   findMatchingVariant,
   formatINR,
+  getCachedSimilarProducts,
   getProductGalleryImages,
+  getRememberedCatalogProduct,
   ProductVariant,
   searchProducts,
 } from '@/services/catalog';
@@ -52,15 +59,24 @@ export default function ProductDetailScreen() {
     toggleWishlist,
     wishlistTogglingIds,
     openCart,
+    openCheckout,
   } = useStore();
 
   const storeProduct = useMemo(
-    () => products.find((p) => p.id === productId) ?? null,
+    () =>
+      products.find((p) => p.id === productId) ??
+      getRememberedCatalogProduct(productId),
     [products, productId]
   );
 
   const [fallbackProduct, setFallbackProduct] = useState<CatalogProduct | null>(null);
   const [fallbackLoading, setFallbackLoading] = useState(false);
+
+  const mainScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const [similarItems, setSimilarItems] = useState<CatalogProduct[]>([]);
+  const [similarLoading, setSimilarLoading] = useState(false);
+  const [similarError, setSimilarError] = useState('');
+  const [similarLoadedProductId, setSimilarLoadedProductId] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -91,7 +107,74 @@ export default function ProductDetailScreen() {
     };
   }, [storeProduct, productId, searchQueryHint]);
 
-  const product = storeProduct ?? fallbackProduct;
+  const validFallbackProduct =
+    fallbackProduct && fallbackProduct.id === productId ? fallbackProduct : null;
+  const product = storeProduct ?? validFallbackProduct;
+
+  const activeProductId = product?.id ?? 0;
+  const similarReqSeqRef = useRef(0);
+
+  const loadSimilarProducts = useCallback(
+    async (targetId: number, force = false) => {
+      if (!targetId) {
+        return;
+      }
+      const reqSeq = ++similarReqSeqRef.current;
+      if (!force) {
+        const cached = getCachedSimilarProducts(targetId);
+        if (cached !== null) {
+          if (reqSeq !== similarReqSeqRef.current) {
+            return;
+          }
+          setSimilarItems(cached);
+          setSimilarLoadedProductId(targetId);
+          setSimilarError('');
+          setSimilarLoading(false);
+          return;
+        }
+      }
+      setSimilarLoading(true);
+      setSimilarError('');
+      try {
+        const list = await fetchSimilarProducts(targetId, { force, limit: 8 });
+        if (reqSeq !== similarReqSeqRef.current) {
+          return;
+        }
+        setSimilarItems(list);
+        setSimilarLoadedProductId(targetId);
+      } catch (error) {
+        if (reqSeq !== similarReqSeqRef.current) {
+          return;
+        }
+        const parsed = parseApiError(
+          error,
+          'Could not load similar products.'
+        );
+        setSimilarError(parsed.message);
+        setSimilarItems([]);
+        setSimilarLoadedProductId(targetId);
+      } finally {
+        if (reqSeq === similarReqSeqRef.current) {
+          setSimilarLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [productId]);
+
+  useEffect(() => {
+    if (!activeProductId) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void loadSimilarProducts(activeProductId, false);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeProductId, loadSimilarProducts]);
 
   const [selectedColourId, setSelectedColourId] = useState<number | null>(null);
   const [selectedSizeId, setSelectedSizeId] = useState<number | null>(null);
@@ -165,6 +248,11 @@ export default function ProductDetailScreen() {
   });
   const activeImageIndex =
     imageSelection.key === selectedVariantKey ? imageSelection.index : 0;
+  const [qtySelection, setQtySelection] = useState({
+    key: '',
+    qty: 1,
+  });
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     galleryScrollRef.current?.scrollTo({ x: 0, animated: false });
@@ -262,6 +350,82 @@ export default function ProductDetailScreen() {
   const inCartQty = getProductInCartQty(product.id, activeVariantId);
   const wishlisted = isWishlisted(product.id, activeVariantId);
   const wishlistToggling = Boolean(wishlistTogglingIds[product.id]);
+  const maxSelectableQty = Math.max(1, activeStock);
+  const selectedQty =
+    qtySelection.key === selectedVariantKey
+      ? Math.max(1, Math.min(maxSelectableQty, qtySelection.qty))
+      : 1;
+
+  const updateSelectedQty = (delta: number) => {
+    const next = Math.max(1, Math.min(maxSelectableQty, selectedQty + delta));
+    setQtySelection({ key: selectedVariantKey, qty: next });
+  };
+
+  const handleShareProduct = async () => {
+    try {
+      const shareUrl = `https://tipsycart.in/product/${product.id}/`;
+      const unitHint = product.pack_size ? ` (${product.pack_size})` : '';
+      await Share.share({
+        title: product.name,
+        message: `${product.name}${unitHint} — Only ${formatINR(activePrice)} on TipsyCart!\n${shareUrl}`,
+        url: shareUrl,
+      });
+    } catch {
+      // Share sheet dismissed cleanly
+    }
+  };
+
+  const handleGoToCheckout = () => {
+    if (inCartQty === 0 && activeAvailable) {
+      const added = addToCart(product, selectedVariant, selectedQty);
+      if (!added) {
+        return;
+      }
+    }
+    openCheckout();
+  };
+
+  const specRows: { label: string; value: string }[] = [
+    product.brand ? { label: 'Brand', value: product.brand } : null,
+    activeSku ? { label: 'SKU / Code', value: activeSku } : null,
+    product.barcode ? { label: 'Barcode / EAN', value: product.barcode } : null,
+    product.pack_size
+      ? { label: 'Pack Size / Net Quantity', value: product.pack_size }
+      : null,
+    product.pieces_count
+      ? { label: 'Units / Pieces', value: `${product.pieces_count} pcs` }
+      : null,
+  ].filter((row): row is { label: string; value: string } => row !== null);
+
+  const foodInfo = product.food_info?.has_data ? product.food_info : null;
+  const foodRows: { label: string; value: string }[] = foodInfo
+    ? [
+        foodInfo.ingredients
+          ? { label: 'Ingredients', value: foodInfo.ingredients }
+          : null,
+        foodInfo.allergen_info
+          ? { label: 'Allergens', value: foodInfo.allergen_info }
+          : null,
+        foodInfo.storage_instructions
+          ? { label: 'Storage', value: foodInfo.storage_instructions }
+          : null,
+        foodInfo.manufacture_date
+          ? { label: 'Mfg. Date', value: foodInfo.manufacture_date }
+          : null,
+        foodInfo.best_before_info
+          ? { label: 'Best Before', value: foodInfo.best_before_info }
+          : null,
+        foodInfo.manufacturer_packer_details
+          ? {
+              label: 'Manufacturer / Packer',
+              value: foodInfo.manufacturer_packer_details,
+            }
+          : null,
+        foodInfo.fssai_license_number
+          ? { label: 'FSSAI Licence No.', value: foodInfo.fssai_license_number }
+          : null,
+      ].filter((row): row is { label: string; value: string } => row !== null)
+    : [];
 
   const showDirectVariantChips =
     product.is_variable &&
@@ -353,6 +517,7 @@ export default function ProductDetailScreen() {
       </View>
 
       <ScrollView
+        ref={mainScrollRef}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -374,27 +539,35 @@ export default function ProductDetailScreen() {
               style={{ width: screenWidth, height: heroHeight }}
             >
               {galleryImages.map((uri, idx) => (
-                <View
+                <TouchableOpacity
                   key={`${uri}-${idx}`}
                   style={[
                     styles.heroSlide,
                     { width: screenWidth, height: heroHeight },
                   ]}
+                  activeOpacity={0.95}
+                  onPress={() => setLightboxOpen(true)}
                 >
                   <Image
                     source={{ uri }}
                     style={styles.heroImage}
                     resizeMode="contain"
                   />
-                </View>
+                </TouchableOpacity>
               ))}
             </ScrollView>
           ) : galleryImages.length === 1 ? (
-            <Image
-              source={{ uri: galleryImages[0] }}
-              style={styles.heroImage}
-              resizeMode="contain"
-            />
+            <TouchableOpacity
+              style={{ width: '100%', height: '100%' }}
+              activeOpacity={0.95}
+              onPress={() => setLightboxOpen(true)}
+            >
+              <Image
+                source={{ uri: galleryImages[0] }}
+                style={styles.heroImage}
+                resizeMode="contain"
+              />
+            </TouchableOpacity>
           ) : (
             <View style={styles.heroPlaceholder}>
               <Ionicons name="bag-handle-outline" size={52} color="#94A3B8" />
@@ -693,12 +866,163 @@ export default function ProductDetailScreen() {
             </View>
           ) : null}
 
+          <View style={styles.actionPanel}>
+            {activeAvailable && inCartQty === 0 ? (
+              <View style={styles.preQtyRow}>
+                <Text style={styles.preQtyLabel}>Quantity</Text>
+                <View style={styles.preQtyControl}>
+                  <TouchableOpacity
+                    style={[
+                      styles.preQtyBtn,
+                      selectedQty <= 1 && styles.preQtyBtnDisabled,
+                    ]}
+                    onPress={() => updateSelectedQty(-1)}
+                    disabled={selectedQty <= 1}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.preQtyBtnText}>−</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.preQtyValue}>{selectedQty}</Text>
+                  <TouchableOpacity
+                    style={[
+                      styles.preQtyBtn,
+                      selectedQty >= maxSelectableQty && styles.preQtyBtnDisabled,
+                    ]}
+                    onPress={() => updateSelectedQty(1)}
+                    disabled={selectedQty >= maxSelectableQty}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.preQtyBtnText}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+
+            <View style={styles.quickActionsRow}>
+              <TouchableOpacity
+                style={[
+                  styles.checkoutShortcutBtn,
+                  !activeAvailable && cartCount === 0 && styles.preQtyBtnDisabled,
+                ]}
+                onPress={handleGoToCheckout}
+                disabled={!activeAvailable && cartCount === 0}
+                activeOpacity={0.9}
+              >
+                <Ionicons name="flash-outline" size={16} color="#FFFFFF" />
+                <Text style={styles.checkoutShortcutText}>
+                  Go to Checkout →
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.secondaryActionBtn,
+                  wishlisted && styles.secondaryActionBtnSaved,
+                ]}
+                onPress={() => void toggleWishlist(product, selectedVariant)}
+                disabled={wishlistToggling}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.secondaryActionIcon,
+                    wishlisted && styles.secondaryActionIconSaved,
+                  ]}
+                >
+                  {wishlisted ? '♥' : '♡'}
+                </Text>
+                <Text
+                  style={[
+                    styles.secondaryActionText,
+                    wishlisted && styles.secondaryActionTextSaved,
+                  ]}
+                >
+                  {wishlisted ? 'Saved' : 'Wishlist'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.secondaryActionBtn}
+                onPress={() => void handleShareProduct()}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="share-social-outline" size={16} color="#0F2544" />
+                <Text style={styles.secondaryActionText}>Share</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
           {product.description ? (
             <View style={styles.descriptionCard}>
               <Text style={styles.sectionHeading}>Product Details</Text>
               <Text style={styles.descriptionText}>{product.description}</Text>
             </View>
           ) : null}
+
+          {specRows.length > 0 ? (
+            <View style={styles.descriptionCard}>
+              <Text style={styles.sectionHeading}>Product Specifications</Text>
+              <View style={styles.specTable}>
+                {specRows.map((row) => (
+                  <View key={row.label} style={styles.specTableRow}>
+                    <Text style={styles.specTableLabel}>{row.label}</Text>
+                    <Text style={styles.specTableValue}>{row.value}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {foodInfo ? (
+            <View style={styles.foodCard}>
+              <View style={styles.foodHeaderRow}>
+                <Text style={styles.sectionHeading}>Food & Label Information</Text>
+                {foodInfo.dietary_label ? (
+                  <View style={styles.dietaryPill}>
+                    <Text style={styles.dietaryPillText}>
+                      {foodInfo.dietary_label}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              {foodRows.length > 0 ? (
+                <View style={styles.specTable}>
+                  {foodRows.map((row) => (
+                    <View key={row.label} style={styles.specTableRow}>
+                      <Text style={styles.specTableLabel}>{row.label}</Text>
+                      <Text style={styles.specTableValue}>{row.value}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          <SimilarProductsSection
+            currentProduct={product}
+            items={similarLoadedProductId === product.id ? similarItems : []}
+            loading={similarLoading || similarLoadedProductId !== product.id}
+            error={similarLoadedProductId === product.id ? similarError : ''}
+            onRetry={() => void loadSimilarProducts(product.id, true)}
+            onOpenProduct={(item) =>
+              router.push({
+                pathname: '/product/[id]',
+                params: { id: String(item.id) },
+              })
+            }
+            onViewAllCategory={
+              product.category
+                ? () =>
+                    router.push({
+                      pathname: '/(tabs)',
+                      params: {
+                        categorySlug: product.category_slug || '',
+                        categoryName: product.category,
+                      },
+                    })
+                : undefined
+            }
+          />
         </View>
       </ScrollView>
 
@@ -742,13 +1066,98 @@ export default function ProductDetailScreen() {
         ) : (
           <TouchableOpacity
             style={styles.addCartBtn}
-            onPress={() => addToCart(product, selectedVariant)}
+            onPress={() => addToCart(product, selectedVariant, selectedQty)}
             activeOpacity={0.9}
           >
-            <Text style={styles.addCartBtnText}>Add to Cart</Text>
+            <Text style={styles.addCartBtnText}>
+              {selectedQty > 1 ? `Add ${selectedQty} to Cart` : 'Add to Cart'}
+            </Text>
           </TouchableOpacity>
         )}
       </View>
+
+      <Modal
+        visible={lightboxOpen && galleryImages.length > 0}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLightboxOpen(false)}
+      >
+        <View style={styles.lightboxBackdrop}>
+          <View
+            style={[
+              styles.lightboxTopBar,
+              { paddingTop: Math.max(insets.top + 8, 18) },
+            ]}
+          >
+            <Text style={styles.lightboxCounter}>
+              {galleryImages.length > 1
+                ? `${activeImageIndex + 1} / ${galleryImages.length}`
+                : product.name}
+            </Text>
+            <TouchableOpacity
+              style={styles.lightboxCloseBtn}
+              onPress={() => setLightboxOpen(false)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.lightboxCloseText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.lightboxStage}>
+            <Image
+              source={{
+                uri: galleryImages[activeImageIndex] || galleryImages[0],
+              }}
+              style={styles.lightboxImage}
+              resizeMode="contain"
+            />
+          </View>
+
+          {galleryImages.length > 1 ? (
+            <View
+              style={[
+                styles.lightboxControls,
+                { paddingBottom: Math.max(insets.bottom + 14, 24) },
+              ]}
+            >
+              <TouchableOpacity
+                style={styles.lightboxNavBtn}
+                onPress={() => {
+                  const prevIdx =
+                    activeImageIndex > 0
+                      ? activeImageIndex - 1
+                      : galleryImages.length - 1;
+                  setImageSelection({ key: selectedVariantKey, index: prevIdx });
+                  galleryScrollRef.current?.scrollTo({
+                    x: prevIdx * screenWidth,
+                    animated: false,
+                  });
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.lightboxNavText}>‹ Prev</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.lightboxNavBtn}
+                onPress={() => {
+                  const nextIdx =
+                    activeImageIndex + 1 < galleryImages.length
+                      ? activeImageIndex + 1
+                      : 0;
+                  setImageSelection({ key: selectedVariantKey, index: nextIdx });
+                  galleryScrollRef.current?.scrollTo({
+                    x: nextIdx * screenWidth,
+                    animated: false,
+                  });
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.lightboxNavText}>Next ›</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1276,5 +1685,223 @@ const styles = StyleSheet.create({
   },
   wishlistFloatingIconActive: {
     color: '#F97316',
+  },
+  actionPanel: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    gap: 12,
+  },
+  preQtyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  preQtyLabel: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F2544',
+  },
+  preQtyControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    backgroundColor: '#F8FAFC',
+    overflow: 'hidden',
+  },
+  preQtyBtn: {
+    width: 34,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  preQtyBtnDisabled: {
+    opacity: 0.45,
+  },
+  preQtyBtnText: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#0F2544',
+  },
+  preQtyValue: {
+    minWidth: 34,
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  quickActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  checkoutShortcutBtn: {
+    flex: 1.4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#0F2544',
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  checkoutShortcutText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  secondaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  secondaryActionBtnSaved: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#F97316',
+  },
+  secondaryActionIcon: {
+    fontSize: 15,
+    color: '#64748B',
+    lineHeight: 17,
+  },
+  secondaryActionIconSaved: {
+    color: '#F97316',
+  },
+  secondaryActionText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0F2544',
+  },
+  secondaryActionTextSaved: {
+    color: '#C2410C',
+  },
+  specTable: {
+    marginTop: 4,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  specTableRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  specTableLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748B',
+    flex: 0.9,
+  },
+  specTableValue: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0F2544',
+    flex: 1.3,
+    textAlign: 'right',
+  },
+  foodCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    gap: 8,
+  },
+  foodHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  dietaryPill: {
+    backgroundColor: '#DCFCE7',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  dietaryPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#166534',
+  },
+  lightboxBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(11, 18, 32, 0.95)',
+    justifyContent: 'space-between',
+  },
+  lightboxTopBar: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  lightboxCounter: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  lightboxCloseBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lightboxCloseText: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  lightboxStage: {
+    flex: 1,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lightboxImage: {
+    width: '100%',
+    height: '100%',
+  },
+  lightboxControls: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 14,
+    paddingHorizontal: 16,
+  },
+  lightboxNavBtn: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  lightboxNavText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
 });

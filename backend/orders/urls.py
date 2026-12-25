@@ -16,6 +16,11 @@ urlpatterns = [
         views.products_json,
         name="api_products_json",
     ),
+    path(
+        "api/products/<int:pk>/similar/",
+        views.similar_products_json,
+        name="product_similar_api",
+    ),
 
     # Public dynamic category listing API
     path(

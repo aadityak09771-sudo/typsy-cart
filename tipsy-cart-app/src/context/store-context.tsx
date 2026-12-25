@@ -139,7 +139,11 @@ type StoreContextValue = {
     options?: RefreshCartOptions
   ) => Promise<void>;
   clearCartLocal: () => Promise<void>;
-  addToCart: (product: CatalogProduct, variant?: ProductVariant | null) => boolean;
+  addToCart: (
+    product: CatalogProduct,
+    variant?: ProductVariant | null,
+    quantity?: number
+  ) => boolean;
   changeQuantity: (productId: number, variantId: number | null, delta: number) => void;
   removeFromCart: (productId: number, variantId: number | null) => void;
   clearCart: (skipConfirm?: boolean) => void;
@@ -1336,7 +1340,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [cart, cartLoaded]);
 
   const addToCart = useCallback(
-    (product: CatalogProduct, variant: ProductVariant | null = null): boolean => {
+    (
+      product: CatalogProduct,
+      variant: ProductVariant | null = null,
+      requestedQuantity = 1
+    ): boolean => {
       if (!cartLoaded) {
         showToast('Please Wait', 'Your cart is still loading.', 'info');
         return false;
@@ -1351,6 +1359,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
 
+      const qtyToAdd = Math.max(
+        1,
+        Math.floor(Number.isFinite(requestedQuantity) ? requestedQuantity : 1)
+      );
       const targetVariantId = variant ? variant.id : null;
       const availableStock = variant ? variant.stock : product.stock;
       const itemPrice = variant ? variant.price : product.price;
@@ -1365,7 +1377,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       const currentItems = cartRef.current;
       const existing = currentItems.find((item) => item.key === key);
-      if (existing && existing.quantity >= availableStock) {
+      const existingQty = existing ? existing.quantity : 0;
+      if (existingQty + qtyToAdd > availableStock) {
         showToast(
           'Stock Limit Reached',
           `Only ${availableStock} units available for this item.`,
@@ -1380,7 +1393,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             item.key === key
               ? {
                   ...item,
-                  quantity: item.quantity + 1,
+                  quantity: item.quantity + qtyToAdd,
                   stock: availableStock,
                   price: itemPrice,
                 }
@@ -1402,7 +1415,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               image_url: itemImage,
               price: itemPrice,
               stock: availableStock,
-              quantity: 1,
+              quantity: qtyToAdd,
             },
           ];
 
@@ -1410,16 +1423,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCart(nextItems);
       playCartAddSound();
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      showToast('Added to Cart', product.name, 'success', {
-        label: 'View Cart',
-        onPress: openCart,
-      });
+      showToast(
+        'Added to Cart',
+        qtyToAdd > 1 ? `${product.name} (${qtyToAdd} units)` : product.name,
+        'success',
+        {
+          label: 'View Cart',
+          onPress: openCart,
+        }
+      );
 
       void enqueueCartMutation(async (token) => {
         await addServerCartItem(
           {
             product_id: product.id,
-            quantity: 1,
+            quantity: qtyToAdd,
             variant_id: targetVariantId,
           },
           token

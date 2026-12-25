@@ -1,5 +1,12 @@
 import { apiClient } from './api';
-import { resolveMediaUrl } from './catalog';
+import {
+  CatalogProduct,
+  createCatalogProductAdapter,
+  formatINR,
+  normalizeProductFoodInfo,
+  ProductFoodInfo,
+  resolveMediaUrl,
+} from './catalog';
 
 export type HeroBannerData = {
   id: number;
@@ -120,6 +127,8 @@ export type HomepageDealProduct = {
   in_stock: boolean;
   image_url: string;
   gallery_images: string[];
+  barcode?: string;
+  food_info?: ProductFoodInfo | null;
   detail_url: string;
 };
 
@@ -366,8 +375,58 @@ function normalizeDealProduct(raw: unknown): HomepageDealProduct | null {
     in_stock: Boolean(raw.in_stock),
     image_url: resolveMediaUrl(asMediaString(raw.image_url)),
     gallery_images: gallery,
+    barcode: raw.barcode != null ? String(raw.barcode) : '',
+    food_info: normalizeProductFoodInfo(raw.food_info),
     detail_url: String(raw.detail_url ?? `/product/${id}/`),
   };
+}
+
+export function buildCatalogProductFromDeal(
+  deal: HomepageDealProduct,
+  existingProducts: CatalogProduct[] = []
+): CatalogProduct {
+  const existing = existingProducts.find((p) => p.id === deal.id);
+  if (existing) {
+    return existing;
+  }
+  const priceNum = Number(deal.price_raw || deal.price || 0);
+  const origNum = Math.max(
+    priceNum,
+    Number(deal.original_price_raw || deal.original_price || priceNum)
+  );
+  return createCatalogProductAdapter({
+    id: deal.id,
+    barcode: deal.barcode ?? '',
+    product_type: deal.is_variable ? 'variable' : 'simple',
+    is_variable: deal.is_variable,
+    name: deal.name,
+    category: deal.category,
+    subcategory: deal.subcategory,
+    category_slug: deal.category_slug,
+    subcategory_slug: deal.subcategory_slug,
+    brand: deal.brand,
+    image_url: deal.image_url,
+    gallery_images: deal.gallery_images,
+    unit: deal.unit,
+    unit_value: deal.unit,
+    pack_size: deal.pack_size,
+    pieces_count: deal.pieces_count,
+    price: priceNum,
+    original_price: origNum,
+    min_price: Number(deal.min_price || priceNum),
+    max_price: Number(deal.max_price || priceNum),
+    price_range_display: deal.has_price_range
+      ? `₹${deal.min_price} – ₹${deal.max_price}`
+      : formatINR(priceNum),
+    discount_enabled: deal.has_discount,
+    discount_type: 'percentage',
+    discount_value: deal.discount_percentage,
+    discount_percentage: deal.discount_percentage,
+    savings_amount: Math.max(0, origNum - priceNum),
+    is_available: deal.in_stock,
+    stock: deal.in_stock ? 99 : 0,
+    food_info: deal.food_info ?? null,
+  });
 }
 
 function normalizeTopCategoryTab(raw: unknown): TopCategoryTabData | null {
