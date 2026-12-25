@@ -184,6 +184,7 @@ TEMPLATES = [
                 "Homepage.context_processors.seo_context",
                 "products.context_processors.admin_ecommerce_context",
                 "accounts.context_processors.customer_storefront_context",
+                "config.portal_pwa.portal_pwa_context",
             ],
         },
     },

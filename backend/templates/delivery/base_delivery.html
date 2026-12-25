@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
+    {% include "includes/portal_pwa_head.html" %}
     <title>{% block title %}Delivery Partner | TipsyCart{% endblock %}</title>
     <link rel="icon" type="image/png" href="{% static 'home/images/tipsycart-logo.png' %}">
     <link rel="stylesheet" href="{% static 'home/css/dashboard.css' %}">
@@ -164,6 +165,7 @@
             <div style="display:flex;align-items:center;gap:8px;min-width:0;">
                 {% if request.user.is_authenticated and partner %}
                     {% include "includes/notification_widget.html" with notif_role="driver" %}
+                    {% include "includes/portal_pwa_install.html" %}
                 {% endif %}
                 {% if partner %}
                     <span id="tc-dp-header-status-pill" class="tc-dp-status-pill {{ partner.availability_status }}">
@@ -179,7 +181,7 @@
                         <input type="hidden" name="target" value="customer">
                         <button type="submit" class="tc-dp-top-link" style="background:none;border:none;cursor:pointer;color:#0f766e;">Customer View</button>
                     </form>
-                    <a id="tc-driver-logout-link" href="{% url 'delivery:logout' %}" class="tc-dp-top-link" style="color:#b91c1c;">Logout</a>
+                    <a id="tc-driver-logout-link" href="{% url 'delivery:logout' %}" class="tc-dp-top-link" style="color:#b91c1c;" data-portal-logout="driver">Logout</a>
                 </nav>
             </div>
         </div>

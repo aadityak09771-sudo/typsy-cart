@@ -4,6 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    {% include "includes/portal_pwa_head.html" %}
     <title>{% block title %}Staff Portal | TipsyCart{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'products/portal_product_full.css' %}?v=1.1">
     <link rel="stylesheet" href="{% static 'home/css/notifications.css' %}?v=1.0">
@@ -260,7 +262,8 @@
                     <a href="{% url 'staff_portal:support' %}" class="tc-nav-link">Support</a>
                 {% endif %}
                 {% include "includes/notification_widget.html" with notif_role="staff" %}
-                <form method="post" action="{% url 'staff_portal:logout' %}" style="margin:0;">
+                {% include "includes/portal_pwa_install.html" %}
+                <form method="post" action="{% url 'staff_portal:logout' %}" style="margin:0;" data-portal-logout="picker">
                     {% csrf_token %}
                     <button type="submit" class="tc-logout-btn">Logout</button>
                 </form>

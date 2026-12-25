@@ -1,0 +1,10 @@
+{% if portal_pwa %}
+<meta name="application-name" content="{{ portal_pwa.name }}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="{{ portal_pwa.short_name }}">
+<meta name="theme-color" content="{{ portal_pwa.theme_color }}">
+<link rel="icon" type="image/png" sizes="192x192" href="{{ portal_pwa.icon_192_url }}">
+<link rel="apple-touch-icon" sizes="180x180" href="{{ portal_pwa.apple_icon_url }}">
+<link rel="manifest" href="{{ portal_pwa.manifest_url }}" crossorigin="use-credentials">
+{% endif %}

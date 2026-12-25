@@ -72,6 +72,7 @@ def delivery_partner_required(view_func):
 
         if hasattr(request, "session"):
             request.session["tc_active_portal"] = "driver"
+        request.delivery_partner = partner
         return view_func(request, *args, **kwargs)
 
     return _wrapped_view

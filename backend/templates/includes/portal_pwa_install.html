@@ -1,0 +1,41 @@
+{% load static %}
+{% if portal_pwa %}
+<style>
+#tc-pwa-install-btn[hidden],
+#tc-pwa-ios-hint[hidden],
+#tc-pwa-update-banner[hidden] {
+    display: none !important;
+}
+</style>
+<span id="tc-portal-pwa-config"
+      data-sw-url="{{ portal_pwa.sw_url }}"
+      data-scope="{{ portal_pwa.scope }}"
+      data-portal-key="{{ portal_pwa.key }}"
+      data-portal-name="{{ portal_pwa.name }}"
+      hidden></span>
+
+<button type="button"
+        id="tc-pwa-install-btn"
+        hidden
+        style="display:inline-flex;align-items:center;gap:5px;background:{{ portal_pwa.theme_color }};color:#ffffff;border:none;border-radius:8px;padding:7px 11px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">
+    📲 Install {{ portal_pwa.short_name }}
+</button>
+
+<div id="tc-pwa-ios-hint"
+     hidden
+     role="status"
+     style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1200;max-width:340px;width:calc(100% - 24px);background:#0f172a;color:#ffffff;padding:12px 14px;border-radius:12px;font-size:12.5px;box-shadow:0 12px 30px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+    <span>Tap Share and choose <strong>Add to Home Screen</strong> to install {{ portal_pwa.name }}.</span>
+    <button type="button" id="tc-pwa-ios-hint-close" aria-label="Close" style="background:rgba(255,255,255,0.16);color:#fff;border:0;border-radius:6px;padding:4px 8px;font-weight:700;cursor:pointer;">✕</button>
+</div>
+
+<div id="tc-pwa-update-banner"
+     hidden
+     role="status"
+     style="position:fixed;bottom:16px;right:16px;z-index:1200;background:#0f172a;color:#fff;padding:10px 14px;border-radius:12px;font-size:12.5px;box-shadow:0 12px 28px rgba(15,23,42,0.25);display:flex;align-items:center;gap:10px;">
+    <span>App update ready for {{ portal_pwa.short_name }}.</span>
+    <button type="button" id="tc-pwa-update-reload" style="background:{{ portal_pwa.theme_color }};color:#fff;border:0;border-radius:8px;padding:5px 10px;font-weight:700;cursor:pointer;">Reload</button>
+</div>
+
+<script src="{% static 'home/js/portal_pwa.js' %}?v={{ portal_pwa.version }}" defer></script>
+{% endif %}
