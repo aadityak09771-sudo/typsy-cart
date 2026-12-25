@@ -1,9 +1,18 @@
 from django.urls import path
+from config.portal_pwa import portal_icon_view, portal_manifest_view, portal_sw_view
 from . import views
 
 app_name = "vendors"
 
 urlpatterns = [
+    # Private Vendor PWA
+    path("manifest.webmanifest", portal_manifest_view, {"portal_key": "vendor"}, name="pwa_manifest"),
+    path("sw.js", portal_sw_view, {"portal_key": "vendor"}, name="pwa_sw"),
+    path("icons/icon-192.png", portal_icon_view, {"portal_key": "vendor", "size": 192, "maskable": False}, name="pwa_icon_192"),
+    path("icons/icon-512.png", portal_icon_view, {"portal_key": "vendor", "size": 512, "maskable": False}, name="pwa_icon_512"),
+    path("icons/icon-maskable-512.png", portal_icon_view, {"portal_key": "vendor", "size": 512, "maskable": True}, name="pwa_icon_maskable_512"),
+    path("icons/apple-touch-icon.png", portal_icon_view, {"portal_key": "vendor", "size": 180, "maskable": False}, name="pwa_apple_icon"),
+
     path("login/", views.vendor_login_view, name="login"),
     path("setup-password/<path:token>/", views.vendor_setup_password_view, name="setup_password"),
     path("logout/", views.vendor_logout_view, name="logout"),
