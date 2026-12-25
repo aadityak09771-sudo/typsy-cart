@@ -542,9 +542,10 @@
         </nav>
 
         <!-- Toast Notification when item is added -->
-        <div id="cart-floating-toast" class="cart-floating-toast" aria-live="polite">
+        <div id="cart-floating-toast" class="cart-floating-toast" role="status" aria-live="polite">
             <span class="toast-icon">✓</span>
             <span id="cart-toast-text">Added to cart!</span>
+            <button type="button" id="cart-toast-view-btn" class="cart-toast-view-btn">View Cart</button>
         </div>
 
         <!-- Delivery Location Selector Modal (Consent-gated GPS + Locality Search + Manual / Saved Addresses) -->
@@ -779,6 +780,7 @@
         </aside>
     {% endif %}
 
+    {{ location_config|json_script:"tc-location-config-data" }}
     <script>
         window.TIPSYCART_IS_AUTHENTICATED = {% if user.is_authenticated %}true{% else %}false{% endif %};
         window.TIPSYCART_USER_KEY = "{% if user.is_authenticated %}u{{ user.id }}{% else %}guest{% endif %}";

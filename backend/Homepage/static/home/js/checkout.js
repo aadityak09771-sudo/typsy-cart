@@ -721,7 +721,12 @@ document.addEventListener("DOMContentLoaded", () => {
         if (a.address_line) {
             const addrEl = document.getElementById("address");
             if (addrEl && (isSavedAddr || !String(addrEl.value || "").trim())) {
-                addrEl.value = String(a.address_line);
+                let addrText = String(a.address_line).trim();
+                const lm = String(a.landmark || "").trim();
+                if (lm && !addrText.toLowerCase().includes(lm.toLowerCase())) {
+                    addrText = `${addrText}, ${lm.toLowerCase().startsWith("near ") ? lm : `Near ${lm}`}`;
+                }
+                addrEl.value = addrText;
                 addressAutoSynced = false;
             }
         }

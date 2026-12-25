@@ -18,6 +18,8 @@ export type BrandToastState = {
   title: string;
   message?: string;
   tone: BrandToastTone;
+  actionLabel?: string;
+  onAction?: () => void;
 };
 
 export type BrandDialogButton = {
@@ -77,7 +79,7 @@ export function BrandedToast({
       }).start(() => {
         onDismiss();
       });
-    }, 2200);
+    }, 2500);
 
     return () => clearTimeout(timer);
   }, [toast, anim, onDismiss]);
@@ -127,6 +129,18 @@ export function BrandedToast({
             </Text>
           ) : null}
         </View>
+        {toast.actionLabel && toast.onAction ? (
+          <Pressable
+            style={styles.toastActionBtn}
+            onPress={() => {
+              const handler = toast.onAction;
+              onDismiss();
+              handler?.();
+            }}
+          >
+            <Text style={styles.toastActionText}>{toast.actionLabel}</Text>
+          </Pressable>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -366,6 +380,18 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '600',
     marginTop: 1,
+  },
+  toastActionBtn: {
+    backgroundColor: '#F97316',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    marginLeft: 4,
+  },
+  toastActionText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
   },
   backdrop: {
     flex: 1,

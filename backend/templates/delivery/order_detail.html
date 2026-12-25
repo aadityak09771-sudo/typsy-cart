@@ -240,6 +240,7 @@
                     </p>
                     <p><strong>Complete Address:</strong><br>
                         {% if order.house_flat_number %}{{ order.house_flat_number }}{% if order.floor_number %}, Floor {{ order.floor_number }}{% endif %}<br>{% endif %}
+                        {% if order.building_street %}{{ order.building_street }}{% if order.area_locality %}, {{ order.area_locality }}{% endif %}<br>{% endif %}
                         {{ order.address }}, {{ order.city }}, {{ order.state }} - {{ order.pincode }}
                     </p>
                     {% if order.delivery_instructions %}

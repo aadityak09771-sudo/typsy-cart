@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -69,6 +69,7 @@ const EMPTY_FORM: AddressFormState = {
 };
 
 const LABEL_OPTIONS: AddressLabel[] = ['House', 'Office', 'Other'];
+type TrackedAddressField = 'city' | 'state' | 'pincode' | 'address_line';
 
 export default function AddressesScreen() {
   const router = useRouter();
@@ -97,6 +98,12 @@ export default function AddressesScreen() {
   const [busyAddressId, setBusyAddressId] = useState<number | null>(null);
   const [formError, setFormError] = useState('');
   const [form, setForm] = useState<AddressFormState>(EMPTY_FORM);
+  const userEditedFieldsRef = useRef<Record<TrackedAddressField, boolean>>({
+    city: false,
+    state: false,
+    pincode: false,
+    address_line: false,
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -117,10 +124,25 @@ export default function AddressesScreen() {
     field: K,
     value: AddressFormState[K]
   ) {
+    const trackedKey: keyof AddressFormState = field;
+    if (
+      trackedKey === 'city' ||
+      trackedKey === 'state' ||
+      trackedKey === 'pincode' ||
+      trackedKey === 'address_line'
+    ) {
+      userEditedFieldsRef.current[trackedKey] = true;
+    }
     setForm((current) => ({ ...current, [field]: value }));
   }
 
   function openAddForm() {
+    userEditedFieldsRef.current = {
+      city: false,
+      state: false,
+      pincode: false,
+      address_line: false,
+    };
     setEditingId(null);
     setFormError('');
     setForm({
@@ -142,6 +164,12 @@ export default function AddressesScreen() {
   }
 
   function openEditForm(item: CustomerAddressRecord) {
+    userEditedFieldsRef.current = {
+      city: true,
+      state: true,
+      pincode: true,
+      address_line: true,
+    };
     setEditingId(item.id);
     setFormError('');
     setForm({
@@ -166,26 +194,38 @@ export default function AddressesScreen() {
   }
 
   function handleResolvedAddress(resolved: ResolvedLocationFields) {
+    const edited = userEditedFieldsRef.current;
+    if (resolved.fromPreset) {
+      userEditedFieldsRef.current = {
+        city: false,
+        state: false,
+        pincode: false,
+        address_line: false,
+      };
+    }
     setForm((current) => {
-      if (resolved.overwriteEmptyFields) {
-        return {
-          ...current,
-          city: resolved.city || current.city,
-          state: resolved.state || current.state,
-          pincode: resolved.pincode || current.pincode,
-          address_line: current.address_line.trim()
-            ? current.address_line
-            : resolved.address_line || '',
-        };
-      }
+      const nextCity =
+        !edited.city && resolved.city ? resolved.city : current.city;
+      const nextState =
+        !edited.state && resolved.state ? resolved.state : current.state;
+      const nextPincode =
+        !edited.pincode || resolved.fromPreset
+          ? resolved.pincode
+            ? resolved.pincode
+            : resolved.pincodeMissing && !resolved.fromPreset
+              ? ''
+              : current.pincode
+          : current.pincode;
+      const nextAddr =
+        (!edited.address_line || resolved.fromPreset) && resolved.address_line
+          ? resolved.address_line
+          : current.address_line;
       return {
         ...current,
-        city: current.city.trim() ? current.city : resolved.city || current.city,
-        state: current.state.trim() ? current.state : resolved.state || current.state,
-        pincode: current.pincode.trim() ? current.pincode : resolved.pincode || '',
-        address_line: current.address_line.trim()
-          ? current.address_line
-          : resolved.address_line || '',
+        city: nextCity,
+        state: nextState,
+        pincode: nextPincode,
+        address_line: nextAddr,
       };
     });
   }

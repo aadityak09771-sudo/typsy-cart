@@ -240,11 +240,13 @@ class Order(models.Model):
 
     def get_google_maps_search_url(self) -> str:
         """
-        Return the free Google Maps URL (no API key required) searching by the
-        complete customer delivery address.
+        Return the free Google Maps URL (no API key required) using exact validated
+        order coordinates when available, or full delivery address otherwise.
         """
         from urllib.parse import quote_plus
 
+        if self.has_valid_coordinates:
+            return f"https://www.google.com/maps/search/?api=1&query={self.delivery_latitude},{self.delivery_longitude}"
         full_addr = ", ".join(p for p in [self.address, self.city, self.state, self.pincode] if p)
         return f"https://www.google.com/maps/search/?api=1&query={quote_plus(full_addr)}"
 

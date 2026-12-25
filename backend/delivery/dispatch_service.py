@@ -635,9 +635,9 @@ def get_order_dispatch_summary(order: Order) -> dict:
 
 def get_store_pickup_context() -> dict:
     """Return configured Store address & Google Maps directions URL for driver pickup."""
-    from Homepage.models import StoreSetting
+    from accounts.serviceability import get_store_metadata
 
-    store = StoreSetting.get_settings()
+    meta = get_store_metadata()
     store_loc = get_configured_store_location()
     if store_loc:
         lat, lng = store_loc
@@ -647,13 +647,14 @@ def get_store_pickup_context() -> dict:
         has_coords = True
     else:
         maps_url = (
-            f"https://www.google.com/maps/dir/?api=1&destination={quote_plus(store.store_address)}&travelmode=two-wheeler"
+            f"https://www.google.com/maps/dir/?api=1&destination={quote_plus(meta['address'])}&travelmode=two-wheeler"
         )
         has_coords = False
 
     return {
-        "store_name": store.store_name,
-        "store_address": store.store_address,
+        "store_name": meta["name"],
+        "store_address": meta["address"],
+        "store_pincode": meta["pincode"],
         "store_has_coordinates": has_coords,
         "store_google_maps_url": maps_url,
     }

@@ -165,6 +165,11 @@ def validate_delivery_details(data, *, require_coordinates=True):
     if len(values["address"]) > 255:
         values["address"] = values["address"][:255]
 
+    landmark = str(data.get("landmark") or "").strip()[:120]
+    if landmark and landmark.lower() not in values["address"].lower():
+        near_text = landmark if landmark.lower().startswith("near ") else f"Near {landmark}"
+        values["address"] = f"{values['address']}, {near_text}"[:255]
+
     if len(values["city"]) > 100 or len(values["state"]) > 100:
         return None, "City or state is too long."
 

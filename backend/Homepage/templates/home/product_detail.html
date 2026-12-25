@@ -2076,9 +2076,6 @@ document.addEventListener("DOMContentLoaded", function () {
                     if (typeof showCartToast === "function") {
                         showCartToast(`${productName} (${variantTitle}) added to cart!`);
                     }
-                    if (typeof openCartDrawer === "function") {
-                        openCartDrawer();
-                    }
                 }
             } catch (err) {
                 alert(err.message || "Could not add variant to cart. Please try again.");
@@ -2217,9 +2214,6 @@ document.addEventListener("DOMContentLoaded", function () {
                     if (!res.ok) throw new Error(data.error || "Could not add to cart");
                     if (typeof showCartToast === "function") {
                         showCartToast(`${name} added to cart!`);
-                    }
-                    if (typeof openCartDrawer === "function") {
-                        openCartDrawer();
                     }
                 } catch (e) {
                     alert(e.message || "Failed to add to cart.");

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -16,6 +16,7 @@ import { useStore } from '@/context/store-context';
 import {
   calculateDistanceKmToStore,
   CustomerAddressRecord,
+  fetchLocationConfig,
   hasValidCoords,
   isManualKanpurLocation,
   SelectedDeliveryLocation,
@@ -71,11 +72,24 @@ export function LocationPickerModal({
   const [longitude, setLongitude] = useState('');
   const [restrictionError, setRestrictionError] = useState('');
   const [confirmDraft, setConfirmDraft] = useState<LocationConfirmDraft | null>(null);
+  const userEditedRef = useRef({
+    city: false,
+    state: false,
+    pincode: false,
+    address_line: false,
+  });
 
   useEffect(() => {
     if (!visible) {
       return;
     }
+    userEditedRef.current = {
+      city: false,
+      state: false,
+      pincode: false,
+      address_line: false,
+    };
+    void fetchLocationConfig();
     const syncTimer = setTimeout(() => {
       setRestrictionError('');
       setConfirmDraft(null);
@@ -129,23 +143,29 @@ export function LocationPickerModal({
   }, [visible, selectedLocation, pendingDetectedLocation]);
 
   function handleResolvedAddress(fields: ResolvedLocationFields) {
-    if (fields.overwriteEmptyFields) {
-      if (fields.city) setCity(fields.city);
-      if (fields.state) setStateName(fields.state);
-      if (fields.pincode) setPincode(fields.pincode);
-      if (fields.address_line) setAddressLine(fields.address_line);
-      return;
+    const edited = userEditedRef.current;
+    if (fields.fromPreset) {
+      userEditedRef.current = {
+        city: false,
+        state: false,
+        pincode: false,
+        address_line: false,
+      };
     }
-    if (fields.city && !city.trim()) {
+    if (!edited.city && fields.city) {
       setCity(fields.city);
     }
-    if (fields.state && !stateName.trim()) {
+    if (!edited.state && fields.state) {
       setStateName(fields.state);
     }
-    if (fields.pincode && !pincode.trim()) {
-      setPincode(fields.pincode);
+    if (!edited.pincode || fields.fromPreset) {
+      if (fields.pincode) {
+        setPincode(fields.pincode);
+      } else if (fields.pincodeMissing && !fields.fromPreset) {
+        setPincode('');
+      }
     }
-    if (fields.address_line && !addressLine.trim()) {
+    if ((!edited.address_line || fields.fromPreset) && fields.address_line) {
       setAddressLine(fields.address_line);
     }
   }
@@ -502,7 +522,10 @@ export function LocationPickerModal({
                 <TextInput
                   style={styles.input}
                   value={city}
-                  onChangeText={setCity}
+                  onChangeText={(v) => {
+                    userEditedRef.current.city = true;
+                    setCity(v);
+                  }}
                   placeholder="Kanpur"
                   editable={!locationSelecting}
                 />
@@ -512,7 +535,10 @@ export function LocationPickerModal({
                 <TextInput
                   style={styles.input}
                   value={pincode}
-                  onChangeText={(v) => setPincode(v.replace(/\D/g, '').slice(0, 6))}
+                  onChangeText={(v) => {
+                    userEditedRef.current.pincode = true;
+                    setPincode(v.replace(/\D/g, '').slice(0, 6));
+                  }}
                   placeholder="6-digit PIN"
                   keyboardType="number-pad"
                   maxLength={6}
@@ -525,7 +551,10 @@ export function LocationPickerModal({
             <TextInput
               style={styles.input}
               value={addressLine}
-              onChangeText={setAddressLine}
+              onChangeText={(v) => {
+                userEditedRef.current.address_line = true;
+                setAddressLine(v);
+              }}
               placeholder="House no, building, street, locality"
               editable={!locationSelecting}
             />
