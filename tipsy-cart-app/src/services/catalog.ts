@@ -52,9 +52,24 @@ export type ProductVariant = {
   images: string[];
 };
 
+export type ProductFoodInfo = {
+  has_data: boolean;
+  is_food_item: boolean;
+  dietary_preference: string;
+  dietary_label: string;
+  ingredients: string;
+  allergen_info: string;
+  storage_instructions: string;
+  manufacture_date: string;
+  best_before_info: string;
+  manufacturer_packer_details: string;
+  fssai_license_number: string;
+};
+
 export type CatalogProduct = {
   id: number;
   product_number: string;
+  barcode: string;
   product_type: string;
   is_variable: boolean;
   name: string;
@@ -87,6 +102,7 @@ export type CatalogProduct = {
   is_featured: boolean;
   is_available: boolean;
   stock: number;
+  food_info: ProductFoodInfo | null;
   colours: ProductColour[];
   sizes: ProductSize[];
   variants: ProductVariant[];
@@ -262,6 +278,92 @@ export function normalizeVariant(raw: any): ProductVariant | null {
   };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function normalizeProductFoodInfo(raw: unknown): ProductFoodInfo | null {
+  if (!isPlainRecord(raw) || !raw.has_data) {
+    return null;
+  }
+  return {
+    has_data: true,
+    is_food_item: Boolean(raw.is_food_item),
+    dietary_preference: String(raw.dietary_preference ?? ''),
+    dietary_label: String(raw.dietary_label ?? ''),
+    ingredients: String(raw.ingredients ?? ''),
+    allergen_info: String(raw.allergen_info ?? ''),
+    storage_instructions: String(raw.storage_instructions ?? ''),
+    manufacture_date: String(raw.manufacture_date ?? ''),
+    best_before_info: String(raw.best_before_info ?? ''),
+    manufacturer_packer_details: String(raw.manufacturer_packer_details ?? ''),
+    fssai_license_number: String(raw.fssai_license_number ?? ''),
+  };
+}
+
+export type CatalogProductAdapterInput = Partial<CatalogProduct> &
+  Pick<CatalogProduct, 'id' | 'name' | 'price'>;
+
+export function createCatalogProductAdapter(
+  fields: CatalogProductAdapterInput
+): CatalogProduct {
+  const price = toSafeNumber(fields.price, 0);
+  const original_price = Math.max(
+    price,
+    toSafeNumber(fields.original_price, price)
+  );
+  const stock = Math.max(0, Math.floor(toSafeNumber(fields.stock, 0)));
+
+  return {
+    id: fields.id,
+    product_number: fields.product_number ?? '',
+    barcode: fields.barcode ?? '',
+    product_type:
+      fields.product_type ?? (fields.is_variable ? 'variable' : 'simple'),
+    is_variable: Boolean(fields.is_variable),
+    name: fields.name,
+    description: fields.description ?? '',
+    category: fields.category ?? '',
+    subcategory: fields.subcategory ?? '',
+    category_id: fields.category_id ?? null,
+    category_slug: fields.category_slug ?? '',
+    subcategory_id: fields.subcategory_id ?? null,
+    subcategory_slug: fields.subcategory_slug ?? '',
+    brand: fields.brand ?? '',
+    image_url: fields.image_url ?? '',
+    gallery_images: fields.gallery_images ?? [],
+    unit_type: fields.unit_type ?? 'none',
+    unit: fields.unit ?? '',
+    unit_value: fields.unit_value ?? '',
+    pack_size: fields.pack_size ?? '',
+    pieces_count: fields.pieces_count ?? null,
+    unit_selector_label: fields.unit_selector_label ?? 'Select Option',
+    price,
+    original_price,
+    min_price: toSafeNumber(fields.min_price, price),
+    max_price: toSafeNumber(fields.max_price, price),
+    price_range_display: fields.price_range_display ?? formatINR(price),
+    discount_enabled: fields.discount_enabled ?? original_price > price,
+    discount_type: fields.discount_type ?? 'percentage',
+    discount_value: toSafeNumber(fields.discount_value, 0),
+    discount_percentage: Math.max(
+      0,
+      Math.round(toSafeNumber(fields.discount_percentage, 0))
+    ),
+    savings_amount: Math.max(
+      0,
+      toSafeNumber(fields.savings_amount, Math.max(0, original_price - price))
+    ),
+    is_featured: Boolean(fields.is_featured),
+    is_available: fields.is_available ?? stock > 0,
+    stock,
+    food_info: normalizeProductFoodInfo(fields.food_info),
+    colours: fields.colours ?? [],
+    sizes: fields.sizes ?? [],
+    variants: fields.variants ?? [],
+  };
+}
+
 export function normalizeCatalogProduct(raw: any): CatalogProduct | null {
   const id = Number(raw?.id);
   const price = toSafeNumber(raw?.price, NaN);
@@ -305,10 +407,12 @@ export function normalizeCatalogProduct(raw: any): CatalogProduct | null {
 
   const stock = Math.max(0, Math.floor(toSafeNumber(raw?.stock, 0)));
   const original_price = Math.max(price, toSafeNumber(raw?.original_price, price));
+  const food_info = normalizeProductFoodInfo(raw?.food_info);
 
   return {
     id,
     product_number: String(raw?.product_number ?? ''),
+    barcode: String(raw?.barcode ?? ''),
     product_type: String(raw?.product_type ?? 'simple'),
     is_variable: Boolean(raw?.is_variable),
     name: raw.name,
@@ -345,6 +449,7 @@ export function normalizeCatalogProduct(raw: any): CatalogProduct | null {
     is_available:
       typeof raw?.is_available === 'boolean' ? raw.is_available : stock > 0,
     stock,
+    food_info,
     colours,
     sizes,
     variants,

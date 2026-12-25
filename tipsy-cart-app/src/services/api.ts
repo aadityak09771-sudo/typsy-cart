@@ -1,4 +1,5 @@
 import { AxiosError, create as createAxiosClient, isAxiosError } from 'axios';
+import type { ProductFoodInfo } from './catalog';
 import {
   AuthUser,
   clearAuthSession,
@@ -278,6 +279,8 @@ export type WishlistProductSummary = {
   is_purchasable: boolean;
   is_variable?: boolean;
   variant_title?: string;
+  barcode?: string;
+  food_info?: ProductFoodInfo | null;
   url: string;
 };
 

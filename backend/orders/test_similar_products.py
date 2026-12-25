@@ -202,6 +202,9 @@ class SimilarProductsAPITests(TestCase):
         self.assertGreater(first["discount_percentage"], 0)
         self.assertTrue(first["is_available"])
         self.assertIn("image_url", first)
+        self.assertIn("product_number", first)
+        self.assertIn("barcode", first)
+        self.assertIn("food_info", first)
 
     def test_similar_products_works_across_groceries_personal_care_and_household(self):
         pairs = [

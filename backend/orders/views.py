@@ -460,10 +460,29 @@ def _serialize_product_json(product):
 
     prod_disc_pct = product.discount_percentage if product.price is not None else 0
     prod_savings = product.savings_amount if product.price is not None else Decimal("0.00")
+    has_food_data = bool(product.has_food_compliance_data)
+    food_info_payload = (
+        {
+            "has_data": True,
+            "is_food_item": bool(product.is_food_item),
+            "dietary_preference": product.dietary_preference or "",
+            "dietary_label": product.get_dietary_preference_display() if product.dietary_preference else "",
+            "ingredients": (product.ingredients or "").strip(),
+            "allergen_info": (product.allergen_info or "").strip(),
+            "storage_instructions": (product.storage_instructions or "").strip(),
+            "manufacture_date": product.manufacture_date.isoformat() if product.manufacture_date else "",
+            "best_before_info": (product.best_before_info or "").strip(),
+            "manufacturer_packer_details": (product.manufacturer_packer_details or "").strip(),
+            "fssai_license_number": (product.fssai_license_number or "").strip(),
+        }
+        if has_food_data
+        else None
+    )
 
     return {
         "id": product.id,
         "product_number": product.product_number or "",
+        "barcode": product.barcode or "",
         "product_type": product.product_type,
         "is_variable": is_var,
         "name": product.name,
@@ -498,6 +517,7 @@ def _serialize_product_json(product):
         "is_featured": product.is_featured,
         "is_available": total_stock > 0 and product.is_available if is_var else (product.is_available and base_stock > 0),
         "stock": total_stock if is_var else base_stock,
+        "food_info": food_info_payload,
         "colours": colours_payload,
         "sizes": prod_sizes,
         "variants": variants_payload,

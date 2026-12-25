@@ -26,6 +26,7 @@ type SimilarProductsSectionProps = {
   error: string;
   onRetry: () => void;
   onOpenProduct: (item: CatalogProduct) => void;
+  onViewAllCategory?: () => void;
 };
 
 type SimilarProductCardProps = {
@@ -186,6 +187,7 @@ export function SimilarProductsSection({
   error,
   onRetry,
   onOpenProduct,
+  onViewAllCategory,
 }: SimilarProductsSectionProps) {
   const { width: screenWidth } = useWindowDimensions();
   const cardWidth = Math.max(150, Math.min(182, Math.round(screenWidth * 0.43)));
@@ -211,7 +213,17 @@ export function SimilarProductsSection({
           <Text style={styles.eyebrow}>RECOMMENDED FOR YOU</Text>
           <Text style={styles.title}>Similar Products</Text>
         </View>
-        {currentProduct.category ? (
+        {currentProduct.category && onViewAllCategory ? (
+          <TouchableOpacity
+            style={styles.categoryTagBtn}
+            onPress={onViewAllCategory}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.categoryTagText} numberOfLines={1}>
+              View All in {currentProduct.category} →
+            </Text>
+          </TouchableOpacity>
+        ) : currentProduct.category ? (
           <View style={styles.categoryTag}>
             <Text style={styles.categoryTagText} numberOfLines={1}>
               {currentProduct.category}
@@ -311,13 +323,22 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   categoryTag: {
-    maxWidth: 130,
+    maxWidth: 150,
     backgroundColor: '#FFF7ED',
     borderWidth: 1,
     borderColor: '#FED7AA',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 4,
+  },
+  categoryTagBtn: {
+    maxWidth: 195,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#F97316',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
   },
   categoryTagText: {
     fontSize: 11,
