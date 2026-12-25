@@ -239,6 +239,39 @@ class CustomerAddressSetDefaultAPIView(APIView):
         return Response({"success": True, "address": serialize_address(addr)})
 
 
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def location_config_api(request):
+    """Public single-source-of-truth store metadata, 10 km radius, and verified Kanpur localities."""
+    from accounts.serviceability import get_location_config_payload
+
+    return JsonResponse(get_location_config_payload())
+
+
+@api_view(["GET", "POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def check_delivery_serviceability_api(request):
+    """Validate distance & 10 km Kanpur delivery eligibility using centralized Django rules."""
+    from accounts.serviceability import calculate_distance_and_serviceability, get_store_metadata
+
+    payload = request.data if (request.method == "POST" and isinstance(request.data, dict)) else request.GET
+    raw_lat = payload.get("latitude") if "latitude" in payload else payload.get("lat")
+    raw_lng = payload.get("longitude") if "longitude" in payload else payload.get("lng")
+    city = str(payload.get("city") or "Kanpur").strip()[:100]
+    pincode = str(payload.get("pincode") or "").strip()[:10]
+
+    result = calculate_distance_and_serviceability(raw_lat, raw_lng, city=city, pincode=pincode)
+    store = get_store_metadata()
+    response_body = {
+        "success": True,
+        "store": store,
+        **result,
+    }
+    return JsonResponse(response_body, status=200 if result["serviceable"] else 400)
+
+
 @api_view(["POST"])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([AllowAny])
@@ -247,28 +280,43 @@ def select_delivery_location(request):
     Persist active storefront delivery location (area/city/pincode/coordinates or own saved address)
     in session without exposing customer PII across sessions. Supports Token and Session auth.
     """
+    from accounts.serviceability import (
+        MISSING_COORDINATES_MESSAGE,
+        calculate_distance_and_serviceability,
+        get_store_metadata,
+    )
+
     data = request.data
     if not isinstance(data, dict):
         return JsonResponse({"success": False, "error": "Invalid request format."}, status=400)
 
     raw_request = getattr(request, "_request", request)
+    store_meta = get_store_metadata()
 
     address_id = data.get("address_id")
     if address_id:
         if not request.user.is_authenticated:
             return JsonResponse({"success": False, "error": "Authentication required for saved addresses."}, status=401)
         addr = get_object_or_404(CustomerAddress, pk=address_id, user=request.user)
-        from accounts.serviceability import validate_manual_delivery_location
-
-        ok, err_msg, dist_km = validate_manual_delivery_location(
-            addr.city,
-            addr.pincode,
+        svc = calculate_distance_and_serviceability(
             addr.latitude,
             addr.longitude,
+            city=addr.city,
+            pincode=addr.pincode,
         )
-        if not ok:
+        if not svc["serviceable"]:
             return JsonResponse(
-                {"success": False, "serviceable": False, "error": err_msg, "distance_km": dist_km},
+                {
+                    "success": False,
+                    "serviceable": False,
+                    "error": svc["error"],
+                    "distance_km": svc["distance_km"],
+                    "straight_line_distance_km": svc["straight_line_distance_km"],
+                    "estimated_road_distance_km": svc["estimated_road_distance_km"],
+                    "distance_type": svc["distance_type"],
+                    "delivery_radius_km": svc["delivery_radius_km"],
+                    "store": store_meta,
+                },
                 status=400,
             )
         loc_payload = {
@@ -288,11 +336,24 @@ def select_delivery_location(request):
             "pincode": addr.pincode,
             "latitude": str(addr.latitude) if addr.latitude is not None else "",
             "longitude": str(addr.longitude) if addr.longitude is not None else "",
-            "distance_km": dist_km,
+            "distance_km": svc["distance_km"],
+            "straight_line_distance_km": svc["straight_line_distance_km"],
+            "estimated_road_distance_km": svc["estimated_road_distance_km"],
+            "distance_type": svc["distance_type"],
             "display": _format_location_display(addr.address_line, addr.city, addr.pincode),
         }
         raw_request.session["tipsycart_delivery_location"] = loc_payload
-        return JsonResponse({"success": True, "serviceable": True, "distance_km": dist_km, "location": loc_payload})
+        return JsonResponse({
+            "success": True,
+            "serviceable": True,
+            "distance_km": svc["distance_km"],
+            "straight_line_distance_km": svc["straight_line_distance_km"],
+            "estimated_road_distance_km": svc["estimated_road_distance_km"],
+            "distance_type": svc["distance_type"],
+            "delivery_radius_km": svc["delivery_radius_km"],
+            "store": store_meta,
+            "location": loc_payload,
+        })
 
     city = str(data.get("city") or "Kanpur").strip()[:100]
     state = str(data.get("state") or "Uttar Pradesh").strip()[:100]
@@ -309,19 +370,25 @@ def select_delivery_location(request):
         data.get("address_line") or data.get("building_street") or data.get("area_locality") or ""
     ).strip()
     if (lat is None or lng is None) and not manual_street:
-        from accounts.serviceability import MISSING_COORDINATES_MESSAGE
-
         return JsonResponse(
             {"success": False, "serviceable": False, "error": MISSING_COORDINATES_MESSAGE, "distance_km": None},
             status=400,
         )
 
-    from accounts.serviceability import validate_manual_delivery_location
-
-    ok, err_msg, dist_km = validate_manual_delivery_location(city, pincode, lat, lng)
-    if not ok:
+    svc = calculate_distance_and_serviceability(lat, lng, city=city, pincode=pincode)
+    if not svc["serviceable"]:
         return JsonResponse(
-            {"success": False, "serviceable": False, "error": err_msg, "distance_km": dist_km},
+            {
+                "success": False,
+                "serviceable": False,
+                "error": svc["error"],
+                "distance_km": svc["distance_km"],
+                "straight_line_distance_km": svc["straight_line_distance_km"],
+                "estimated_road_distance_km": svc["estimated_road_distance_km"],
+                "distance_type": svc["distance_type"],
+                "delivery_radius_km": svc["delivery_radius_km"],
+                "store": store_meta,
+            },
             status=400,
         )
 
@@ -330,6 +397,11 @@ def select_delivery_location(request):
         "label": str(data.get("label") or "Selected Location").strip()[:40],
         "full_name": str(data.get("full_name") or "").strip()[:150],
         "phone": str(data.get("phone") or "").strip()[:15],
+        "house_flat_number": str(data.get("house_flat_number") or "").strip()[:120],
+        "floor_number": str(data.get("floor_number") or "").strip()[:60],
+        "building_street": str(data.get("building_street") or "").strip()[:180],
+        "area_locality": str(data.get("area_locality") or "").strip()[:180],
+        "delivery_instructions": str(data.get("delivery_instructions") or "").strip()[:250],
         "address_line": str(data.get("address_line") or "").strip()[:255],
         "landmark": str(data.get("landmark") or "").strip()[:150],
         "city": city,
@@ -337,7 +409,10 @@ def select_delivery_location(request):
         "pincode": pincode,
         "latitude": str(lat) if lat is not None else "",
         "longitude": str(lng) if lng is not None else "",
-        "distance_km": dist_km,
+        "distance_km": svc["distance_km"],
+        "straight_line_distance_km": svc["straight_line_distance_km"],
+        "estimated_road_distance_km": svc["estimated_road_distance_km"],
+        "distance_type": svc["distance_type"],
         "display": _format_location_display(
             str(data.get("address_line") or "").strip(),
             city,
@@ -345,7 +420,17 @@ def select_delivery_location(request):
         ),
     }
     raw_request.session["tipsycart_delivery_location"] = loc_payload
-    return JsonResponse({"success": True, "serviceable": True, "distance_km": dist_km, "location": loc_payload})
+    return JsonResponse({
+        "success": True,
+        "serviceable": True,
+        "distance_km": svc["distance_km"],
+        "straight_line_distance_km": svc["straight_line_distance_km"],
+        "estimated_road_distance_km": svc["estimated_road_distance_km"],
+        "distance_type": svc["distance_type"],
+        "delivery_radius_km": svc["delivery_radius_km"],
+        "store": store_meta,
+        "location": loc_payload,
+    })
 
 
 def reverse_geocode_location(request):
@@ -372,8 +457,11 @@ def reverse_geocode_location(request):
     fresh = str(request.GET.get("fresh") or "").strip().lower() in ("1", "true", "yes")
     cache_key = f"tc_revgeo_v2_{round(float(lat), 5)}_{round(float(lng), 5)}"
     cached = None if fresh else cache.get(cache_key)
+    from accounts.serviceability import calculate_distance_and_serviceability
+
+    store_distance = calculate_distance_and_serviceability(lat, lng)
     if cached is not None:
-        return JsonResponse(cached)
+        return JsonResponse({**cached, "store_distance": store_distance})
 
     provider = getattr(settings, "GEOCODING_PROVIDER", "nominatim")
     api_key = getattr(settings, "GEOCODING_API_KEY", "")
@@ -439,6 +527,7 @@ def reverse_geocode_location(request):
         "latitude": str(lat),
         "longitude": str(lng),
         "address": parsed,
+        "store_distance": store_distance,
     }
     if available:
         cache.set(cache_key, payload, timeout=86400)

@@ -34,6 +34,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const continueBtn = document.getElementById("drawer-continue-btn");
     const toast = document.getElementById("cart-floating-toast");
     const toastText = document.getElementById("cart-toast-text");
+    const toastViewBtn = document.getElementById("cart-toast-view-btn");
 
     let toastTimer = null;
 
@@ -159,11 +160,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
     let lastCartSoundAt = 0;
 
+    if (toastViewBtn) {
+        toastViewBtn.addEventListener("click", () => {
+            clearTimeout(toastTimer);
+            if (toast) toast.classList.remove("show");
+            openCartDrawer();
+        });
+    }
+
     function showCartToast(itemName) {
         if (!toast) return;
         if (toastText) {
             toastText.textContent = itemName
-                ? `Product added to cart successfully! (${itemName})`
+                ? `Added to cart: ${itemName}`
                 : `Product added to cart successfully!`;
         }
         toast.classList.add("show");
@@ -175,7 +184,7 @@ document.addEventListener("DOMContentLoaded", () => {
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => {
             toast.classList.remove("show");
-        }, 2400);
+        }, 2500);
     }
 
     async function syncBackendCartAdd(productId, quantity, variantId) {
@@ -698,7 +707,6 @@ document.addEventListener("DOMContentLoaded", () => {
         syncBackendCartAdd(pId, quantity || 1, vId);
         showCartToast(variantTitle ? `${name} (${variantTitle})` : `${name}`);
         renderCartDrawer();
-        openCartDrawer();
     };
 
     // Export helpers globally so shop.js and script.js can call them
@@ -1300,15 +1308,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const locSearchResults = document.getElementById("tc-loc-search-results");
     const locPresetChipsWrap = document.getElementById("tc-loc-preset-chips");
 
-    const STORE_KANPUR_LAT = 26.483057;
-    const STORE_KANPUR_LNG = 80.288212;
-    const DELIVERY_RADIUS_KM = 10.0;
+    let STORE_KANPUR_LAT = 26.483057;
+    let STORE_KANPUR_LNG = 80.288212;
+    let DELIVERY_RADIUS_KM = 10.0;
 
-    // Matches mobile app KANPUR_AREA_PRESETS + additional verified Kanpur localities
-    const KANPUR_AREA_PRESETS = [
-        { id: "geeta-nagar", name: "Geeta Nagar / Kakadeo", area: "Geeta Nagar", pincode: "208025", latitude: "26.483057", longitude: "80.288212", keywords: "geeta nagar kakadeo rawatpur sharda nagar" },
+    let KANPUR_AREA_PRESETS = [
+        { id: "geeta-nagar", name: "Geeta Nagar / Kakadeo", area: "Geeta Nagar, Chhapeda Pulia", pincode: "208025", latitude: "26.483057", longitude: "80.288212", keywords: "geeta nagar chhapeda pulia kakadeo rawatpur sharda nagar" },
         { id: "kakadeo", name: "Kakadeo", area: "Kakadeo", pincode: "208025", latitude: "26.479200", longitude: "80.295200", keywords: "kakadeo coaching mandi devki" },
-        { id: "sharda-nagar", name: "Sharda Nagar", area: "Sharda Nagar", pincode: "208025", latitude: "26.488200", longitude: "80.284500", keywords: "sharda nagar chhapera pulia" },
+        { id: "sharda-nagar", name: "Sharda Nagar", area: "Sharda Nagar", pincode: "208025", latitude: "26.488200", longitude: "80.284500", keywords: "sharda nagar chhapera chhapeda pulia" },
         { id: "swaroop-nagar", name: "Swaroop Nagar", area: "Swaroop Nagar", pincode: "208002", latitude: "26.472500", longitude: "80.313000", keywords: "swaroop nagar emerald motijheel" },
         { id: "arya-nagar", name: "Arya Nagar", area: "Arya Nagar", pincode: "208002", latitude: "26.478500", longitude: "80.317000", keywords: "arya nagar khalasi line" },
         { id: "gumti-5", name: "Gumti No. 5", area: "Gumti No. 5", pincode: "208012", latitude: "26.466000", longitude: "80.310000", keywords: "gumti no 5 darshan purwa" },
@@ -1324,6 +1331,48 @@ document.addEventListener("DOMContentLoaded", () => {
         { id: "barra", name: "Barra", area: "Barra", pincode: "208027", latitude: "26.425500", longitude: "80.288500", keywords: "barra world bank karrahi" },
     ];
     let activePresetId = null;
+
+    function hydrateLocationConfig(cfg) {
+        if (!cfg || typeof cfg !== "object") return;
+        const st = cfg.store;
+        if (st && Number.isFinite(Number(st.latitude)) && Number.isFinite(Number(st.longitude))) {
+            STORE_KANPUR_LAT = Number(st.latitude);
+            STORE_KANPUR_LNG = Number(st.longitude);
+        }
+        if (Number.isFinite(Number(cfg.delivery_radius_km)) && Number(cfg.delivery_radius_km) > 0) {
+            DELIVERY_RADIUS_KM = Number(cfg.delivery_radius_km);
+        }
+        if (Array.isArray(cfg.localities) && cfg.localities.length > 0) {
+            KANPUR_AREA_PRESETS = cfg.localities;
+        }
+    }
+
+    try {
+        const cfgEl = document.getElementById("tc-location-config-data");
+        if (cfgEl && cfgEl.textContent) {
+            hydrateLocationConfig(JSON.parse(cfgEl.textContent));
+        }
+    } catch (e) {}
+
+    let locationConfigPromise = null;
+    function syncLocationConfigFromServer() {
+        if (locationConfigPromise) return locationConfigPromise;
+        locationConfigPromise = fetch("/api/location/config/", { credentials: "same-origin" })
+            .then(res => (res.ok ? res.json() : null))
+            .then(cfg => {
+                if (cfg) {
+                    hydrateLocationConfig(cfg);
+                    renderPresetChips();
+                }
+            })
+            .catch(() => {});
+        return locationConfigPromise;
+    }
+
+    function calcEstimatedRoadKm(straightKm) {
+        if (!Number.isFinite(straightKm)) return null;
+        return Math.round(straightKm * 1.3 * 100) / 100;
+    }
 
     function calcDistanceKmToStore(lat, lng) {
         const numLat = Number(lat);
@@ -1381,20 +1430,28 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    function updateDistancePill(lat, lng) {
+    function updateDistancePill(lat, lng, serverDistanceInfo) {
         if (!locDistancePill) return;
-        const distKm = calcDistanceKmToStore(lat, lng);
+        const distKm =
+            serverDistanceInfo && typeof serverDistanceInfo.straight_line_distance_km === "number"
+                ? serverDistanceInfo.straight_line_distance_km
+                : calcDistanceKmToStore(lat, lng);
         if (distKm === null) {
             locDistancePill.style.display = "none";
             return;
         }
+        const estRoadKm =
+            serverDistanceInfo && typeof serverDistanceInfo.estimated_road_distance_km === "number"
+                ? serverDistanceInfo.estimated_road_distance_km
+                : calcEstimatedRoadKm(distKm);
+        const roadSuffix = estRoadKm !== null ? ` (~${estRoadKm} km est. road)` : "";
         locDistancePill.style.display = "inline-flex";
         if (distKm <= DELIVERY_RADIUS_KM) {
             locDistancePill.className = "tc-loc-distance-pill is-ok";
-            locDistancePill.textContent = `✓ ${distKm} km from Geeta Nagar Store • Deliverable`;
+            locDistancePill.textContent = `✓ ${distKm} km straight-line from Geeta Nagar Store${roadSuffix} • Deliverable`;
         } else {
             locDistancePill.className = "tc-loc-distance-pill is-far";
-            locDistancePill.textContent = `✕ ${distKm} km from Geeta Nagar Store • Not Deliverable (Max ${DELIVERY_RADIUS_KM} km)`;
+            locDistancePill.textContent = `✕ ${distKm} km straight-line from Geeta Nagar Store${roadSuffix} • Not Deliverable (Max ${DELIVERY_RADIUS_KM} km)`;
         }
     }
 
@@ -1567,7 +1624,8 @@ document.addEventListener("DOMContentLoaded", () => {
             parts.push(`Source: ${gpsMeta.source}`);
         }
         if (distKm !== null) {
-            parts.push(`Store Distance: ${distKm} km`);
+            const estRoadKm = calcEstimatedRoadKm(distKm);
+            parts.push(`Straight-line Distance: ${distKm} km` + (estRoadKm !== null ? ` (Est. road ~${estRoadKm} km)` : ""));
         }
         locGpsDebug.textContent = parts.join(" • ");
         locGpsDebug.style.display = "block";
@@ -1710,16 +1768,31 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (locApplyDetectedBtn) {
                     locApplyDetectedBtn.style.display = "inline-block";
                 }
+                if (data.store_distance) {
+                    updateDistancePill(lat, lng, data.store_distance);
+                }
                 if (allowFillUntouched) {
                     applyResolvedFieldIfAllowed(locCityInput, addr.city);
                     applyResolvedFieldIfAllowed(locStateInput, addr.state);
-                    applyResolvedFieldIfAllowed(locPinInput, addr.pincode);
+                    if (addr.pincode) {
+                        applyResolvedFieldIfAllowed(locPinInput, addr.pincode);
+                    } else if (locPinInput && locPinInput.dataset.userEdited !== "1" && locPinInput.dataset.autofilled === "1") {
+                        locPinInput.value = "";
+                        delete locPinInput.dataset.autofilled;
+                    }
                     applyResolvedFieldIfAllowed(locAddrInput, addr.address_line);
+                }
+                if (!addr.pincode && locResolvedBox && locResolvedText) {
+                    locResolvedText.textContent = `${finalText || addr.address_line} • PIN not verified by map lookup — please enter your 6-digit Kanpur PIN manually below.`;
                 }
             } else {
                 lastDetectedAddress = null;
+                if (allowFillUntouched && locPinInput && locPinInput.dataset.userEdited !== "1" && locPinInput.dataset.autofilled === "1") {
+                    locPinInput.value = "";
+                    delete locPinInput.dataset.autofilled;
+                }
                 if (locResolvedBox && locResolvedText) {
-                    locResolvedText.textContent = "Coordinates captured — exact street/PIN unavailable, please enter address manually below.";
+                    locResolvedText.textContent = "Coordinates captured — exact street/PIN unavailable, please enter address & 6-digit PIN manually below.";
                     locResolvedBox.style.display = "block";
                 }
             }
@@ -1874,6 +1947,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function openLocationModal() {
         if (!locModal) return;
+        syncLocationConfigFromServer();
         hideRestrictionBox();
         setBottomFeedback("", "");
         document.body.classList.add("tc-modal-open");

@@ -231,8 +231,10 @@ def build_global_schema(base_url):
                 "description": BRAND_OVERVIEW_TEXT,
                 "address": {
                     "@type": "PostalAddress",
+                    "streetAddress": "Geeta Nagar, Chhapeda Pulia",
                     "addressLocality": "Geeta Nagar, Kanpur",
                     "addressRegion": PRIMARY_STATE,
+                    "postalCode": getattr(settings, "STORE_PINCODE", "208025") or "208025",
                     "addressCountry": PRIMARY_COUNTRY,
                 },
                 "geo": {

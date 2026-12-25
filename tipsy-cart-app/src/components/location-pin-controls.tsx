@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -13,9 +13,11 @@ import {
 import { parseApiError } from '@/services/api';
 import {
   calculateDistanceKmToStore,
+  estimateRoadDistanceKm,
+  fetchLocationConfig,
   formatCoordFixed,
+  getKanpurAreaPresets,
   hasValidCoords,
-  KANPUR_AREA_PRESETS,
   KanpurAreaPreset,
   LocationGpsError,
   reverseGeocodeLocation,
@@ -33,6 +35,8 @@ export type ResolvedLocationFields = {
   display_name?: string;
   areaLabel?: string;
   overwriteEmptyFields?: boolean;
+  fromPreset?: boolean;
+  pincodeMissing?: boolean;
 };
 
 type LocationPinControlsProps = {
@@ -57,11 +61,29 @@ export function LocationPinControls({
   const [statusTone, setStatusTone] = useState<'info' | 'warn' | 'active' | 'error'>('info');
   const [permissionPermanentlyDenied, setPermissionPermanentlyDenied] = useState(false);
   const [detectedAddress, setDetectedAddress] = useState('');
+  const [presets, setPresets] = useState<KanpurAreaPreset[]>(() => getKanpurAreaPresets());
+  const [serverDistanceKm, setServerDistanceKm] = useState<number | null>(null);
+  const [serverRoadKm, setServerRoadKm] = useState<number | null>(null);
   const reverseGeocodeSeqRef = useRef(0);
+
+  useEffect(() => {
+    let mounted = true;
+    void fetchLocationConfig().then((cfg) => {
+      if (mounted && cfg.localities.length > 0) {
+        setPresets(cfg.localities);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const busy = disabled || gpsLoading || geoLoading;
   const pinned = hasValidCoords(latitude, longitude);
-  const distanceKm = pinned ? calculateDistanceKmToStore(latitude, longitude) : null;
+  const localDistKm = pinned ? calculateDistanceKmToStore(latitude, longitude) : null;
+  const distanceKm = serverDistanceKm !== null ? serverDistanceKm : localDistKm;
+  const estRoadKm =
+    serverRoadKm !== null ? serverRoadKm : estimateRoadDistanceKm(distanceKm);
   const outsideRadius =
     distanceKm !== null && distanceKm > STORE_COORDS.radiusKm;
 
@@ -80,6 +102,10 @@ export function LocationPinControls({
         const res = await reverseGeocodeLocation(lat, lng);
         if (reqId !== reverseGeocodeSeqRef.current) {
           return;
+        }
+        if (typeof res.store_distance?.straight_line_distance_km === 'number') {
+          setServerDistanceKm(res.store_distance.straight_line_distance_km);
+          setServerRoadKm(res.store_distance.estimated_road_distance_km ?? null);
         }
         const addr = res.address;
         if (res.success && res.available && addr) {
@@ -143,10 +169,12 @@ export function LocationPinControls({
           address_line: resolved.address_line || presetFallback?.name || '',
           pincode: pinToUse,
           overwriteEmptyFields: Boolean(presetFallback),
+          fromPreset: Boolean(presetFallback),
+          pincodeMissing: !pinToUse,
         };
         const dist = calculateDistanceKmToStore(lat, lng);
         const distNote =
-          dist !== null ? ` (${dist} km from Geeta Nagar store)` : '';
+          dist !== null ? ` (${dist} km straight-line from Geeta Nagar store)` : '';
         setDetectedAddress(finalResolved.display_name || finalResolved.address_line || '');
         if (dist !== null && dist > STORE_COORDS.radiusKm) {
           setStatusTone('warn');
@@ -160,7 +188,7 @@ export function LocationPinControls({
               ? `Selected ${presetFallback.name}${distNote}. Review & edit PIN or address below.`
               : pinToUse
                 ? `Location address & PIN ${pinToUse} detected${distNote}.`
-                : `Address detected${distNote}. Please verify or enter your 6-digit PIN code below.`
+                : `Address detected${distNote}. PIN not returned by map lookup — please enter your 6-digit Kanpur PIN below.`
           );
         }
         onResolvedAddress(finalResolved);
@@ -183,6 +211,8 @@ export function LocationPinControls({
           display_name: fallbackDisplay,
           areaLabel: presetFallback.name,
           overwriteEmptyFields: true,
+          fromPreset: true,
+          pincodeMissing: !presetFallback.pincode,
         });
       } else {
         setDetectedAddress('');
@@ -194,6 +224,8 @@ export function LocationPinControls({
           address_line: '',
           pincode: '',
           overwriteEmptyFields: false,
+          fromPreset: false,
+          pincodeMissing: true,
         });
       }
     } catch (error) {
@@ -217,6 +249,8 @@ export function LocationPinControls({
     if (busy) {
       return;
     }
+    setServerDistanceKm(null);
+    setServerRoadKm(null);
     setActivePresetId(null);
     setPermissionPermanentlyDenied(false);
     setGpsLoading(true);
@@ -259,6 +293,8 @@ export function LocationPinControls({
     if (busy) {
       return;
     }
+    setServerDistanceKm(null);
+    setServerRoadKm(null);
     setActivePresetId(preset.id);
     onChangeCoords(preset.latitude, preset.longitude);
     void runReverseGeocode(preset.latitude, preset.longitude, preset);
@@ -273,6 +309,8 @@ export function LocationPinControls({
       setStatusMessage('Enter valid latitude (-90..90) and longitude (-180..180).');
       return;
     }
+    setServerDistanceKm(null);
+    setServerRoadKm(null);
     setActivePresetId(null);
     const latFixed = formatCoordFixed(latitude);
     const lngFixed = formatCoordFixed(longitude);
@@ -308,8 +346,8 @@ export function LocationPinControls({
             ]}
           >
             {outsideRadius
-              ? `⚠️ ${distanceKm} km from Geeta Nagar Store (Max ${STORE_COORDS.radiusKm} km)`
-              : `✓ ${distanceKm} km from Geeta Nagar Store • Serviceable`}
+              ? `⚠️ ${distanceKm} km straight-line${estRoadKm !== null ? ` (~${estRoadKm} km est. road)` : ''} from Geeta Nagar Store (Max ${STORE_COORDS.radiusKm} km)`
+              : `✓ ${distanceKm} km straight-line${estRoadKm !== null ? ` (~${estRoadKm} km est. road)` : ''} from Geeta Nagar Store • Serviceable`}
           </Text>
         </View>
       ) : null}
@@ -322,7 +360,7 @@ export function LocationPinControls({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.presetRow}
       >
-        {KANPUR_AREA_PRESETS.map((preset) => {
+        {presets.map((preset) => {
           const isSelected = activePresetId === preset.id;
           return (
             <Pressable
@@ -351,7 +389,9 @@ export function LocationPinControls({
             style={styles.coordInput}
             value={latitude}
             onChangeText={(val) => {
-              setActivePresetId(null);
+              setServerDistanceKm(null);
+    setServerRoadKm(null);
+    setActivePresetId(null);
               onChangeCoords(val, longitude);
             }}
             placeholder="26.483057"
@@ -366,7 +406,9 @@ export function LocationPinControls({
             style={styles.coordInput}
             value={longitude}
             onChangeText={(val) => {
-              setActivePresetId(null);
+              setServerDistanceKm(null);
+    setServerRoadKm(null);
+    setActivePresetId(null);
               onChangeCoords(latitude, val);
             }}
             placeholder="80.288212"

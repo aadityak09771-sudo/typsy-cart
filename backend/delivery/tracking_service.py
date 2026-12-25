@@ -398,22 +398,15 @@ def is_user_authorized_for_order_tracking(user, order, assignment=None) -> tuple
 
 def get_store_summary() -> dict:
     """Return configured store metadata and coordinates using existing StoreSetting and settings."""
-    from Homepage.models import StoreSetting
-    from Homepage.seo_utils import PRIMARY_CITY, PRIMARY_STATE
-    from accounts.serviceability import get_store_coordinates
+    from accounts.serviceability import get_store_metadata
 
-    store_setting = StoreSetting.objects.first()
-    store_name = (getattr(store_setting, "store_name", "") or "TipsyCart Store").strip()
-    store_address = (
-        getattr(store_setting, "store_address", "")
-        or f"Geeta Nagar, {PRIMARY_CITY}, {PRIMARY_STATE}"
-    ).strip()
-    coords = get_store_coordinates()
+    meta = get_store_metadata()
     return {
-        "name": store_name,
-        "address": store_address,
-        "latitude": float(coords[0]) if coords else None,
-        "longitude": float(coords[1]) if coords else None,
+        "name": meta["name"],
+        "address": meta["address"],
+        "pincode": meta["pincode"],
+        "latitude": meta["latitude"],
+        "longitude": meta["longitude"],
     }
 
 

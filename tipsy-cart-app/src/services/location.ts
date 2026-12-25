@@ -108,6 +108,10 @@ export type LocationSelectResponse = {
   success: boolean;
   serviceable?: boolean;
   distance_km?: number | null;
+  straight_line_distance_km?: number | null;
+  estimated_road_distance_km?: number | null;
+  distance_type?: string;
+  delivery_radius_km?: number;
   location?: SelectedDeliveryLocation;
   error?: string;
 };
@@ -122,78 +126,180 @@ export type ReverseGeocodeAddress = {
   pincode: string;
 };
 
+export type StoreDistanceInfo = {
+  serviceable: boolean;
+  error?: string;
+  distance_km: number | null;
+  straight_line_distance_km: number | null;
+  estimated_road_distance_km: number | null;
+  distance_type?: string;
+  delivery_radius_km?: number;
+};
+
 export type ReverseGeocodeResponse = {
   success: boolean;
   available: boolean;
   provider?: string;
   address?: ReverseGeocodeAddress;
+  store_distance?: StoreDistanceInfo;
   error?: string;
 };
 
 export type KanpurAreaPreset = {
   id: string;
   name: string;
+  area?: string;
   pincode: string;
   latitude: string;
   longitude: string;
+  keywords?: string;
+  verified?: boolean;
 };
 
 export const KANPUR_AREA_PRESETS: KanpurAreaPreset[] = [
   {
     id: 'geeta-nagar',
     name: 'Geeta Nagar / Kakadeo',
+    area: 'Geeta Nagar, Chhapeda Pulia',
     pincode: '208025',
     latitude: '26.483057',
     longitude: '80.288212',
+    verified: true,
+  },
+  {
+    id: 'kakadeo',
+    name: 'Kakadeo',
+    area: 'Kakadeo',
+    pincode: '208025',
+    latitude: '26.479200',
+    longitude: '80.295200',
+    verified: true,
+  },
+  {
+    id: 'sharda-nagar',
+    name: 'Sharda Nagar',
+    area: 'Sharda Nagar',
+    pincode: '208025',
+    latitude: '26.488200',
+    longitude: '80.284500',
+    verified: true,
   },
   {
     id: 'swaroop-nagar',
     name: 'Swaroop Nagar',
+    area: 'Swaroop Nagar',
     pincode: '208002',
     latitude: '26.472500',
     longitude: '80.313000',
+    verified: true,
   },
   {
     id: 'arya-nagar',
     name: 'Arya Nagar',
+    area: 'Arya Nagar',
     pincode: '208002',
     latitude: '26.478500',
     longitude: '80.317000',
+    verified: true,
   },
   {
     id: 'gumti-5',
     name: 'Gumti No. 5',
+    area: 'Gumti No. 5',
     pincode: '208012',
     latitude: '26.466000',
     longitude: '80.310000',
+    verified: true,
   },
   {
     id: 'civil-lines',
     name: 'Civil Lines',
+    area: 'Civil Lines',
     pincode: '208001',
     latitude: '26.469900',
     longitude: '80.349000',
+    verified: true,
   },
   {
     id: 'kalyanpur',
     name: 'Kalyanpur',
+    area: 'Kalyanpur',
     pincode: '208017',
     latitude: '26.501500',
     longitude: '80.258000',
+    verified: true,
+  },
+  {
+    id: 'rawatpur',
+    name: 'Rawatpur',
+    area: 'Rawatpur',
+    pincode: '208019',
+    latitude: '26.476500',
+    longitude: '80.303500',
+    verified: true,
+  },
+  {
+    id: 'lajpat-nagar',
+    name: 'Lajpat Nagar',
+    area: 'Lajpat Nagar',
+    pincode: '208005',
+    latitude: '26.463800',
+    longitude: '80.306500',
+    verified: true,
+  },
+  {
+    id: 'vijay-nagar',
+    name: 'Vijay Nagar',
+    area: 'Vijay Nagar',
+    pincode: '208005',
+    latitude: '26.466200',
+    longitude: '80.289500',
+    verified: true,
+  },
+  {
+    id: 'tilak-nagar',
+    name: 'Tilak Nagar',
+    area: 'Tilak Nagar',
+    pincode: '208002',
+    latitude: '26.480500',
+    longitude: '80.323800',
+    verified: true,
+  },
+  {
+    id: 'nawabganj',
+    name: 'Nawabganj',
+    area: 'Nawabganj',
+    pincode: '208002',
+    latitude: '26.494500',
+    longitude: '80.310500',
+    verified: true,
   },
   {
     id: 'govind-nagar',
     name: 'Govind Nagar',
+    area: 'Govind Nagar',
     pincode: '208006',
     latitude: '26.453000',
     longitude: '80.308000',
+    verified: true,
   },
   {
     id: 'kidwai-nagar',
     name: 'Kidwai Nagar',
+    area: 'Kidwai Nagar',
     pincode: '208011',
     latitude: '26.438500',
     longitude: '80.326000',
+    verified: true,
+  },
+  {
+    id: 'barra',
+    name: 'Barra',
+    area: 'Barra',
+    pincode: '208027',
+    latitude: '26.425500',
+    longitude: '80.288500',
+    verified: true,
   },
 ];
 
@@ -337,9 +443,83 @@ export async function reverseGeocodeLocation(
 export const STORE_COORDS = {
   latitude: 26.483057,
   longitude: 80.288212,
-  name: 'TipsyCart Store (Geeta Nagar)',
+  name: 'TipsyCart Store (Geeta Nagar, Chhapeda Pulia)',
+  pincode: '208025',
   radiusKm: 10.0,
-} as const;
+};
+
+let runtimePresetsCache: KanpurAreaPreset[] = KANPUR_AREA_PRESETS;
+
+export function getKanpurAreaPresets(): KanpurAreaPreset[] {
+  return runtimePresetsCache;
+}
+
+export function estimateRoadDistanceKm(straightKm: number | null): number | null {
+  if (straightKm === null || !Number.isFinite(straightKm)) {
+    return null;
+  }
+  return Math.round(straightKm * 1.3 * 100) / 100;
+}
+
+export async function fetchLocationConfig(): Promise<{
+  store: { latitude: number; longitude: number; name: string; pincode: string; radiusKm: number };
+  localities: KanpurAreaPreset[];
+}> {
+  try {
+    const response = await apiClient.get<{
+      success?: boolean;
+      store?: { latitude?: number; longitude?: number; name?: string; pincode?: string };
+      delivery_radius_km?: number;
+      localities?: KanpurAreaPreset[];
+    }>('/api/location/config/', { timeout: 8000 });
+    const data = response.data;
+    if (data?.store) {
+      if (Number.isFinite(Number(data.store.latitude)) && Number.isFinite(Number(data.store.longitude))) {
+        STORE_COORDS.latitude = Number(data.store.latitude);
+        STORE_COORDS.longitude = Number(data.store.longitude);
+      }
+      if (data.store.name) {
+        STORE_COORDS.name = data.store.name;
+      }
+      if (data.store.pincode) {
+        STORE_COORDS.pincode = data.store.pincode;
+      }
+    }
+    if (Number.isFinite(Number(data?.delivery_radius_km)) && Number(data.delivery_radius_km) > 0) {
+      STORE_COORDS.radiusKm = Number(data.delivery_radius_km);
+    }
+    if (Array.isArray(data?.localities) && data.localities.length > 0) {
+      runtimePresetsCache = data.localities;
+    }
+  } catch {
+    // Keep offline fallback config synchronized with Django defaults.
+  }
+  return {
+    store: { ...STORE_COORDS },
+    localities: runtimePresetsCache,
+  };
+}
+
+export async function checkDeliveryServiceability(params: {
+  latitude?: string | number | null;
+  longitude?: string | number | null;
+  city?: string;
+  pincode?: string;
+}): Promise<StoreDistanceInfo | null> {
+  try {
+    const response = await apiClient.post<StoreDistanceInfo>(
+      '/api/location/check/',
+      params,
+      {
+        validateStatus: () => true,
+        timeout: 8000,
+      }
+    );
+    return response.data;
+  } catch {
+    return null;
+  }
+}
 
 export function calculateDistanceKmToStore(
   latitude?: string | number | null,

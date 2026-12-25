@@ -1,6 +1,6 @@
 from accounts.models import CustomerAddress, WishlistItem
 from accounts.address_views import _format_location_display
-from accounts.serviceability import validate_manual_delivery_location
+from accounts.serviceability import calculate_distance_and_serviceability, get_store_metadata
 
 
 def _hydrate_default_customer_location(request, user):
@@ -22,13 +22,13 @@ def _hydrate_default_customer_location(request, user):
     try:
         addrs = CustomerAddress.objects.filter(user=user).order_by("-is_default", "-updated_at")
         for addr in addrs:
-            ok, _, dist_km = validate_manual_delivery_location(
-                addr.city,
-                addr.pincode,
+            svc = calculate_distance_and_serviceability(
                 addr.latitude,
                 addr.longitude,
+                city=addr.city,
+                pincode=addr.pincode,
             )
-            if ok:
+            if svc["serviceable"]:
                 payload = {
                     "address_id": addr.id,
                     "label": addr.label,
@@ -46,7 +46,10 @@ def _hydrate_default_customer_location(request, user):
                     "pincode": addr.pincode,
                     "latitude": str(addr.latitude) if addr.latitude is not None else "",
                     "longitude": str(addr.longitude) if addr.longitude is not None else "",
-                    "distance_km": dist_km,
+                    "distance_km": svc["distance_km"],
+                    "straight_line_distance_km": svc["straight_line_distance_km"],
+                    "estimated_road_distance_km": svc["estimated_road_distance_km"],
+                    "distance_type": svc["distance_type"],
                     "display": _format_location_display(addr.address_line, addr.city, addr.pincode),
                 }
                 request.session["tipsycart_delivery_location"] = payload
@@ -103,10 +106,21 @@ def customer_storefront_context(request):
     except Exception:
         selected_loc = None
 
+    try:
+        store_meta = get_store_metadata()
+        loc_config = {
+            "store": store_meta,
+            "delivery_radius_km": store_meta["delivery_radius_km"],
+            "restriction_active": store_meta["restriction_active"],
+        }
+    except Exception:
+        loc_config = {}
+
     return {
         "wishlist_product_ids": set(wishlist_ids),
         "wishlist_count": len(wishlist_ids),
         "selected_location": selected_loc,
+        "location_config": loc_config,
         "has_delivery_profile": has_delivery_profile,
         "is_driver_mode": is_driver_mode,
         "active_portal": active_portal,

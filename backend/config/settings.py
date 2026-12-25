@@ -425,6 +425,15 @@ GEOCODING_USER_AGENT = os.getenv("GEOCODING_USER_AGENT", "TipsyCart/1.0 (+https:
 # STORE LOCATION & 10 KM KANPUR GEOFENCING (ENV-CONFIGURABLE)
 STORE_LATITUDE = os.getenv("STORE_LATITUDE", "26.483057").strip() or "26.483057"
 STORE_LONGITUDE = os.getenv("STORE_LONGITUDE", "80.288212").strip() or "80.288212"
+STORE_NAME = os.getenv("STORE_NAME", "TipsyCart Store").strip() or "TipsyCart Store"
+STORE_ADDRESS = (
+    os.getenv(
+        "STORE_ADDRESS",
+        "Geeta Nagar, Chhapeda Pulia, Kanpur, Uttar Pradesh, India - 208025",
+    ).strip()
+    or "Geeta Nagar, Chhapeda Pulia, Kanpur, Uttar Pradesh, India - 208025"
+)
+STORE_PINCODE = os.getenv("STORE_PINCODE", "208025").strip() or "208025"
 DELIVERY_RADIUS_KM = float(os.getenv("DELIVERY_RADIUS_KM", "10"))
 DRIVER_DISPATCH_RADIUS_KM = float(os.getenv("DRIVER_DISPATCH_RADIUS_KM", "5.0"))
 DRIVER_DISPATCH_TIMEOUT_SECONDS = int(os.getenv("DRIVER_DISPATCH_TIMEOUT_SECONDS", "120"))

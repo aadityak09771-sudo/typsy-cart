@@ -209,7 +209,12 @@ type StoreContextValue = {
   clearPendingDetectedLocation: () => void;
   toastState: BrandToastState | null;
   dialogState: BrandDialogConfig | null;
-  showToast: (title: string, message?: string, tone?: BrandToastTone) => void;
+  showToast: (
+    title: string,
+    message?: string,
+    tone?: BrandToastTone,
+    action?: { label: string; onPress: () => void }
+  ) => void;
   dismissToast: () => void;
   showDialog: (config: BrandDialogConfig) => void;
   closeDialog: () => void;
@@ -432,9 +437,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const toastSeqRef = useRef(0);
 
   const showToast = useCallback(
-    (title: string, message?: string, tone: BrandToastTone = 'success') => {
+    (
+      title: string,
+      message?: string,
+      tone: BrandToastTone = 'success',
+      action?: { label: string; onPress: () => void }
+    ) => {
       toastSeqRef.current += 1;
-      setToastState({ id: toastSeqRef.current, title, message, tone });
+      setToastState({
+        id: toastSeqRef.current,
+        title,
+        message,
+        tone,
+        actionLabel: action?.label,
+        onAction: action?.onPress,
+      });
     },
     []
   );
@@ -1393,7 +1410,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCart(nextItems);
       playCartAddSound();
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      showToast('Added to Cart', product.name, 'success');
+      showToast('Added to Cart', product.name, 'success', {
+        label: 'View Cart',
+        onPress: openCart,
+      });
 
       void enqueueCartMutation(async (token) => {
         await addServerCartItem(
@@ -1408,7 +1428,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       return true;
     },
-    [cartLoaded, enqueueCartMutation, showDialog, showToast]
+    [cartLoaded, enqueueCartMutation, openCart, showDialog, showToast]
   );
 
   const changeQuantity = useCallback(
