@@ -541,3 +541,94 @@ export function getProductGalleryImages(
   }
   return unique;
 }
+
+const SIMILAR_CACHE_TTL_MS = 2 * 60 * 1000;
+const similarProductsCache = new Map<
+  number,
+  { items: CatalogProduct[]; fetchedAt: number }
+>();
+const similarProductsInFlight = new Map<number, Promise<CatalogProduct[]>>();
+const catalogProductMemoryCache = new Map<number, CatalogProduct>();
+
+export function rememberCatalogProducts(items: CatalogProduct[]): void {
+  for (const item of items) {
+    if (item && Number.isInteger(item.id) && item.id > 0) {
+      catalogProductMemoryCache.set(item.id, item);
+    }
+  }
+}
+
+export function getRememberedCatalogProduct(
+  productId: number
+): CatalogProduct | null {
+  return catalogProductMemoryCache.get(productId) ?? null;
+}
+
+export function getCachedSimilarProducts(
+  productId: number
+): CatalogProduct[] | null {
+  const entry = similarProductsCache.get(productId);
+  if (!entry) {
+    return null;
+  }
+  if (Date.now() - entry.fetchedAt > SIMILAR_CACHE_TTL_MS) {
+    return null;
+  }
+  return entry.items;
+}
+
+export async function fetchSimilarProducts(
+  productId: number,
+  options?: { force?: boolean; limit?: number }
+): Promise<CatalogProduct[]> {
+  if (!Number.isInteger(productId) || productId <= 0) {
+    return [];
+  }
+
+  const force = Boolean(options?.force);
+  const limit = Math.max(1, Math.min(20, Number(options?.limit ?? 8) || 8));
+
+  if (!force) {
+    const cached = getCachedSimilarProducts(productId);
+    if (cached !== null) {
+      return cached;
+    }
+    const pending = similarProductsInFlight.get(productId);
+    if (pending) {
+      return pending;
+    }
+  }
+
+  const req = apiClient
+    .get<{
+      success?: boolean;
+      product_id?: number;
+      total?: number;
+      products?: unknown[];
+    }>(`/orders/api/products/${productId}/similar/`, {
+      params: { limit },
+      timeout: 12000,
+    })
+    .then((response) => {
+      const rawList = Array.isArray(response.data?.products)
+        ? response.data.products
+        : [];
+      const normalized = rawList
+        .map(normalizeCatalogProduct)
+        .filter((p): p is CatalogProduct => p !== null && p.id !== productId);
+      rememberCatalogProducts(normalized);
+      similarProductsCache.set(productId, {
+        items: normalized,
+        fetchedAt: Date.now(),
+      });
+      return normalized;
+    })
+    .finally(() => {
+      if (similarProductsInFlight.get(productId) === req) {
+        similarProductsInFlight.delete(productId);
+      }
+    });
+
+  similarProductsInFlight.set(productId, req);
+  return req;
+}

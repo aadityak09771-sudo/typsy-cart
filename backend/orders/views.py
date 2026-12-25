@@ -504,6 +504,46 @@ def _serialize_product_json(product):
     }
 
 
+def _active_catalog_products_queryset():
+    """Shared prefetched queryset for active, approved catalog products."""
+    return (
+        Product.objects.filter(
+            is_active=True,
+            approval_status="approved",
+        )
+        .filter(
+            Q(category_ref__is_active=True, category_ref__approval_status="approved")
+            | (Q(category_ref__isnull=True) & ~Q(category=""))
+        )
+        .filter(
+            Q(subcategory_ref__isnull=True)
+            | Q(subcategory_ref__is_active=True, subcategory_ref__approval_status="approved")
+        )
+        .select_related("category_ref", "subcategory_ref")
+        .prefetch_related(
+            "gallery_images",
+            Prefetch(
+                "colours",
+                queryset=ProductColour.objects.filter(is_active=True).prefetch_related("images"),
+                to_attr="prefetched_active_colours",
+            ),
+            Prefetch(
+                "sizes",
+                queryset=ProductSize.objects.filter(is_active=True),
+                to_attr="prefetched_active_sizes",
+            ),
+            Prefetch(
+                "variants",
+                queryset=ProductVariant.objects.filter(is_active=True)
+                .select_related("colour", "size")
+                .prefetch_related("images", "colour__images"),
+                to_attr="prefetched_active_variants",
+            ),
+        )
+        .order_by("id")
+    )
+
+
 # PUBLIC API: Active products for the mobile app.
 @never_cache
 @require_GET
@@ -512,42 +552,7 @@ def products_json(request):
     pagination_meta = None
 
     try:
-        base_qs = (
-            Product.objects.filter(
-                is_active=True,
-                approval_status="approved",
-            )
-            .filter(
-                Q(category_ref__is_active=True, category_ref__approval_status="approved")
-                | (Q(category_ref__isnull=True) & ~Q(category=""))
-            )
-            .filter(
-                Q(subcategory_ref__isnull=True)
-                | Q(subcategory_ref__is_active=True, subcategory_ref__approval_status="approved")
-            )
-            .select_related("category_ref", "subcategory_ref")
-            .prefetch_related(
-                "gallery_images",
-                Prefetch(
-                    "colours",
-                    queryset=ProductColour.objects.filter(is_active=True).prefetch_related("images"),
-                    to_attr="prefetched_active_colours",
-                ),
-                Prefetch(
-                    "sizes",
-                    queryset=ProductSize.objects.filter(is_active=True),
-                    to_attr="prefetched_active_sizes",
-                ),
-                Prefetch(
-                    "variants",
-                    queryset=ProductVariant.objects.filter(is_active=True)
-                    .select_related("colour", "size")
-                    .prefetch_related("images", "colour__images"),
-                    to_attr="prefetched_active_variants",
-                ),
-            )
-            .order_by("id")
-        )
+        base_qs = _active_catalog_products_queryset()
 
         category_param = (request.GET.get("category") or "").strip()
         if category_param and category_param.lower() != "all":
@@ -629,6 +634,104 @@ def products_json(request):
         payload.update(pagination_meta)
 
     return JsonResponse(payload)
+
+
+def get_recommended_similar_products(product, limit=8):
+    """
+    Recommend up to `limit` active, approved products related to `product` using
+    the website's similarity rules: linked styles -> same subcategory ->
+    same brand within category -> same category -> same brand across catalog.
+    Never returns `product` itself.
+    """
+    max_items = max(1, min(20, int(limit or 8)))
+    base_qs = _active_catalog_products_queryset().exclude(pk=product.pk)
+
+    chosen = []
+    seen_ids = {product.pk}
+
+    def _collect(qs):
+        remaining = max_items - len(chosen)
+        if remaining <= 0:
+            return
+        candidates = list(qs.exclude(id__in=seen_ids).order_by("-is_available", "-stock", "id")[:remaining])
+        for item in candidates:
+            if item.id not in seen_ids:
+                seen_ids.add(item.id)
+                chosen.append(item)
+
+    # 1. Curated / linked similar products (M2M) if defined
+    try:
+        linked_ids = list(product.similar_products.values_list("id", flat=True))
+        if linked_ids:
+            _collect(base_qs.filter(id__in=linked_ids))
+    except Exception:
+        pass
+
+    # 2. Same subcategory
+    if len(chosen) < max_items:
+        if product.subcategory_ref_id:
+            _collect(base_qs.filter(subcategory_ref_id=product.subcategory_ref_id))
+        elif (product.subcategory or "").strip():
+            _collect(base_qs.filter(subcategory__iexact=product.subcategory.strip()))
+
+    clean_brand = (product.brand or "").strip()
+    cat_filter = None
+    if product.category_ref_id:
+        cat_filter = Q(category_ref_id=product.category_ref_id)
+    elif (product.category or "").strip():
+        cat_filter = Q(category__iexact=product.category.strip())
+
+    # 3. Same brand in same category
+    if len(chosen) < max_items and clean_brand and cat_filter is not None:
+        _collect(base_qs.filter(cat_filter, brand__iexact=clean_brand))
+
+    # 4. Remaining items in same category
+    if len(chosen) < max_items and cat_filter is not None:
+        _collect(base_qs.filter(cat_filter))
+
+    # 5. Same brand across other categories if still below limit
+    if len(chosen) < max_items and clean_brand:
+        _collect(base_qs.filter(brand__iexact=clean_brand))
+
+    return chosen[:max_items]
+
+
+@never_cache
+@require_GET
+def similar_products_json(request, pk):
+    """Public read-only API returning recommended similar products for a product detail view."""
+    product = (
+        Product.objects.filter(pk=pk, is_active=True, approval_status="approved")
+        .select_related("category_ref", "subcategory_ref")
+        .first()
+    )
+    if product is None:
+        return JsonResponse(
+            {"success": False, "error": "Product not found.", "products": [], "total": 0},
+            status=404,
+        )
+
+    try:
+        limit = max(1, min(20, int(request.GET.get("limit") or 8)))
+    except (TypeError, ValueError):
+        limit = 8
+
+    try:
+        similar_qs = get_recommended_similar_products(product, limit=limit)
+        items = [_serialize_product_json(p) for p in similar_qs]
+    except Exception as exc:
+        logger.exception("Error in similar_products_json for product %s: %s", pk, exc)
+        return JsonResponse(
+            {"success": False, "error": "Could not load similar products.", "products": [], "total": 0},
+            status=500,
+        )
+
+    return JsonResponse({
+        "success": True,
+        "product_id": product.id,
+        "total": len(items),
+        "products": items,
+    })
 
 
 def _ensure_initial_catalog_seeded():

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ActivityIndicator,
@@ -16,12 +16,17 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { SimilarProductsSection } from '@/components/similar-products-section';
 import { useStore } from '@/context/store-context';
+import { parseApiError } from '@/services/api';
 import {
   CatalogProduct,
+  fetchSimilarProducts,
   findMatchingVariant,
   formatINR,
+  getCachedSimilarProducts,
   getProductGalleryImages,
+  getRememberedCatalogProduct,
   ProductVariant,
   searchProducts,
 } from '@/services/catalog';
@@ -55,12 +60,20 @@ export default function ProductDetailScreen() {
   } = useStore();
 
   const storeProduct = useMemo(
-    () => products.find((p) => p.id === productId) ?? null,
+    () =>
+      products.find((p) => p.id === productId) ??
+      getRememberedCatalogProduct(productId),
     [products, productId]
   );
 
   const [fallbackProduct, setFallbackProduct] = useState<CatalogProduct | null>(null);
   const [fallbackLoading, setFallbackLoading] = useState(false);
+
+  const mainScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const [similarItems, setSimilarItems] = useState<CatalogProduct[]>([]);
+  const [similarLoading, setSimilarLoading] = useState(false);
+  const [similarError, setSimilarError] = useState('');
+  const [similarLoadedProductId, setSimilarLoadedProductId] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -91,7 +104,74 @@ export default function ProductDetailScreen() {
     };
   }, [storeProduct, productId, searchQueryHint]);
 
-  const product = storeProduct ?? fallbackProduct;
+  const validFallbackProduct =
+    fallbackProduct && fallbackProduct.id === productId ? fallbackProduct : null;
+  const product = storeProduct ?? validFallbackProduct;
+
+  const activeProductId = product?.id ?? 0;
+  const similarReqSeqRef = useRef(0);
+
+  const loadSimilarProducts = useCallback(
+    async (targetId: number, force = false) => {
+      if (!targetId) {
+        return;
+      }
+      const reqSeq = ++similarReqSeqRef.current;
+      if (!force) {
+        const cached = getCachedSimilarProducts(targetId);
+        if (cached !== null) {
+          if (reqSeq !== similarReqSeqRef.current) {
+            return;
+          }
+          setSimilarItems(cached);
+          setSimilarLoadedProductId(targetId);
+          setSimilarError('');
+          setSimilarLoading(false);
+          return;
+        }
+      }
+      setSimilarLoading(true);
+      setSimilarError('');
+      try {
+        const list = await fetchSimilarProducts(targetId, { force, limit: 8 });
+        if (reqSeq !== similarReqSeqRef.current) {
+          return;
+        }
+        setSimilarItems(list);
+        setSimilarLoadedProductId(targetId);
+      } catch (error) {
+        if (reqSeq !== similarReqSeqRef.current) {
+          return;
+        }
+        const parsed = parseApiError(
+          error,
+          'Could not load similar products.'
+        );
+        setSimilarError(parsed.message);
+        setSimilarItems([]);
+        setSimilarLoadedProductId(targetId);
+      } finally {
+        if (reqSeq === similarReqSeqRef.current) {
+          setSimilarLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [productId]);
+
+  useEffect(() => {
+    if (!activeProductId) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void loadSimilarProducts(activeProductId, false);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeProductId, loadSimilarProducts]);
 
   const [selectedColourId, setSelectedColourId] = useState<number | null>(null);
   const [selectedSizeId, setSelectedSizeId] = useState<number | null>(null);
@@ -353,6 +433,7 @@ export default function ProductDetailScreen() {
       </View>
 
       <ScrollView
+        ref={mainScrollRef}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -699,6 +780,20 @@ export default function ProductDetailScreen() {
               <Text style={styles.descriptionText}>{product.description}</Text>
             </View>
           ) : null}
+
+          <SimilarProductsSection
+            currentProduct={product}
+            items={similarLoadedProductId === product.id ? similarItems : []}
+            loading={similarLoading || similarLoadedProductId !== product.id}
+            error={similarLoadedProductId === product.id ? similarError : ''}
+            onRetry={() => void loadSimilarProducts(product.id, true)}
+            onOpenProduct={(item) =>
+              router.push({
+                pathname: '/product/[id]',
+                params: { id: String(item.id) },
+              })
+            }
+          />
         </View>
       </ScrollView>
 
