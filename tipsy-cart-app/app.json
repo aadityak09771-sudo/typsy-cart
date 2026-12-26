@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "tipsy-cart-app",
+    "name": "TipsyCart",
     "slug": "tipsy-cart-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/tipsycart-logo.png",
     "scheme": "tipsycartapp",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -12,13 +12,12 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/images/tipsycart-logo.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.tipsycart.app",
+      "versionCode": 5,
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION"
@@ -26,7 +25,7 @@
     },
     "web": {
       "output": "server",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/tipsycart-logo.png"
     },
     "plugins": [
       "expo-router",
