@@ -1,0 +1,745 @@
+{% extends "home/base.html" %}
+{% load static %}
+
+{% block title %}Delete Account &amp; Data Privacy | TipsyCart{% endblock %}
+
+{% block meta_description %}
+Request permanent TipsyCart account and personal data deletion with OTP verification, or review data retention and deletion timelines.
+{% endblock %}
+
+{% block extra_css %}
+{% include "home/includes/policy_styles.html" %}
+<style>
+.tc-del-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-bottom: 20px;
+}
+.tc-del-pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 16px;
+}
+.tc-del-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #0f2544;
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 6px 13px;
+    border-radius: 999px;
+}
+.tc-del-form-card {
+    background: #ffffff;
+    border: 1px solid #fed7aa;
+    border-radius: 20px;
+    padding: 28px 32px;
+    margin-bottom: 24px;
+    box-shadow: 0 8px 28px rgba(15, 37, 68, 0.06);
+}
+.tc-del-steps-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 22px;
+}
+.tc-del-step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    color: #64748b;
+    font-size: 13px;
+    font-weight: 700;
+}
+.tc-del-step.is-active {
+    background: #fff7ed;
+    border-color: #f97316;
+    color: #0f2544;
+}
+.tc-del-step.is-done {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #065f46;
+}
+.tc-del-step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #0f2544;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    flex-shrink: 0;
+}
+.tc-del-step.is-active .tc-del-step-num {
+    background: #f97316;
+}
+.tc-del-step.is-done .tc-del-step-num {
+    background: #10b981;
+}
+.tc-del-field {
+    margin-bottom: 16px;
+}
+.tc-del-field label {
+    display: block;
+    color: #0f2544;
+    font-size: 13.5px;
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+.tc-del-input,
+.tc-del-select {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px 14px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 12px;
+    font-size: 15px;
+    color: #0f2544;
+    background: #ffffff;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.tc-del-input:focus,
+.tc-del-select:focus {
+    outline: none;
+    border-color: #f97316;
+    box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.16);
+}
+.tc-del-help {
+    display: block;
+    margin-top: 5px;
+    font-size: 12.5px;
+    color: #64748b;
+}
+.tc-del-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 12px;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    margin: 18px 0;
+    cursor: pointer;
+}
+.tc-del-check input {
+    margin-top: 3px;
+    width: 18px;
+    height: 18px;
+    accent-color: #0f2544;
+    flex-shrink: 0;
+}
+.tc-del-check span {
+    color: #0f2544;
+    font-size: 13.5px;
+    line-height: 1.5;
+    font-weight: 600;
+}
+.tc-del-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+}
+.tc-del-btn-primary {
+    border: none;
+    border-radius: 12px;
+    padding: 13px 22px;
+    background: #0f2544;
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.2s ease, opacity 0.2s ease;
+}
+.tc-del-btn-primary:hover:not(:disabled) {
+    background: #1e3a6d;
+}
+.tc-del-btn-danger {
+    border: none;
+    border-radius: 12px;
+    padding: 13px 22px;
+    background: #f97316;
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.2s ease, opacity 0.2s ease;
+}
+.tc-del-btn-danger:hover:not(:disabled) {
+    background: #ea580c;
+}
+.tc-del-btn-secondary {
+    border: 1.5px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 11px 16px;
+    background: #ffffff;
+    color: #0f2544;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.tc-del-btn-primary:disabled,
+.tc-del-btn-danger:disabled,
+.tc-del-btn-secondary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+.tc-del-alert {
+    display: none;
+    padding: 13px 16px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 16px;
+    line-height: 1.5;
+}
+.tc-del-alert.is-visible {
+    display: block;
+}
+.tc-del-alert.is-error {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #991b1b;
+}
+.tc-del-alert.is-info {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1e3a8a;
+}
+.tc-del-alert.is-success {
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    color: #065f46;
+}
+.tc-del-status-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 16px 18px;
+    margin-bottom: 18px;
+}
+.tc-del-status-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 6px;
+}
+.tc-del-badge {
+    display: inline-block;
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    background: #fff7ed;
+    color: #c2410c;
+    border: 1px solid #fed7aa;
+}
+.tc-del-badge.is-done {
+    background: #ecfdf5;
+    color: #065f46;
+    border-color: #a7f3d0;
+}
+.tc-del-hidden {
+    display: none !important;
+}
+.tc-del-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+}
+.tc-del-table th,
+.tc-del-table td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 13.5px;
+    vertical-align: top;
+}
+.tc-del-table th {
+    color: #0f2544;
+    font-weight: 800;
+    background: #f8fafc;
+}
+@media (max-width: 720px) {
+    .tc-del-grid,
+    .tc-del-steps-bar {
+        grid-template-columns: 1fr;
+    }
+    .tc-del-form-card {
+        padding: 20px 18px;
+    }
+    .tc-del-btn-primary,
+    .tc-del-btn-danger,
+    .tc-del-btn-secondary {
+        width: 100%;
+    }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="tc-policy-page">
+    <header class="tc-policy-hero">
+        <span class="tc-policy-eyebrow">Google Play Account &amp; Data Deletion</span>
+        <h1>Delete Your <span>TipsyCart</span> Account</h1>
+        <p>Submit a verified request to permanently delete your TipsyCart customer account and personal data across our website and mobile app.</p>
+        <div class="tc-del-pill-row">
+            <span class="tc-del-pill">No Login Required</span>
+            <span class="tc-del-pill">OTP Ownership Verification</span>
+            <span class="tc-del-pill">Immediate Personal Data Removal</span>
+        </div>
+    </header>
+
+    <section class="tc-del-form-card" aria-labelledby="tc-del-form-heading">
+        <div class="tc-del-steps-bar" aria-label="Account deletion progress">
+            <div class="tc-del-step is-active" id="tc-step-ind-1">
+                <span class="tc-del-step-num">1</span>
+                <span>Submit Details</span>
+            </div>
+            <div class="tc-del-step" id="tc-step-ind-2">
+                <span class="tc-del-step-num">2</span>
+                <span>Verify Email OTP</span>
+            </div>
+            <div class="tc-del-step" id="tc-step-ind-3">
+                <span class="tc-del-step-num">3</span>
+                <span>Deletion Confirmed</span>
+            </div>
+        </div>
+
+        <h2 id="tc-del-form-heading" style="color:#0f2544;margin:0 0 8px;font-size:20px;font-weight:800;">
+            Account Deletion Request Form
+        </h2>
+        <p style="color:#475569;font-size:14px;margin:0 0 18px;">
+            Enter the email address and 10-digit mobile number linked to your TipsyCart customer account. We never delete an account without confirming ownership via a 6-digit OTP sent to your registered email.
+        </p>
+
+        <div id="tc-del-alert" class="tc-del-alert" role="alert" aria-live="polite"></div>
+
+        <!-- Step 1: Request Deletion OTP -->
+        <form id="tc-delete-request-form" novalidate>
+            {% csrf_token %}
+            <div class="tc-del-grid">
+                <div class="tc-del-field">
+                    <label for="del-email">Registered Email Address *</label>
+                    <input
+                        type="email"
+                        id="del-email"
+                        name="email"
+                        class="tc-del-input"
+                        value="{{ prefill_email|default:'' }}"
+                        placeholder="you@example.com"
+                        autocomplete="email"
+                        required
+                    />
+                    <span class="tc-del-help">A 6-digit verification code will be sent here.</span>
+                </div>
+                <div class="tc-del-field">
+                    <label for="del-phone">Registered Mobile Number *</label>
+                    <input
+                        type="tel"
+                        id="del-phone"
+                        name="phone"
+                        class="tc-del-input"
+                        placeholder="10-digit mobile number"
+                        inputmode="tel"
+                        autocomplete="tel"
+                        maxlength="15"
+                        required
+                    />
+                    <span class="tc-del-help">Enter the 10-digit phone number saved in your addresses or orders.</span>
+                </div>
+            </div>
+
+            <div class="tc-del-field">
+                <label for="del-reason">Reason for Leaving (Optional)</label>
+                <select id="del-reason" name="reason" class="tc-del-select">
+                    <option value="">Select a reason (optional)</option>
+                    <option value="no_longer_needed">No longer need TipsyCart</option>
+                    <option value="privacy_concerns">Privacy or data preferences</option>
+                    <option value="duplicate_account">Created a duplicate account</option>
+                    <option value="switching_email">Switching email or phone number</option>
+                    <option value="other">Other</option>
+                </select>
+            </div>
+
+            <label class="tc-del-check" for="del-ack">
+                <input type="checkbox" id="del-ack" name="acknowledged" value="true" required />
+                <span>
+                    I understand that deleting my TipsyCart account permanently removes my saved addresses, wishlist, cart, notification tokens, and login access, and cannot be undone once OTP-verified.
+                </span>
+            </label>
+
+            <div class="tc-del-actions">
+                <button type="submit" id="del-request-btn" class="tc-del-btn-primary">
+                    Submit Deletion Request &amp; Send OTP
+                </button>
+            </div>
+        </form>
+
+        <!-- Step 2: Verify OTP -->
+        <form id="tc-delete-otp-form" class="tc-del-hidden" novalidate>
+            <div class="tc-del-status-box">
+                <div class="tc-del-status-row">
+                    <strong style="color:#0f2544;font-size:14px;">
+                        Request Reference: <span id="del-ref-display">--</span>
+                    </strong>
+                    <span class="tc-del-badge" id="del-status-badge">Pending OTP Verification</span>
+                </div>
+                <p style="margin:0;color:#475569;font-size:13.5px;">
+                    Verification code sent to <strong id="del-target-email"></strong>. Valid for 5 minutes.
+                </p>
+            </div>
+
+            <div class="tc-del-field">
+                <label for="del-otp">Enter 6-Digit Verification OTP *</label>
+                <input
+                    type="text"
+                    id="del-otp"
+                    name="otp"
+                    class="tc-del-input"
+                    placeholder="6-digit OTP"
+                    inputmode="numeric"
+                    pattern="[0-9]{6}"
+                    maxlength="6"
+                    autocomplete="one-time-code"
+                    required
+                />
+            </div>
+
+            <div class="tc-del-actions">
+                <button type="submit" id="del-verify-btn" class="tc-del-btn-danger">
+                    Confirm &amp; Permanently Delete Account
+                </button>
+                <button type="button" id="del-resend-btn" class="tc-del-btn-secondary" disabled>
+                    Resend OTP (60s)
+                </button>
+                <button type="button" id="del-back-btn" class="tc-del-btn-secondary">
+                    Change Email / Phone
+                </button>
+            </div>
+        </form>
+
+        <!-- Step 3: Confirmation & Request Status -->
+        <div id="tc-delete-confirmed-card" class="tc-del-hidden" aria-live="polite">
+            <div class="tc-del-status-box" style="border-color:#a7f3d0;background:#ecfdf5;">
+                <div class="tc-del-status-row">
+                    <strong style="color:#065f46;font-size:15px;">
+                        Reference ID: <span id="del-final-ref">--</span>
+                    </strong>
+                    <span class="tc-del-badge is-done" id="del-final-status">Completed</span>
+                </div>
+                <p style="margin:4px 0 0;color:#065f46;font-size:14px;">
+                    Your TipsyCart customer account and personal data have been permanently deleted. A confirmation email has been sent for your records.
+                </p>
+            </div>
+            <p id="del-final-summary" style="color:#334155;font-size:13.5px;margin:0 0 14px;"></p>
+            <a href="/" class="tc-policy-cta-btn">Return to TipsyCart Home →</a>
+        </div>
+    </section>
+
+    <div class="tc-del-grid">
+        <section class="tc-policy-card" style="margin-bottom:0;">
+            <h2>🗑️ Data Deleted Immediately</h2>
+            <p>Once OTP verification completes, the following personal data is permanently erased:</p>
+            <ul>
+                <li>Your TipsyCart customer account login profile and username/email linkage.</li>
+                <li>Saved delivery addresses, contact phone numbers, landmarks, and GPS coordinates.</li>
+                <li>Wishlist items, active shopping cart, and in-app portal notifications.</li>
+                <li>Firebase push notification device tokens, active app tokens, web sessions, and OTP records.</li>
+                <li>Uploaded customer building photos associated with delivery instructions.</li>
+            </ul>
+        </section>
+
+        <section class="tc-policy-card" style="margin-bottom:0;">
+            <h2>📑 Data Retained &amp; Anonymized (With Reasons)</h2>
+            <p>Certain transaction records are retained in anonymized form without personal identity:</p>
+            <ul>
+                <li><strong>Tax &amp; Accounting Invoices:</strong> Past order totals, line items, timestamps, and Razorpay payment intent references are kept as required under Indian GST, accounting, and dispute-resolution laws, with your name set to <em>Deleted Customer</em>, phone masked, and address stripped.</li>
+                <li><strong>Deletion Audit Trail:</strong> Only a non-reversible SHA-256 digest of the email, last 4 phone digits, timestamp, and Reference ID are stored to prove deletion compliance.</li>
+            </ul>
+        </section>
+    </div>
+
+    <section class="tc-policy-card" style="margin-top:20px;">
+        <h2>⏱️ How Account Deletion Works &amp; Processing Timeline</h2>
+        <table class="tc-del-table">
+            <thead>
+                <tr>
+                    <th>Stage</th>
+                    <th>Timeline</th>
+                    <th>What Happens</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>1. Request &amp; Ownership Check</strong></td>
+                    <td>Instant</td>
+                    <td>We verify your registered email + mobile number match and confirm no delivery order is currently in progress.</td>
+                </tr>
+                <tr>
+                    <td><strong>2. Email OTP Verification</strong></td>
+                    <td>Within 5 minutes</td>
+                    <td>You confirm account ownership using the 6-digit OTP sent to your registered email. Unverified requests expire automatically.</td>
+                </tr>
+                <tr>
+                    <td><strong>3. Automated Erasure</strong></td>
+                    <td>Immediate after OTP</td>
+                    <td>Personal data is deleted, sessions/tokens are revoked across web and app, historical invoices are anonymized, and confirmation is emailed.</td>
+                </tr>
+                <tr>
+                    <td><strong>4. Support Escalation</strong></td>
+                    <td>Via email support</td>
+                    <td>If you no longer have access to your email, contact <a href="mailto:support@tipsycart.in" class="tc-policy-inline-link">support@tipsycart.in</a> from an alternate address for manual verification.</td>
+                </tr>
+            </tbody>
+        </table>
+        <div class="tc-policy-highlight">
+            <p>Note: Accounts with active orders currently out for delivery cannot be deleted until delivery is completed or cancelled. Need help? Email <a href="mailto:support@tipsycart.in" class="tc-policy-inline-link">support@tipsycart.in</a>.</p>
+        </div>
+    </section>
+</div>
+
+<script>
+(function () {
+    const requestForm = document.getElementById("tc-delete-request-form");
+    const otpForm = document.getElementById("tc-delete-otp-form");
+    const confirmedCard = document.getElementById("tc-delete-confirmed-card");
+    const alertBox = document.getElementById("tc-del-alert");
+
+    const emailInput = document.getElementById("del-email");
+    const phoneInput = document.getElementById("del-phone");
+    const reasonInput = document.getElementById("del-reason");
+    const ackInput = document.getElementById("del-ack");
+    const otpInput = document.getElementById("del-otp");
+
+    const requestBtn = document.getElementById("del-request-btn");
+    const verifyBtn = document.getElementById("del-verify-btn");
+    const resendBtn = document.getElementById("del-resend-btn");
+    const backBtn = document.getElementById("del-back-btn");
+
+    const refDisplay = document.getElementById("del-ref-display");
+    const statusBadge = document.getElementById("del-status-badge");
+    const targetEmailEl = document.getElementById("del-target-email");
+    const finalRefEl = document.getElementById("del-final-ref");
+    const finalStatusEl = document.getElementById("del-final-status");
+    const finalSummaryEl = document.getElementById("del-final-summary");
+
+    const step1Ind = document.getElementById("tc-step-ind-1");
+    const step2Ind = document.getElementById("tc-step-ind-2");
+    const step3Ind = document.getElementById("tc-step-ind-3");
+
+    const REQUEST_URL = "{% url 'delete_account_request_otp' %}";
+    const VERIFY_URL = "{% url 'delete_account_verify' %}";
+
+    let deletionToken = "";
+    let currentRefCode = "";
+    let resendTimerId = null;
+
+    function getCsrfToken() {
+        const el = document.querySelector("[name=csrfmiddlewaretoken]");
+        return el ? el.value : "";
+    }
+
+    function showAlert(kind, msg) {
+        alertBox.className = "tc-del-alert is-visible is-" + kind;
+        alertBox.textContent = msg;
+    }
+
+    function clearAlert() {
+        alertBox.className = "tc-del-alert";
+        alertBox.textContent = "";
+    }
+
+    function setStep(step) {
+        [step1Ind, step2Ind, step3Ind].forEach((el) => {
+            el.classList.remove("is-active", "is-done");
+        });
+        if (step === 1) {
+            step1Ind.classList.add("is-active");
+            requestForm.classList.remove("tc-del-hidden");
+            otpForm.classList.add("tc-del-hidden");
+            confirmedCard.classList.add("tc-del-hidden");
+        } else if (step === 2) {
+            step1Ind.classList.add("is-done");
+            step2Ind.classList.add("is-active");
+            requestForm.classList.add("tc-del-hidden");
+            otpForm.classList.remove("tc-del-hidden");
+            confirmedCard.classList.add("tc-del-hidden");
+        } else if (step === 3) {
+            step1Ind.classList.add("is-done");
+            step2Ind.classList.add("is-done");
+            step3Ind.classList.add("is-active", "is-done");
+            requestForm.classList.add("tc-del-hidden");
+            otpForm.classList.add("tc-del-hidden");
+            confirmedCard.classList.remove("tc-del-hidden");
+        }
+    }
+
+    function startResendCooldown(seconds) {
+        if (resendTimerId) {
+            clearInterval(resendTimerId);
+        }
+        let remaining = Math.max(0, Number(seconds) || 60);
+        if (remaining === 0) {
+            resendBtn.disabled = false;
+            resendBtn.textContent = "Resend OTP";
+            return;
+        }
+        resendBtn.disabled = true;
+        resendBtn.textContent = "Resend OTP (" + remaining + "s)";
+        resendTimerId = setInterval(() => {
+            remaining -= 1;
+            if (remaining <= 0) {
+                clearInterval(resendTimerId);
+                resendTimerId = null;
+                resendBtn.disabled = false;
+                resendBtn.textContent = "Resend OTP";
+            } else {
+                resendBtn.textContent = "Resend OTP (" + remaining + "s)";
+            }
+        }, 1000);
+    }
+
+    async function submitDeletionOtpRequest() {
+        clearAlert();
+        const email = emailInput.value.trim();
+        const phone = phoneInput.value.trim();
+        const reason = reasonInput.value.trim();
+        const acknowledged = ackInput.checked;
+
+        if (!email || !phone) {
+            showAlert("error", "Please enter both your registered email address and 10-digit mobile number.");
+            return;
+        }
+        if (!acknowledged) {
+            showAlert("error", "Please confirm the permanent account deletion acknowledgement checkbox.");
+            return;
+        }
+
+        requestBtn.disabled = true;
+        resendBtn.disabled = true;
+        requestBtn.textContent = "Sending Verification OTP...";
+
+        try {
+            const resp = await fetch(REQUEST_URL, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": getCsrfToken(),
+                },
+                body: JSON.stringify({ email, phone, reason, acknowledged }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                showAlert("error", data.error || "Unable to send deletion verification OTP.");
+                if (data.cooldown_remaining) {
+                    startResendCooldown(data.cooldown_remaining);
+                }
+                return;
+            }
+            deletionToken = data.deletion_token || "";
+            currentRefCode = data.reference_code || "";
+            refDisplay.textContent = currentRefCode;
+            statusBadge.textContent = "Pending OTP Verification";
+            targetEmailEl.textContent = data.email || email;
+            otpInput.value = "";
+            setStep(2);
+            showAlert("info", data.message || "Verification OTP sent to your registered email.");
+            startResendCooldown(data.cooldown || 60);
+            otpInput.focus();
+        } catch (err) {
+            showAlert("error", "Network error while requesting verification OTP. Please try again or email support@tipsycart.in.");
+        } finally {
+            requestBtn.disabled = false;
+            requestBtn.textContent = "Submit Deletion Request & Send OTP";
+        }
+    }
+
+    requestForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        submitDeletionOtpRequest();
+    });
+
+    resendBtn.addEventListener("click", function () {
+        submitDeletionOtpRequest();
+    });
+
+    backBtn.addEventListener("click", function () {
+        clearAlert();
+        setStep(1);
+    });
+
+    otpForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        clearAlert();
+        const email = emailInput.value.trim();
+        const phone = phoneInput.value.trim();
+        const otp = otpInput.value.trim();
+
+        if (!/^\d{6}$/.test(otp)) {
+            showAlert("error", "Please enter the valid 6-digit verification OTP sent to your email.");
+            return;
+        }
+
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = "Deleting Account...";
+
+        try {
+            const resp = await fetch(VERIFY_URL, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": getCsrfToken(),
+                },
+                body: JSON.stringify({
+                    email,
+                    phone,
+                    otp,
+                    deletion_token: deletionToken,
+                }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                showAlert("error", data.error || "OTP verification failed. Please check the code and try again.");
+                return;
+            }
+            if (resendTimerId) {
+                clearInterval(resendTimerId);
+            }
+            finalRefEl.textContent = data.reference_code || currentRefCode;
+            finalStatusEl.textContent = (data.status || "completed").replace("_", " ");
+            const s = data.summary || {};
+            finalSummaryEl.textContent =
+                "Removed " + (s.addresses_deleted || 0) + " saved address record(s), " +
+                (s.wishlist_items_deleted || 0) + " wishlist item(s), " +
+                (s.push_devices_deleted || 0) + " push device token(s), and anonymized " +
+                (s.orders_anonymized || 0) + " historical order invoice(s).";
+            setStep(3);
+            showAlert("success", data.message || "Your TipsyCart account has been permanently deleted.");
+        } catch (err) {
+            showAlert("error", "Network error during confirmation. Please try again or email support@tipsycart.in.");
+        } finally {
+            verifyBtn.disabled = false;
+            verifyBtn.textContent = "Confirm & Permanently Delete Account";
+        }
+    });
+})();
+</script>
+{% endblock %}

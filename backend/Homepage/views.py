@@ -12,7 +12,7 @@ from django.core.paginator import Paginator
 from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
@@ -1794,6 +1794,94 @@ def shipping_delivery(request):
     return render(request, "home/shipping_delivery.html")
 
 
+@never_cache
+def delete_account_page(request):
+    prefill_email = ""
+    if (
+        request.user.is_authenticated
+        and not request.user.is_staff
+        and not request.user.is_superuser
+        and not hasattr(request.user, "delivery_profile")
+        and not hasattr(request.user, "staff_profile")
+        and not hasattr(request.user, "vendor_profile")
+    ):
+        prefill_email = getattr(request.user, "email", "") or ""
+    return render(
+        request,
+        "home/delete_account.html",
+        {"prefill_email": prefill_email},
+    )
+
+
+def _parse_json_or_post(request):
+    if request.content_type and "application/json" in request.content_type.lower() and request.body:
+        try:
+            return json.loads(request.body.decode("utf-8"))
+        except Exception:
+            return {}
+    return request.POST
+
+
+@require_POST
+def delete_account_request_otp(request):
+    from accounts.services.deletion_service import initiate_account_deletion_request
+
+    data = _parse_json_or_post(request)
+    email = str(data.get("email") or "").strip()
+    phone = str(data.get("phone") or "").strip()
+    reason = str(data.get("reason") or "").strip()
+    raw_ack = data.get("acknowledged")
+    acknowledged = (
+        raw_ack is True
+        or str(raw_ack or "").strip().lower() in ("1", "true", "yes", "on")
+    )
+
+    ok, message, extra, status_code = initiate_account_deletion_request(
+        email,
+        phone,
+        reason=reason,
+        acknowledged=acknowledged,
+        request=request,
+    )
+    return JsonResponse(
+        {
+            "success": ok,
+            "message": message if ok else "",
+            "error": "" if ok else message,
+            **extra,
+        },
+        status=status_code,
+    )
+
+
+@require_POST
+def delete_account_verify(request):
+    from accounts.services.deletion_service import verify_and_execute_account_deletion
+
+    data = _parse_json_or_post(request)
+    email = str(data.get("email") or "").strip()
+    phone = str(data.get("phone") or "").strip()
+    otp = str(data.get("otp") or "").strip()
+    deletion_token = str(data.get("deletion_token") or "").strip()
+
+    ok, message, extra, status_code = verify_and_execute_account_deletion(
+        email,
+        phone,
+        otp,
+        deletion_token=deletion_token,
+        request=request,
+    )
+    return JsonResponse(
+        {
+            "success": ok,
+            "message": message if ok else "",
+            "error": "" if ok else message,
+            **extra,
+        },
+        status=status_code,
+    )
+
+
 def cart_view(request):
     return redirect("checkout")
 
@@ -2174,6 +2262,7 @@ def robots_txt(request):
         "Allow: /terms-and-conditions/",
         "Allow: /shipping-delivery/",
         "Allow: /shipping-delivery-policy/",
+        "Allow: /delete-account/",
         "Disallow: /admin/",
         "Disallow: /accounts/",
         "Disallow: /dashboard/",

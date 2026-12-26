@@ -41,6 +41,7 @@ class EmailOTP(models.Model):
         ("delivery_login", "Delivery Partner Login"),
         ("forgot_password", "Forgot Password"),
         ("admin_mfa", "Admin MFA Verification"),
+        ("account_deletion", "Account Deletion Verification"),
     ]
 
     email = models.EmailField(db_index=True)
@@ -242,5 +243,43 @@ class CustomerAddress(models.Model):
     @property
     def short_display(self) -> str:
         return f"{self.city}, {self.pincode}"
+
+
+class AccountDeletionRequest(models.Model):
+    """
+    Privacy-preserving audit record for OTP-verified Google Play account deletion requests.
+    Stores only non-reversible SHA-256 email digest and last 4 phone digits (never raw PII).
+    """
+
+    STATUS_CHOICES = [
+        ("pending_verification", "Pending OTP Verification"),
+        ("completed", "Completed"),
+        ("blocked", "Blocked"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    reference_code = models.CharField(max_length=32, unique=True, db_index=True)
+    email_sha256 = models.CharField(max_length=64, db_index=True)
+    phone_last4 = models.CharField(max_length=4, blank=True, default="")
+    reason = models.CharField(max_length=120, blank=True, default="")
+    status = models.CharField(
+        max_length=32,
+        choices=STATUS_CHOICES,
+        default="pending_verification",
+        db_index=True,
+    )
+    summary = models.JSONField(default=dict, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    requested_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-requested_at"]
+        verbose_name = "Account Deletion Request"
+        verbose_name_plural = "Account Deletion Requests"
+
+    def __str__(self):
+        return f"{self.reference_code} [{self.status}]"
 
 

@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.html import format_html, format_html_join
 from django.urls import reverse
-from .models import PushDevice, EmailOTP, Customer, WishlistItem, CustomerAddress
+from .models import PushDevice, EmailOTP, Customer, WishlistItem, CustomerAddress, AccountDeletionRequest
 
 
 @admin.register(Customer)
@@ -154,3 +154,28 @@ class CustomerAddressAdmin(admin.ModelAdmin):
     search_fields = ("user__username", "full_name", "phone", "address_line", "city", "pincode")
     raw_id_fields = ("user",)
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(AccountDeletionRequest)
+class AccountDeletionRequestAdmin(admin.ModelAdmin):
+    list_display = ("reference_code", "status", "phone_last4", "reason", "requested_at", "completed_at")
+    list_filter = ("status", "reason")
+    search_fields = ("reference_code", "email_sha256", "phone_last4")
+    readonly_fields = (
+        "reference_code",
+        "email_sha256",
+        "phone_last4",
+        "reason",
+        "status",
+        "summary",
+        "ip_address",
+        "requested_at",
+        "verified_at",
+        "completed_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

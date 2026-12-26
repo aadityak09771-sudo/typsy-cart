@@ -11,12 +11,14 @@ PURPOSE_TITLES = {
     "customer_login": "Your TipsyCart Login Code",
     "delivery_login": "Your TipsyCart Delivery Partner Login Code",
     "forgot_password": "Your TipsyCart Password Reset Code",
+    "account_deletion": "TipsyCart Account Deletion Verification Code",
 }
 
 PURPOSE_DESCRIPTIONS = {
     "customer_login": "Use the 6-digit verification code below to securely log in to your TipsyCart customer account.",
     "delivery_login": "Use the 6-digit verification code below to access your TipsyCart Delivery Partner portal.",
     "forgot_password": "Use the 6-digit verification code below to verify your identity and set a new account password.",
+    "account_deletion": "Use the 6-digit verification code below to confirm permanent deletion of your TipsyCart account. Do not share this code if you did not initiate this request.",
 }
 
 
@@ -226,6 +228,73 @@ def send_otp_email(to_email: str, otp: str, purpose: str) -> tuple[bool, str]:
         safe_failure_message=(
             f"Unable to deliver the verification code right now. Please try again in a moment or email {support_email}."
         ),
+    )
+
+
+def send_account_deletion_confirmation_email(to_email: str, reference_code: str) -> tuple[bool, str]:
+    """
+    Send a privacy-safe confirmation email after OTP-verified account deletion completes.
+    Never exposes PII or exceptions to callers.
+    """
+    clean_email = _clean_single_line(to_email).lower()
+    if not clean_email:
+        return False, "Missing recipient email."
+
+    support_email = _get_support_email()
+    safe_ref = html_escape(str(reference_code or ""))
+    safe_support = html_escape(support_email)
+    logo_url = html_escape(_get_public_logo_url())
+
+    html_content = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;padding:24px 12px;background:#f3f6fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f2544;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" align="center">
+    <tr><td align="center">
+      <table role="presentation" width="100%" style="max-width:540px;background:#ffffff;border:1px solid #dbe3ef;border-radius:18px;overflow:hidden;" cellspacing="0" cellpadding="0" border="0">
+        <tr>
+          <td align="center" style="background:#0f2544;padding:24px;border-bottom:4px solid #f97316;">
+            <img src="{logo_url}" alt="TipsyCart Logo" width="56" height="56" style="display:block;width:56px;height:56px;object-fit:contain;margin:0 auto 10px;background:#ffffff;border-radius:12px;padding:4px;">
+            <h1 style="margin:0;color:#ffffff;font-size:22px;font-weight:800;">Tipsy<span style="color:#fb923c;">Cart</span></h1>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:26px;">
+            <h2 style="margin:0 0 10px;color:#0f2544;font-size:19px;">Account Deletion Completed</h2>
+            <p style="margin:0 0 14px;color:#334155;font-size:14px;line-height:1.6;">
+              Your TipsyCart customer account and personal data (profile, saved addresses, wishlist, cart, push tokens, and active sessions) have been permanently deleted following OTP verification.
+            </p>
+            <div style="background:#fff7ed;border-left:4px solid #f97316;border-radius:8px;padding:12px 16px;margin:14px 0;">
+              <p style="margin:0;font-size:13px;color:#0f2544;"><strong>Deletion Reference ID:</strong> {safe_ref}</p>
+            </div>
+            <p style="margin:0;color:#475569;font-size:13px;line-height:1.6;">
+              Any legally required financial order/payment records remain strictly anonymized without personal identifiers. For questions, contact <a href="mailto:{safe_support}" style="color:#0f2544;font-weight:700;">{safe_support}</a>.
+            </p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+    text_content = (
+        f"TipsyCart Account Deletion Completed\n\n"
+        f"Reference ID: {reference_code}\n"
+        f"Your personal account data has been permanently deleted. Required financial order records, if any, are anonymized.\n"
+        f"Contact {support_email} for any assistance.\n"
+    )
+    params: resend.Emails.SendParams = {
+        "from": _get_from_email(),
+        "to": [clean_email],
+        "reply_to": [support_email],
+        "subject": f"TipsyCart Account Deletion Confirmation ({reference_code})",
+        "html": html_content,
+        "text": text_content,
+    }
+    return _dispatch_resend_email(
+        params=params,
+        context_label="account_deletion_confirmation",
+        safe_failure_message=f"Deletion succeeded; email receipt skipped. Contact {support_email} if needed.",
     )
 
 
