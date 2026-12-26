@@ -51,6 +51,24 @@ def _get_razorpay_credentials():
     return key_id, key_secret
 
 
+def _reject_if_play_reviewer(request):
+    from accounts.services.otp_service import is_play_reviewer_user
+
+    if request.user.is_authenticated and is_play_reviewer_user(request.user):
+        return JsonResponse(
+            {
+                "success": False,
+                "code": "review_account_payment_restricted",
+                "error": (
+                    "Online real-money payments are disabled for the review account. "
+                    "Please use Cash on Delivery (COD)."
+                ),
+            },
+            status=403,
+        )
+    return None
+
+
 def _is_safe_callback_url(callback_url: str) -> bool:
     if not callback_url:
         return False
@@ -80,6 +98,10 @@ def create_razorpay_order_api(request):
     Requires RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET on the server; returns HTTP 503 if unconfigured.
     """
     key_id, key_secret = _get_razorpay_credentials()
+    reviewer_blocked = _reject_if_play_reviewer(request)
+    if reviewer_blocked is not None:
+        return reviewer_blocked
+
     if not key_id or not key_secret:
         return JsonResponse(
             {
@@ -466,6 +488,10 @@ def verify_razorpay_payment_api(request):
     Never creates or confirms an Order without cryptographic signature verification.
     """
     key_id, key_secret = _get_razorpay_credentials()
+    reviewer_blocked = _reject_if_play_reviewer(request)
+    if reviewer_blocked is not None:
+        return reviewer_blocked
+
     if not key_id or not key_secret:
         return JsonResponse(
             {

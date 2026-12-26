@@ -494,11 +494,16 @@ class VerifyOTPAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        success, message, extra = verify_otp_submission(email, otp, "customer_login")
+        success, message, extra = verify_otp_submission(email, otp, "customer_login", request=request)
         if not success:
+            err_status = (
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if "retry_after" in extra
+                else status.HTTP_400_BAD_REQUEST
+            )
             return Response(
                 {"success": False, "message": message, "error": message, **extra},
-                status=status.HTTP_400_BAD_REQUEST,
+                status=err_status,
             )
 
         user, is_new_user, err_msg, err_status = resolve_or_create_customer_from_otp(

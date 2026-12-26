@@ -347,6 +347,11 @@ OTP_EXPIRY_SECONDS = int(os.getenv("OTP_EXPIRY_SECONDS", "300"))
 OTP_RESEND_COOLDOWN_SECONDS = int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60"))
 OTP_MAX_ATTEMPTS = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
 
+# Dedicated Google Play App Review OTP access (strictly disabled unless explicitly enabled)
+PLAY_REVIEW_ENABLED = os.getenv("PLAY_REVIEW_ENABLED", "false").strip().lower() in ("1", "true", "yes")
+PLAY_REVIEW_EMAIL = os.getenv("PLAY_REVIEW_EMAIL", "").strip().lower()
+PLAY_REVIEW_OTP = os.getenv("PLAY_REVIEW_OTP", "").strip()
+
 
 
 # PRODUCTION SECURITY (RENDER / HTTPS)
