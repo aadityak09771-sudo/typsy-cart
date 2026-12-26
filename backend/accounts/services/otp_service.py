@@ -4,6 +4,7 @@ import secrets
 import logging
 from datetime import timedelta
 from django.conf import settings
+from django.core.cache import cache
 from django.utils import timezone
 from django.contrib.auth import get_user_model
 from django.db.models import Q
@@ -23,6 +24,70 @@ User = get_user_model()
 def normalize_email(email: str) -> str:
     """Normalizes an email address consistently across the platform."""
     return str(email or "").strip().lower()
+
+
+def get_play_review_config() -> tuple[bool, str, str]:
+    """
+    Returns `(enabled, normalized_email, otp_code)` only when Play Review mode
+    is explicitly enabled and both reviewer email and 6-digit OTP are configured.
+    """
+    if not bool(getattr(settings, "PLAY_REVIEW_ENABLED", False)):
+        return False, "", ""
+
+    review_email = normalize_email(getattr(settings, "PLAY_REVIEW_EMAIL", ""))
+    review_otp = str(getattr(settings, "PLAY_REVIEW_OTP", "") or "").strip()
+    if not review_email or not review_otp or len(review_otp) != 6 or not review_otp.isdigit():
+        return False, "", ""
+
+    try:
+        validate_email(review_email)
+    except ValidationError:
+        return False, "", ""
+
+    return True, review_email, review_otp
+
+
+def is_play_reviewer_email(email_input: str) -> bool:
+    """Constant-time check for whether an email matches the active Play reviewer email."""
+    enabled, review_email, _ = get_play_review_config()
+    normalized = normalize_email(email_input)
+    if not enabled or not normalized:
+        return False
+    return secrets.compare_digest(normalized, review_email)
+
+
+def is_play_reviewer_user(user) -> bool:
+    """Returns True when an authenticated user corresponds to the active Play reviewer account."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    return is_play_reviewer_email(getattr(user, "email", ""))
+
+
+def _is_reviewer_account_eligible(user) -> tuple[bool, str]:
+    """Ensures a Play reviewer identity never binds to privileged or partner accounts."""
+    if user is None:
+        return True, ""
+    if not user.is_active:
+        return False, "This review account is deactivated."
+    if (
+        user.is_staff
+        or user.is_superuser
+        or hasattr(user, "delivery_profile")
+        or hasattr(user, "staff_profile")
+        or hasattr(user, "vendor_profile")
+    ):
+        return False, "Reviewer login is restricted to a dedicated customer review account."
+    return True, ""
+
+
+def _play_review_fail_cache_key(review_email: str, ip_address: str | None) -> str:
+    scope_ip = ip_address or "global"
+    return f"play_review_otp_fail:{review_email}:{scope_ip}"
+
+
+def _play_review_send_cache_key(review_email: str, ip_address: str | None) -> str:
+    scope_ip = ip_address or "global"
+    return f"play_review_otp_send:{review_email}:{scope_ip}"
 
 
 def validate_customer_otp_username(username_input: str, email_input: str = "") -> tuple[bool, str, str]:
@@ -74,7 +139,15 @@ def resolve_or_create_customer_from_otp(email_input: str, submitted_username: st
     is_new_user = False
 
     if not user:
-        clean_base = re.sub(r"[^\w.-]", "_", (submitted_username or email.split("@")[0]).strip()) or "customer"
+        if is_play_reviewer_email(email):
+            clean_base = "play_reviewer"
+            first_label = "Play"
+            last_label = "Reviewer"
+        else:
+            clean_base = re.sub(r"[^\w.-]", "_", (submitted_username or email.split("@")[0]).strip()) or "customer"
+            first_label = (submitted_username or clean_base).strip()
+            last_label = ""
+
         final_username = clean_base
         counter = 1
         while User.objects.filter(username__iexact=final_username).exists():
@@ -84,12 +157,19 @@ def resolve_or_create_customer_from_otp(email_input: str, submitted_username: st
         user = User.objects.create_user(
             username=final_username,
             email=email,
-            first_name=(submitted_username or final_username).strip(),
+            first_name=first_label,
+            last_name=last_label,
         )
         user.set_unusable_password()
         user.save()
         is_new_user = True
         return user, is_new_user, "", 200
+
+    if is_play_reviewer_email(email):
+        ok_rev, rev_err = _is_reviewer_account_eligible(user)
+        if not ok_rev:
+            return None, False, rev_err, 403
+        return user, False, "", 200
 
     if not user.is_active:
         return None, False, "Customer account not found or deactivated.", 400
@@ -155,6 +235,26 @@ def request_otp(email_input: str, purpose: str, request=None) -> tuple[bool, str
 
     if purpose == "customer_login":
         target_user = User.objects.filter(email__iexact=email).first()
+        if is_play_reviewer_email(email):
+            ok_rev, rev_err = _is_reviewer_account_eligible(target_user)
+            if not ok_rev:
+                return False, rev_err, {}
+
+            send_key = _play_review_send_cache_key(email, ip_address)
+            send_count = int(cache.get(send_key, 0) or 0)
+            if send_count >= 30:
+                return False, "Too many OTP requests for this email. Please try again after an hour.", {}
+            cache.set(send_key, send_count + 1, 3600)
+
+            cooldown_seconds = int(getattr(settings, "OTP_RESEND_COOLDOWN_SECONDS", 60))
+            expiry_seconds = int(getattr(settings, "OTP_EXPIRY_SECONDS", 300))
+            logger.info("Handled OTP request for dedicated Play reviewer review session.")
+            return True, f"A 6-digit verification code has been sent to {email}.", {
+                "email": email,
+                "cooldown": cooldown_seconds,
+                "expires_in": expiry_seconds,
+            }
+
         if target_user:
             if not target_user.is_active:
                 return False, "This customer account is deactivated. Please contact support.", {}
@@ -265,10 +365,13 @@ def request_otp(email_input: str, purpose: str, request=None) -> tuple[bool, str
     }
 
 
-def verify_otp_submission(email_input: str, raw_otp: str, purpose: str) -> tuple[bool, str, dict]:
+def verify_otp_submission(email_input: str, raw_otp: str, purpose: str, request=None) -> tuple[bool, str, dict]:
     """
     Verifies an entered 6-digit OTP for a given normalized email and purpose.
     Enforces expiry, max attempt counter, one-time use, and secure hash check.
+    Also supports configured reusable OTP strictly for the dedicated Google Play
+    reviewer account under customer_login with constant-time comparison and
+    brute-force rate limiting.
     """
     email = normalize_email(email_input)
     clean_otp = str(raw_otp or "").strip()
@@ -278,6 +381,48 @@ def verify_otp_submission(email_input: str, raw_otp: str, purpose: str) -> tuple
 
     if not clean_otp or len(clean_otp) != 6 or not clean_otp.isdigit():
         return False, "Please enter a valid 6-digit numerical code.", {}
+
+    enabled, review_email, review_otp = get_play_review_config()
+    if purpose == "customer_login" and enabled and secrets.compare_digest(email, review_email):
+        existing_user = User.objects.filter(email__iexact=email).first()
+        ok_rev, rev_err = _is_reviewer_account_eligible(existing_user)
+        if not ok_rev:
+            return False, rev_err, {}
+
+        ip_address = get_client_ip(request)
+        fail_key = _play_review_fail_cache_key(review_email, ip_address)
+        max_attempts = int(getattr(settings, "OTP_MAX_ATTEMPTS", 5))
+        fail_count = int(cache.get(fail_key, 0) or 0)
+        if fail_count >= max_attempts:
+            return False, "Maximum verification attempts exceeded. Please try again later.", {
+                "attempts": fail_count,
+                "max_attempts": max_attempts,
+                "retry_after": 900,
+            }
+
+        if not secrets.compare_digest(clean_otp, review_otp):
+            next_fail = fail_count + 1
+            cache.set(fail_key, next_fail, 900)
+            logger.warning("Invalid OTP attempt for dedicated Play reviewer account (attempt %s).", next_fail)
+            if next_fail >= max_attempts:
+                return False, "Invalid verification code. Maximum attempts reached. Please try again later.", {
+                    "attempts": next_fail,
+                    "max_attempts": max_attempts,
+                    "retry_after": 900,
+                }
+            remaining = max_attempts - next_fail
+            return False, f"Invalid verification code. {remaining} attempt{'s' if remaining != 1 else ''} remaining.", {
+                "attempts": next_fail,
+                "max_attempts": max_attempts,
+            }
+
+        cache.delete(fail_key)
+        logger.info("Play reviewer OTP verification succeeded.")
+        return True, "Verification successful.", {
+            "email": email,
+            "otp_id": 0,
+            "user_id": existing_user.id if existing_user else None,
+        }
 
     otp_record = EmailOTP.objects.filter(
         email=email,

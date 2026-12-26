@@ -154,9 +154,10 @@ def verify_otp_view(request):
     purpose = data.get("purpose", "customer_login").strip()
     redirect_to = data.get("next", "").strip()
 
-    success, message, extra = verify_otp_submission(email, otp, purpose)
+    success, message, extra = verify_otp_submission(email, otp, purpose, request=request)
     if not success:
-        return JsonResponse({"success": False, "error": message, **extra}, status=400)
+        err_status = 429 if "retry_after" in extra else 400
+        return JsonResponse({"success": False, "error": message, **extra}, status=err_status)
 
     User = get_user_model()
 
