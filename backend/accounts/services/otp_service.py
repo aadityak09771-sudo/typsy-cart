@@ -223,7 +223,7 @@ def request_otp(email_input: str, purpose: str, request=None) -> tuple[bool, str
     except ValidationError:
         return False, "Please enter a valid email address.", {}
 
-    valid_purposes = ["customer_login", "delivery_login", "forgot_password", "admin_mfa"]
+    valid_purposes = ["customer_login", "delivery_login", "forgot_password", "admin_mfa", "account_deletion"]
     if purpose not in valid_purposes:
         return False, "Invalid verification purpose specified.", {}
 
@@ -293,6 +293,19 @@ def request_otp(email_input: str, purpose: str, request=None) -> tuple[bool, str
         target_user = User.objects.filter(email__iexact=email, is_active=True, is_staff=True).first()
         if not target_user:
             return False, "Admin email verification requires an active administrator email address.", {}
+
+    elif purpose == "account_deletion":
+        target_user = User.objects.filter(email__iexact=email).order_by("is_staff", "id").first()
+        if not target_user or not target_user.is_active:
+            return False, "No active customer account found for this email address.", {}
+        if (
+            target_user.is_staff
+            or target_user.is_superuser
+            or hasattr(target_user, "delivery_profile")
+            or hasattr(target_user, "staff_profile")
+            or hasattr(target_user, "vendor_profile")
+        ):
+            return False, "Operational, staff, partner, or admin accounts cannot be self-deleted here. Please contact support@tipsycart.in.", {}
 
     # 3. Resend Cooldown Check (60 seconds)
     cooldown_seconds = int(getattr(settings, "OTP_RESEND_COOLDOWN_SECONDS", 60))

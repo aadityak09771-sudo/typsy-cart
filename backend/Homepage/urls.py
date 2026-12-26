@@ -36,6 +36,9 @@ urlpatterns = [
     path("terms-and-conditions/", views.terms_conditions, name="terms_and_conditions"),
     path("shipping-delivery/", views.shipping_delivery, name="shipping_delivery"),
     path("shipping-delivery-policy/", views.shipping_delivery, name="shipping_delivery_policy"),
+    path("delete-account/", views.delete_account_page, name="delete_account"),
+    path("delete-account/request-otp/", views.delete_account_request_otp, name="delete_account_request_otp"),
+    path("delete-account/verify/", views.delete_account_verify, name="delete_account_verify"),
 
     # Newsletter Subscription Endpoint
     path("newsletter/subscribe/", views.subscribe_newsletter, name="newsletter_subscribe"),
