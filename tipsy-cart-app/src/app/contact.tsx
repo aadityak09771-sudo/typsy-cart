@@ -111,6 +111,7 @@ export default function ContactScreen() {
       eyebrow="CUSTOMER SUPPORT"
       heroTitle="Contact TipsyCart"
       heroSubtitle="Questions about products, categories, or an order in Kanpur? Message our support team below or reach out directly."
+      webUrl="https://tipsycart.in/contact-us/"
     >
       <InfoSectionCard title="Get in Touch">
         <Pressable

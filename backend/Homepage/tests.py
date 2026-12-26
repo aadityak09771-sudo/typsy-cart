@@ -3248,3 +3248,58 @@ class Phase11QuantitySyncBrandingAndSharingTests(TestCase):
         self.assertIn(f'data-share-url="https://tipsycart.in/product/{self.simple_prod.id}/"', det_html)
         self.assertIn('property="og:type" content="product"', det_html)
         self.assertIn('name="twitter:url"', det_html)
+
+
+class PolicyPagesAndFooterIntegrationTests(TestCase):
+    POLICY_PATHS = [
+        "/privacy-policy/",
+        "/terms-and-conditions/",
+        "/return-refund-policy/",
+        "/shipping-delivery-policy/",
+        "/contact-us/",
+    ]
+    LEGACY_PATHS = [
+        "/terms-conditions/",
+        "/returns-refunds/",
+        "/shipping-delivery/",
+        "/contact/",
+    ]
+
+    def test_all_five_policy_urls_and_legacy_aliases_return_200_without_login(self):
+        self.client.logout()
+        for path in self.POLICY_PATHS + self.LEGACY_PATHS:
+            resp = self.client.get(path, HTTP_HOST="tipsycart.in")
+            self.assertEqual(resp.status_code, 200, f"Public route failed: {path}")
+            html = resp.content.decode("utf-8")
+            self.assertIn("<title>", html)
+            self.assertIn('name="description"', html)
+            self.assertIn(
+                f'<link rel="canonical" href="https://tipsycart.in{path}">',
+                html,
+            )
+            self.assertIn("support@tipsycart.in", html)
+            self.assertIn("#0f2544", html)
+            self.assertIn("#f97316", html)
+
+    def test_website_footer_contains_all_five_policy_links_and_robots_allows_them(self):
+        home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        footer_match = re.search(r'<footer class="site-footer">.*?</footer>', home_html, re.S)
+        self.assertIsNotNone(footer_match)
+        footer_html = footer_match.group(0)
+
+        for path in self.POLICY_PATHS:
+            self.assertIn(f'href="{path}"', footer_html, f"Footer missing link {path}")
+            link_resp = self.client.get(path, HTTP_HOST="tipsycart.in")
+            self.assertEqual(link_resp.status_code, 200)
+
+        robots_txt = self.client.get("/robots.txt", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        for path in self.POLICY_PATHS:
+            self.assertIn(f"Allow: {path}", robots_txt)
+
+    def test_trailing_slash_append_slash_and_contact_us_post_form_action(self):
+        html = self.client.get("/contact-us/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('action="/contact-us/"', html)
+        no_slash_resp = self.client.get("/privacy-policy", HTTP_HOST="tipsycart.in")
+        self.assertEqual(no_slash_resp.status_code, 301)
+        self.assertTrue(no_slash_resp["Location"].endswith("/privacy-policy/"))
+

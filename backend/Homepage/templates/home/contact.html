@@ -33,7 +33,7 @@ Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at {{ suppo
                 <span>✉️</span>
                 <div>
                     <h3>Customer Support Email</h3>
-                    <p><a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; font-weight:700; text-decoration:none;">{{ support_email|default:'support@tipsycart.in' }}</a></p>
+                    <p><a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#0f2544; font-weight:700; text-decoration:underline; text-decoration-color:#f97316;">{{ support_email|default:'support@tipsycart.in' }}</a></p>
                 </div>
             </div>
 
@@ -42,9 +42,9 @@ Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at {{ suppo
                 <div>
                     <h3>Customer Support Phone</h3>
                     <p>
-                        <a href="tel:+919151855005" style="color:#be185d; font-weight:700; text-decoration:none;">+91 91518 55005</a>
+                        <a href="tel:+919151855005" style="color:#0f2544; font-weight:700; text-decoration:underline; text-decoration-color:#f97316;">+91 91518 55005</a>
                         &nbsp;|&nbsp;
-                        <a href="tel:+919151855112" style="color:#be185d; font-weight:700; text-decoration:none;">+91 91518 55112</a>
+                        <a href="tel:+919151855112" style="color:#0f2544; font-weight:700; text-decoration:underline; text-decoration-color:#f97316;">+91 91518 55112</a>
                     </p>
                 </div>
             </div>
@@ -53,7 +53,7 @@ Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at {{ suppo
                 <span>📦</span>
                 <div>
                     <h3>Order &amp; Product Queries</h3>
-                    <p>Include your Order ID or product name when writing to our support email. You can also check existing orders on <a href="/track-order/" style="color:#be185d; font-weight:600;">Track Your Order</a>.</p>
+                    <p>Include your Order ID or product name when writing to our support email. You can also check existing orders on <a href="/track-order/" style="color:#0f2544; font-weight:700; text-decoration:underline; text-decoration-color:#f97316;">Track Your Order</a>.</p>
                 </div>
             </div>
 
@@ -66,7 +66,7 @@ Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at {{ suppo
             </div>
         </div>
 
-        <form id="contact-form" class="contact-form" method="post" action="/contact/">
+        <form id="contact-form" class="contact-form" method="post" action="{{ request.path|default:'/contact-us/' }}">
             {% csrf_token %}
             <h2>Send a Message to Support</h2>
 
@@ -102,7 +102,7 @@ Contact TipsyCart customer support in Kanpur, Uttar Pradesh by email at {{ suppo
                class="{% if contact_feedback %}{% if contact_feedback.success %}is-success{% else %}is-error{% endif %}{% endif %}">{% if contact_feedback %}{{ contact_feedback.message }}{% endif %}</p>
 
             <p class="small-note">
-                Your inquiry is delivered directly to our customer support team at <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; font-weight:600;">{{ support_email|default:'support@tipsycart.in' }}</a>.
+                Your inquiry is delivered directly to our customer support team at <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#0f2544; font-weight:700; text-decoration:underline; text-decoration-color:#f97316;">{{ support_email|default:'support@tipsycart.in' }}</a>.
             </p>
         </form>
     </section>

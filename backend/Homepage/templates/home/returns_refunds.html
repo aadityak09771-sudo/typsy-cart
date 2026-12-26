@@ -8,96 +8,7 @@ TipsyCart Returns &amp; Refunds Policy for online orders placed in Kanpur, Uttar
 {% endblock %}
 
 {% block extra_css %}
-<style>
-.tc-policy-page {
-    max-width: 900px;
-    margin: 40px auto 70px;
-    padding: 0 20px;
-    font-family: inherit;
-}
-.tc-policy-hero {
-    text-align: center;
-    padding: 44px 24px;
-    background: linear-gradient(135deg, #fff0f6 0%, #fdf2f8 50%, #fce7f3 100%);
-    border-radius: 24px;
-    border: 1px solid #fbcfe8;
-    margin-bottom: 36px;
-    box-shadow: 0 10px 30px rgba(165, 44, 105, 0.06);
-}
-.tc-policy-eyebrow {
-    color: #9d174d;
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 2px;
-    text-transform: uppercase;
-    display: inline-block;
-    background: rgba(255, 255, 255, 0.9);
-    padding: 5px 14px;
-    border-radius: 20px;
-    margin-bottom: 12px;
-}
-.tc-policy-hero h1 {
-    font-size: clamp(26px, 3.8vw, 38px);
-    color: #2b1f30;
-    font-weight: 800;
-    margin: 0 0 10px;
-}
-.tc-policy-hero h1 span {
-    color: #be185d;
-}
-.tc-policy-hero p {
-    color: #5b4655;
-    font-size: 15px;
-    max-width: 580px;
-    margin: 0 auto;
-    line-height: 1.6;
-}
-.tc-policy-content {
-    background: #ffffff;
-    border: 1px solid #f5d5e5;
-    border-radius: 22px;
-    padding: 36px 32px;
-    box-shadow: 0 6px 20px rgba(165, 45, 85, 0.04);
-}
-.tc-policy-section {
-    margin-bottom: 30px;
-}
-.tc-policy-section:last-child {
-    margin-bottom: 0;
-}
-.tc-policy-section h2 {
-    font-size: 20px;
-    color: #2b1f30;
-    margin: 0 0 12px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-.tc-policy-section p {
-    color: #5b4655;
-    line-height: 1.7;
-    margin: 0 0 12px;
-    font-size: 14.5px;
-}
-.tc-policy-section ul {
-    margin: 0 0 16px 20px;
-    color: #5b4655;
-    line-height: 1.7;
-    font-size: 14.5px;
-}
-.tc-policy-highlight {
-    background: #fff0f6;
-    border-left: 4px solid #be185d;
-    padding: 16px 20px;
-    border-radius: 0 14px 14px 0;
-    margin: 20px 0;
-}
-.tc-policy-highlight p {
-    margin: 0;
-    color: #831843;
-    font-weight: 600;
-}
-</style>
+{% include "home/includes/policy_styles.html" %}
 {% endblock %}
 
 {% block content %}
@@ -119,7 +30,7 @@ TipsyCart Returns &amp; Refunds Policy for online orders placed in Kanpur, Uttar
         </div>
 
         <div class="tc-policy-highlight">
-            <p>💡 Support Email: Please contact <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; text-decoration: underline;">{{ support_email|default:'support@tipsycart.in' }}</a> with your Order ID for return or refund queries.</p>
+            <p>💡 Support Email: Please contact <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" class="tc-policy-inline-link">{{ support_email|default:'support@tipsycart.in' }}</a> with your Order ID for return or refund queries.</p>
         </div>
 
         <div class="tc-policy-section">
@@ -134,7 +45,8 @@ TipsyCart Returns &amp; Refunds Policy for online orders placed in Kanpur, Uttar
 
         <div class="tc-policy-section">
             <h2>❓ Need Help With a Return?</h2>
-            <p>Visit our <a href="/contact/" style="color:#be185d; font-weight:700;">Contact Us</a> page or email us directly at <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" style="color:#be185d; font-weight:700;">{{ support_email|default:'support@tipsycart.in' }}</a> with your Order ID.</p>
+            <p>Submit a support enquiry via our <a href="/contact-us/" class="tc-policy-inline-link">Contact Us</a> page or email us directly at <a href="mailto:{{ support_email|default:'support@tipsycart.in' }}" class="tc-policy-inline-link">{{ support_email|default:'support@tipsycart.in' }}</a> with your Order ID.</p>
+            <a href="/contact-us/" class="tc-policy-cta-btn">Contact Support Team →</a>
         </div>
     </div>
 </div>

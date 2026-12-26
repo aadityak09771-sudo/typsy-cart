@@ -9,6 +9,7 @@ urlpatterns = [
     path("search/", views.search_view, name="search"),
     path("about/", views.about, name="about"),
     path("contact/", views.contact, name="contact"),
+    path("contact-us/", views.contact, name="contact_us"),
 
     # Checkout, Cart and Wishlist
     path("checkout/", views.checkout, name="checkout"),
@@ -28,10 +29,13 @@ urlpatterns = [
     path("help-center/", views.help_center, name="help_center"),
     path("track-order/", views.track_order, name="track_order"),
     path("returns-refunds/", views.returns_refunds, name="returns_refunds"),
+    path("return-refund-policy/", views.returns_refunds, name="return_refund_policy"),
     path("faqs/", views.faqs, name="faqs"),
     path("privacy-policy/", views.privacy_policy, name="privacy_policy"),
     path("terms-conditions/", views.terms_conditions, name="terms_conditions"),
+    path("terms-and-conditions/", views.terms_conditions, name="terms_and_conditions"),
     path("shipping-delivery/", views.shipping_delivery, name="shipping_delivery"),
+    path("shipping-delivery-policy/", views.shipping_delivery, name="shipping_delivery_policy"),
 
     # Newsletter Subscription Endpoint
     path("newsletter/subscribe/", views.subscribe_newsletter, name="newsletter_subscribe"),

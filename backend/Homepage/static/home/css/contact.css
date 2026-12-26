@@ -6,8 +6,8 @@
 body {
     margin: 0;
     font-family: Arial, sans-serif;
-    color: #30242c;
-    background: #fffafc;
+    color: #0f2544;
+    background: #f8fafc;
     line-height: 1.6;
 }
 
@@ -65,7 +65,7 @@ nav a:hover {
 }
 
 .eyebrow {
-    color: #be185d !important;
+    color: #f97316 !important;
     font-size: 12px;
     font-weight: bold;
     letter-spacing: 2px;
@@ -80,13 +80,14 @@ nav a:hover {
 
 .contact-info, .contact-form {
     padding: 28px;
-    border: 1px solid #f1dce6;
+    border: 1px solid #e2e8f0;
     border-radius: 16px;
-    background: white;
+    background: #ffffff;
+    box-shadow: 0 4px 18px rgba(15, 37, 68, 0.04);
 }
 
 .contact-info h2, .contact-form h2 {
-    color: #9d174d;
+    color: #0f2544;
     margin-top: 0;
 }
 
@@ -144,15 +145,16 @@ nav a:hover {
     margin-top: 18px;
     padding: 13px;
     border: 0;
-    border-radius: 8px;
-    background: #be185d;
-    color: white;
+    border-radius: 10px;
+    background: #f97316;
+    color: #ffffff;
     font-size: 16px;
+    font-weight: 700;
     cursor: pointer;
 }
 
 .contact-form button:hover {
-    background: #9d174d;
+    background: #ea580c;
 }
 
 .contact-form button:disabled {
@@ -188,12 +190,6 @@ nav a:hover {
     border: 1px solid #fecaca;
     border-radius: 8px;
     padding: 10px 12px;
-}
-
-footer {
-    padding: 22px;
-    text-align: center;
-    background: #fce7f3;
 }
 
 @media (max-width: 750px) {
