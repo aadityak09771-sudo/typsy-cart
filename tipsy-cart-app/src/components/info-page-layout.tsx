@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Linking,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -17,6 +18,7 @@ type InfoPageLayoutProps = {
   eyebrow: string;
   heroTitle: string;
   heroSubtitle: string;
+  webUrl?: string;
   children: React.ReactNode;
 };
 
@@ -28,6 +30,7 @@ export function InfoPageLayout({
   eyebrow,
   heroTitle,
   heroSubtitle,
+  webUrl,
   children,
 }: InfoPageLayoutProps) {
   const router = useRouter();
@@ -61,6 +64,14 @@ export function InfoPageLayout({
           <Text style={styles.eyebrow}>{eyebrow}</Text>
           <Text style={styles.heroTitle}>{heroTitle}</Text>
           <Text style={styles.heroSubtitle}>{heroSubtitle}</Text>
+          {webUrl ? (
+            <Pressable
+              style={styles.webLinkPill}
+              onPress={() => void Linking.openURL(webUrl)}
+            >
+              <Text style={styles.webLinkPillText}>View on Website ↗</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {children}
@@ -225,5 +236,19 @@ const styles = StyleSheet.create({
   bulletLead: {
     fontWeight: '800',
     color: '#1E293B',
+  },
+  webLinkPill: {
+    marginTop: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#0F2544',
+  },
+  webLinkPillText: {
+    color: '#0F2544',
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

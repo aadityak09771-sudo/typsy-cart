@@ -22,6 +22,7 @@ export default function ReturnsScreen() {
       eyebrow="CUSTOMER PROTECTION"
       heroTitle="Returns & Refunds Policy"
       heroSubtitle="Simple, honest doorstep return and replacement terms for Kanpur shoppers."
+      webUrl="https://tipsycart.in/return-refund-policy/"
     >
       <InfoSectionCard title="📦 Returns & Replacements">
         <InfoParagraph>

@@ -22,6 +22,7 @@ export default function ShippingScreen() {
       eyebrow="KANPUR SERVICE AREA"
       heroTitle="Shipping & Delivery Policy"
       heroSubtitle="Learn how TipsyCart handles online orders and deliveries in Kanpur, Uttar Pradesh."
+      webUrl="https://tipsycart.in/shipping-delivery-policy/"
     >
       <InfoSectionCard title="📍 1. Service Area & Order Processing">
         <InfoBullet text="TipsyCart currently fulfills online orders for customers within our Kanpur delivery zone." />

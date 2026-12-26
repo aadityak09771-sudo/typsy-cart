@@ -22,6 +22,7 @@ export default function PrivacyScreen() {
       eyebrow="DATA PROTECTION & SECURITY"
       heroTitle="TipsyCart Privacy Policy"
       heroSubtitle="Your privacy and trust are our top priorities. Here is how we safeguard your personal information."
+      webUrl="https://tipsycart.in/privacy-policy/"
     >
       <InfoSectionCard title="🔒 1. Information We Collect">
         <InfoParagraph>

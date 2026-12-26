@@ -18,6 +18,7 @@ export default function TermsScreen() {
       eyebrow="CUSTOMER AGREEMENT"
       heroTitle="Terms & Conditions"
       heroSubtitle="Please review our terms of service governing purchases, deliveries, and accounts on TipsyCart."
+      webUrl="https://tipsycart.in/terms-and-conditions/"
     >
       <InfoSectionCard title="📜 1. Platform Use & Eligibility">
         <InfoParagraph>
