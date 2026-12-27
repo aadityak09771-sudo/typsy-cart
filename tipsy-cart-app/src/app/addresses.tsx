@@ -6,7 +6,6 @@ import {
   Platform,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -14,12 +13,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import {
   LocationPinControls,
   ResolvedLocationFields,
 } from '@/components/location-pin-controls';
+import { AppScrollViewRef, useKeyboardState } from '@/hooks/use-keyboard-state';
 import { useStore } from '@/context/store-context';
 import { parseApiError } from '@/services/api';
 import {
@@ -98,6 +99,10 @@ export default function AddressesScreen() {
   const [busyAddressId, setBusyAddressId] = useState<number | null>(null);
   const [formError, setFormError] = useState('');
   const [form, setForm] = useState<AddressFormState>(EMPTY_FORM);
+  const insets = useSafeAreaInsets();
+  const formScrollRef = useRef<AppScrollViewRef | null>(null);
+  const { keyboardHeight, registerFieldY, scrollToField } = useKeyboardState(formVisible);
+  const addressSummaryCustomizedRef = useRef(false);
   const userEditedFieldsRef = useRef<Record<TrackedAddressField, boolean>>({
     city: false,
     state: false,
@@ -133,6 +138,9 @@ export default function AddressesScreen() {
     ) {
       userEditedFieldsRef.current[trackedKey] = true;
     }
+    if (field === 'address_line') {
+      addressSummaryCustomizedRef.current = String(value || '').trim().length > 0;
+    }
     setForm((current) => ({ ...current, [field]: value }));
   }
 
@@ -143,6 +151,7 @@ export default function AddressesScreen() {
       pincode: false,
       address_line: false,
     };
+    addressSummaryCustomizedRef.current = false;
     setEditingId(null);
     setFormError('');
     setForm({
@@ -170,6 +179,7 @@ export default function AddressesScreen() {
       pincode: true,
       address_line: true,
     };
+    addressSummaryCustomizedRef.current = Boolean(item.address_line?.trim());
     setEditingId(item.id);
     setFormError('');
     setForm({
@@ -194,22 +204,25 @@ export default function AddressesScreen() {
   }
 
   function handleResolvedAddress(resolved: ResolvedLocationFields) {
-    const edited = userEditedFieldsRef.current;
-    if (resolved.fromPreset) {
+    const syncFromLookup = Boolean(resolved.fromPreset || resolved.explicitLookup);
+    if (syncFromLookup) {
       userEditedFieldsRef.current = {
         city: false,
         state: false,
         pincode: false,
         address_line: false,
       };
+      addressSummaryCustomizedRef.current = false;
     }
+    const edited = userEditedFieldsRef.current;
+    const resolvedLocality = (resolved.locality || resolved.areaLabel || '').trim();
     setForm((current) => {
       const nextCity =
         !edited.city && resolved.city ? resolved.city : current.city;
       const nextState =
         !edited.state && resolved.state ? resolved.state : current.state;
       const nextPincode =
-        !edited.pincode || resolved.fromPreset
+        !edited.pincode || syncFromLookup
           ? resolved.pincode
             ? resolved.pincode
             : resolved.pincodeMissing && !resolved.fromPreset
@@ -217,15 +230,20 @@ export default function AddressesScreen() {
               : current.pincode
           : current.pincode;
       const nextAddr =
-        (!edited.address_line || resolved.fromPreset) && resolved.address_line
+        (!edited.address_line || syncFromLookup) && resolved.address_line
           ? resolved.address_line
           : current.address_line;
+      const nextArea =
+        syncFromLookup && resolvedLocality
+          ? resolvedLocality
+          : current.area_locality || resolvedLocality;
       return {
         ...current,
         city: nextCity,
         state: nextState,
         pincode: nextPincode,
         address_line: nextAddr,
+        area_locality: nextArea,
       };
     });
   }
@@ -254,7 +272,13 @@ export default function AddressesScreen() {
       buildingStreet,
       areaLocality,
     ].filter(Boolean);
-    const addressLine = (form.address_line.trim() || structuredParts.join(', ')).slice(0, 255);
+    const addressLine = (
+      addressSummaryCustomizedRef.current
+        ? form.address_line.trim() || structuredParts.join(', ')
+        : structuredParts.length > 0
+          ? structuredParts.join(', ')
+          : form.address_line.trim()
+    ).slice(0, 255);
 
     if (!fullName || !phone || !addressLine || !city || !state || !pincode) {
       const msg = 'Please fill in all required address fields.';
@@ -481,7 +505,12 @@ export default function AddressesScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View
+      style={[
+        styles.safeArea,
+        { paddingTop: insets.top, paddingBottom: insets.bottom },
+      ]}
+    >
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
@@ -576,11 +605,17 @@ export default function AddressesScreen() {
       ) : (
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <ScrollView
-            contentContainerStyle={styles.formContent}
+            ref={formScrollRef}
+            contentContainerStyle={[
+              styles.formContent,
+              { paddingBottom: Math.max(48, insets.bottom + keyboardHeight + 28) },
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            showsVerticalScrollIndicator
           >
             <Text style={styles.formTitle}>
               {editingId ? 'Edit Saved Address' : 'Add New Address'}
@@ -679,63 +714,88 @@ export default function AddressesScreen() {
               </View>
             </View>
 
-            <Text style={styles.label}>Building / Street</Text>
-            <TextInput
-              style={styles.input}
-              value={form.building_street}
-              onChangeText={(value) => updateField('building_street', value)}
-              placeholder="Apartment, street, or lane"
-              maxLength={180}
-              editable={!saving}
-            />
+            <View onLayout={(e) => registerFieldY('building_street', e.nativeEvent.layout.y)}>
+              <Text style={styles.label}>Building / Street</Text>
+              <TextInput
+                style={styles.input}
+                value={form.building_street}
+                onFocus={() => scrollToField(formScrollRef, 'building_street', 18)}
+                onChangeText={(value) => updateField('building_street', value)}
+                placeholder="Apartment, street, or lane"
+                maxLength={180}
+                editable={!saving}
+              />
+            </View>
 
-            <Text style={styles.label}>Area / Locality *</Text>
-            <TextInput
-              style={styles.input}
-              value={form.area_locality}
-              onChangeText={(value) => updateField('area_locality', value)}
-              placeholder="e.g. Geeta Nagar, Kakadeo"
-              maxLength={180}
-              editable={!saving}
-            />
+            <View onLayout={(e) => registerFieldY('area_locality', e.nativeEvent.layout.y)}>
+              <Text style={styles.label}>Area / Locality *</Text>
+              <TextInput
+                style={styles.input}
+                value={form.area_locality}
+                onFocus={() => scrollToField(formScrollRef, 'area_locality', 18)}
+                onChangeText={(value) => updateField('area_locality', value)}
+                placeholder="e.g. Geeta Nagar, Kakadeo"
+                maxLength={180}
+                editable={!saving}
+              />
+            </View>
 
-            <Text style={styles.label}>Address Summary *</Text>
-            <TextInput
-              style={[styles.input, styles.multiline]}
-              value={form.address_line}
-              onChangeText={(value) => updateField('address_line', value)}
-              placeholder="House number, building, street, area"
-              multiline
-              maxLength={255}
-              editable={!saving}
-            />
+            <View onLayout={(e) => registerFieldY('address_line', e.nativeEvent.layout.y)}>
+              <Text style={styles.label}>Address Summary *</Text>
+              <TextInput
+                style={[styles.input, styles.multiline]}
+                value={form.address_line}
+                onFocus={() => scrollToField(formScrollRef, 'address_line', 18)}
+                onChangeText={(value) => updateField('address_line', value)}
+                placeholder="Auto-composed from house/street/area or type custom summary"
+                multiline
+                maxLength={255}
+                editable={!saving}
+              />
+            </View>
 
-            <Text style={styles.label}>Delivery Instructions (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={form.delivery_instructions}
-              onChangeText={(value) => updateField('delivery_instructions', value)}
-              placeholder="e.g. Leave at door, avoid ringing bell"
-              maxLength={250}
-              editable={!saving}
-            />
+            <View
+              onLayout={(e) =>
+                registerFieldY('delivery_instructions', e.nativeEvent.layout.y)
+              }
+            >
+              <Text style={styles.label}>Delivery Instructions (Optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={form.delivery_instructions}
+                onFocus={() =>
+                  scrollToField(formScrollRef, 'delivery_instructions', 18)
+                }
+                onChangeText={(value) => updateField('delivery_instructions', value)}
+                placeholder="e.g. Leave at door, avoid ringing bell"
+                maxLength={250}
+                editable={!saving}
+              />
+            </View>
 
-            <Text style={styles.label}>Nearby Landmark (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={form.landmark}
-              onChangeText={(value) => updateField('landmark', value)}
-              placeholder="Near temple, park, school, main road"
-              maxLength={150}
-              editable={!saving}
-            />
+            <View onLayout={(e) => registerFieldY('landmark', e.nativeEvent.layout.y)}>
+              <Text style={styles.label}>Nearby Landmark (Optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={form.landmark}
+                onFocus={() => scrollToField(formScrollRef, 'landmark', 18)}
+                onChangeText={(value) => updateField('landmark', value)}
+                placeholder="Near temple, park, school, main road"
+                maxLength={150}
+                editable={!saving}
+              />
+            </View>
 
-            <View style={styles.row}>
+            <View
+              style={styles.row}
+              onLayout={(e) => registerFieldY('cityPin', e.nativeEvent.layout.y)}
+            >
               <View style={styles.halfCol}>
                 <Text style={styles.label}>City *</Text>
                 <TextInput
                   style={styles.input}
                   value={form.city}
+                  onFocus={() => scrollToField(formScrollRef, 'cityPin', 18)}
                   onChangeText={(value) => updateField('city', value)}
                   placeholder="Kanpur"
                   maxLength={100}
@@ -747,6 +807,7 @@ export default function AddressesScreen() {
                 <TextInput
                   style={styles.input}
                   value={form.pincode}
+                  onFocus={() => scrollToField(formScrollRef, 'cityPin', 18)}
                   onChangeText={(value) =>
                     updateField('pincode', value.replace(/\D/g, '').slice(0, 6))
                   }
@@ -758,15 +819,18 @@ export default function AddressesScreen() {
               </View>
             </View>
 
-            <Text style={styles.label}>State *</Text>
-            <TextInput
-              style={styles.input}
-              value={form.state}
-              onChangeText={(value) => updateField('state', value)}
-              placeholder="Uttar Pradesh"
-              maxLength={100}
-              editable={!saving}
-            />
+            <View onLayout={(e) => registerFieldY('state', e.nativeEvent.layout.y)}>
+              <Text style={styles.label}>State *</Text>
+              <TextInput
+                style={styles.input}
+                value={form.state}
+                onFocus={() => scrollToField(formScrollRef, 'state', 18)}
+                onChangeText={(value) => updateField('state', value)}
+                placeholder="Uttar Pradesh"
+                maxLength={100}
+                editable={!saving}
+              />
+            </View>
 
             <Pressable
               disabled={saving}
@@ -805,7 +869,7 @@ export default function AddressesScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 

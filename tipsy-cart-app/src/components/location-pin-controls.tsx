@@ -36,6 +36,7 @@ export type ResolvedLocationFields = {
   areaLabel?: string;
   overwriteEmptyFields?: boolean;
   fromPreset?: boolean;
+  explicitLookup?: boolean;
   pincodeMissing?: boolean;
 };
 
@@ -64,6 +65,7 @@ export function LocationPinControls({
   const [presets, setPresets] = useState<KanpurAreaPreset[]>(() => getKanpurAreaPresets());
   const [serverDistanceKm, setServerDistanceKm] = useState<number | null>(null);
   const [serverRoadKm, setServerRoadKm] = useState<number | null>(null);
+  const [areaQuery, setAreaQuery] = useState('');
   const reverseGeocodeSeqRef = useRef(0);
 
   useEffect(() => {
@@ -163,13 +165,36 @@ export function LocationPinControls({
       }
 
       if (resolved) {
-        const pinToUse = resolved.pincode || presetFallback?.pincode || '';
+        // For verified Kanpur Quick-Pin presets, never let noisy ward-border Nominatim postcodes
+        // override the verified preset PIN or discard the selected locality identity.
+        const useVerifiedPresetPin =
+          Boolean(presetFallback?.pincode) && presetFallback?.verified !== false;
+        const pinToUse = useVerifiedPresetPin
+          ? presetFallback!.pincode
+          : resolved.pincode || presetFallback?.pincode || '';
+        const presetLabel = (presetFallback?.area || presetFallback?.name || '').trim();
+        const resolvedLine = (resolved.address_line || '').trim();
+        const combinedLine =
+          presetFallback && presetLabel
+            ? resolvedLine &&
+              !resolvedLine.toLowerCase().includes(presetFallback.name.toLowerCase()) &&
+              !resolvedLine.toLowerCase().includes(presetLabel.toLowerCase())
+              ? `${presetLabel}, ${resolvedLine}`.slice(0, 220)
+              : resolvedLine || presetLabel
+            : resolvedLine;
         const finalResolved: ResolvedLocationFields = {
           ...resolved,
-          address_line: resolved.address_line || presetFallback?.name || '',
+          address_line: combinedLine,
+          locality: presetFallback?.name || resolved.locality || '',
+          areaLabel: presetFallback?.area || presetFallback?.name || resolved.areaLabel || '',
           pincode: pinToUse,
+          display_name:
+            presetFallback && presetFallback.name
+              ? `${presetFallback.name}, Kanpur${pinToUse ? ` - ${pinToUse}` : ''}`
+              : resolved.display_name,
           overwriteEmptyFields: Boolean(presetFallback),
           fromPreset: Boolean(presetFallback),
+          explicitLookup: true,
           pincodeMissing: !pinToUse,
         };
         const dist = calculateDistanceKmToStore(lat, lng);
@@ -185,7 +210,7 @@ export function LocationPinControls({
           setStatusTone('active');
           setStatusMessage(
             presetFallback
-              ? `Selected ${presetFallback.name}${distNote}. Review & edit PIN or address below.`
+              ? `Selected ${presetFallback.name}${pinToUse ? ` • PIN ${pinToUse}` : ''}${distNote}. Review & confirm below.`
               : pinToUse
                 ? `Location address & PIN ${pinToUse} detected${distNote}.`
                 : `Address detected${distNote}. PIN not returned by map lookup — please enter your 6-digit Kanpur PIN below.`
@@ -200,10 +225,10 @@ export function LocationPinControls({
         setDetectedAddress(fallbackDisplay);
         setStatusTone('active');
         setStatusMessage(
-          `Selected ${presetFallback.name} (${lat}, ${lng}).`
+          `Selected ${presetFallback.name} • PIN ${presetFallback.pincode} (${lat}, ${lng}).`
         );
         onResolvedAddress({
-          address_line: presetFallback.name,
+          address_line: presetFallback.area || presetFallback.name,
           locality: presetFallback.name,
           city: 'Kanpur',
           state: 'Uttar Pradesh',
@@ -212,6 +237,7 @@ export function LocationPinControls({
           areaLabel: presetFallback.name,
           overwriteEmptyFields: true,
           fromPreset: true,
+          explicitLookup: true,
           pincodeMissing: !presetFallback.pincode,
         });
       } else {
@@ -225,6 +251,7 @@ export function LocationPinControls({
           pincode: '',
           overwriteEmptyFields: false,
           fromPreset: false,
+          explicitLookup: true,
           pincodeMissing: true,
         });
       }
@@ -297,8 +324,42 @@ export function LocationPinControls({
     setServerRoadKm(null);
     setActivePresetId(preset.id);
     onChangeCoords(preset.latitude, preset.longitude);
+    const immediateDisplay = `${preset.name}, Kanpur${preset.pincode ? ` - ${preset.pincode}` : ''}`;
+    setDetectedAddress(immediateDisplay);
+    setStatusTone('active');
+    setStatusMessage(
+      `Selected ${preset.name}${preset.pincode ? ` • PIN ${preset.pincode}` : ''}. Verifying street & store distance...`
+    );
+    onResolvedAddress({
+      address_line: preset.area || preset.name,
+      locality: preset.name,
+      city: 'Kanpur',
+      state: 'Uttar Pradesh',
+      pincode: preset.pincode,
+      display_name: immediateDisplay,
+      areaLabel: preset.name,
+      overwriteEmptyFields: true,
+      fromPreset: true,
+      explicitLookup: true,
+      pincodeMissing: !preset.pincode,
+    });
     void runReverseGeocode(preset.latitude, preset.longitude, preset);
   }
+
+  const normalizedAreaQuery = areaQuery.trim().toLowerCase();
+  const filteredPresets = normalizedAreaQuery
+    ? presets.filter((preset) => {
+        const haystack = [
+          preset.name,
+          preset.area || '',
+          preset.pincode,
+          preset.keywords || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(normalizedAreaQuery);
+      })
+    : presets;
 
   function handleLookupFromInputs() {
     if (busy) {
@@ -355,32 +416,49 @@ export function LocationPinControls({
       <Text style={styles.sectionMiniLabel}>
         Quick Pin Kanpur Areas (10 km radius):
       </Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.presetRow}
-      >
-        {presets.map((preset) => {
-          const isSelected = activePresetId === preset.id;
-          return (
-            <Pressable
-              key={preset.id}
-              disabled={busy}
-              onPress={() => handlePresetPress(preset)}
-              style={[styles.presetChip, isSelected && styles.presetChipActive]}
-            >
-              <Text
-                style={[
-                  styles.presetChipText,
-                  isSelected && styles.presetChipTextActive,
-                ]}
+      <TextInput
+        style={styles.presetSearchInput}
+        value={areaQuery}
+        onChangeText={setAreaQuery}
+        placeholder="Filter Kanpur area or PIN (e.g. Swaroop, 208025)"
+        placeholderTextColor="#94A3B8"
+        autoCorrect={false}
+        editable={!disabled}
+      />
+      {filteredPresets.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.presetRow}
+        >
+          {filteredPresets.map((preset) => {
+            const isSelected = activePresetId === preset.id;
+            return (
+              <Pressable
+                key={preset.id}
+                disabled={busy}
+                onPress={() => handlePresetPress(preset)}
+                style={[styles.presetChip, isSelected && styles.presetChipActive]}
               >
-                📍 {preset.name}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+                <Text
+                  style={[
+                    styles.presetChipText,
+                    isSelected && styles.presetChipTextActive,
+                  ]}
+                >
+                  📍 {preset.name}
+                  {preset.pincode ? ` (${preset.pincode})` : ''}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : (
+        <Text style={styles.noPresetText}>
+          No matching area preset — enter your address &amp; 6-digit Kanpur PIN manually below.
+        </Text>
+      )}
 
       <View style={styles.coordRow}>
         <View style={styles.coordCol}>
@@ -523,6 +601,23 @@ const styles = StyleSheet.create({
     color: '#6B485C',
     marginTop: 10,
     marginBottom: 6,
+  },
+  presetSearchInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 12.5,
+    color: '#0F2544',
+    marginBottom: 8,
+  },
+  noPresetText: {
+    fontSize: 11.5,
+    color: '#64748B',
+    fontWeight: '600',
+    marginBottom: 4,
   },
   presetRow: {
     gap: 7,

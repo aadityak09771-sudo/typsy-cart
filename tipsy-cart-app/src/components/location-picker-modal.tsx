@@ -9,9 +9,12 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AppScrollViewRef, useKeyboardState } from '@/hooks/use-keyboard-state';
 import { useStore } from '@/context/store-context';
 import {
   calculateDistanceKmToStore,
@@ -72,6 +75,11 @@ export function LocationPickerModal({
   const [longitude, setLongitude] = useState('');
   const [restrictionError, setRestrictionError] = useState('');
   const [confirmDraft, setConfirmDraft] = useState<LocationConfirmDraft | null>(null);
+  const [activeSavedId, setActiveSavedId] = useState<number | null>(null);
+  const scrollViewRef = useRef<AppScrollViewRef | null>(null);
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const { keyboardHeight, registerFieldY, scrollToField } = useKeyboardState(visible);
   const userEditedRef = useRef({
     city: false,
     state: false,
@@ -143,8 +151,7 @@ export function LocationPickerModal({
   }, [visible, selectedLocation, pendingDetectedLocation]);
 
   function handleResolvedAddress(fields: ResolvedLocationFields) {
-    const edited = userEditedRef.current;
-    if (fields.fromPreset) {
+    if (fields.fromPreset || fields.explicitLookup) {
       userEditedRef.current = {
         city: false,
         state: false,
@@ -152,37 +159,53 @@ export function LocationPickerModal({
         address_line: false,
       };
     }
+    const edited = userEditedRef.current;
     if (!edited.city && fields.city) {
       setCity(fields.city);
     }
     if (!edited.state && fields.state) {
       setStateName(fields.state);
     }
-    if (!edited.pincode || fields.fromPreset) {
+    if (!edited.pincode || fields.fromPreset || fields.explicitLookup) {
       if (fields.pincode) {
         setPincode(fields.pincode);
       } else if (fields.pincodeMissing && !fields.fromPreset) {
         setPincode('');
       }
     }
-    if ((!edited.address_line || fields.fromPreset) && fields.address_line) {
+    if (
+      (!edited.address_line || fields.fromPreset || fields.explicitLookup) &&
+      fields.address_line
+    ) {
       setAddressLine(fields.address_line);
     }
   }
 
+  function scrollToTopSmooth() {
+    requestAnimationFrame(() => {
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  }
+
   async function handleSelectSaved(addr: CustomerAddressRecord) {
     setRestrictionError('');
-    const res = await selectLocationByAddress(addr);
-    if (!res.success || !res.location) {
-      const distText =
-        typeof res.distance_km === 'number' ? ` (${res.distance_km} km away)` : '';
-      setRestrictionError(
-        `${res.error || 'Delivery unavailable for this address.'}${distText}`
-      );
-      return;
+    setActiveSavedId(addr.id);
+    try {
+      const res = await selectLocationByAddress(addr);
+      if (!res.success || !res.location) {
+        const distText =
+          typeof res.distance_km === 'number' ? ` (${res.distance_km} km away)` : '';
+        setRestrictionError(
+          `${res.error || 'Delivery unavailable for this address.'}${distText}`
+        );
+        scrollToTopSmooth();
+        return;
+      }
+      onLocationSelected?.(res.location);
+      onClose();
+    } finally {
+      setActiveSavedId(null);
     }
-    onLocationSelected?.(res.location);
-    onClose();
   }
 
   function handleReviewManual() {
@@ -196,6 +219,7 @@ export function LocationPickerModal({
 
     if (cleanPin && !/^\d{6}$/.test(cleanPin)) {
       setRestrictionError('Please enter a valid 6-digit PIN code.');
+      scrollToTopSmooth();
       return;
     }
 
@@ -203,18 +227,27 @@ export function LocationPickerModal({
     if (!coordsPresent) {
       if (!/^\d{6}$/.test(cleanPin)) {
         setRestrictionError('Please enter a valid 6-digit Kanpur PIN code (208xxx), or tap Use Current Location.');
+        scrollToTopSmooth();
         return;
       }
       if (!isManualKanpurLocation(cleanCity, cleanPin)) {
         setRestrictionError(
           'Sorry! TipsyCart currently delivers only in selected areas of Kanpur (PIN starting with 208).'
         );
+        scrollToTopSmooth();
         return;
       }
       if (!cleanAddr) {
         setRestrictionError('Please enter your house, street, and locality for delivery.');
+        scrollToTopSmooth();
         return;
       }
+    } else if (cleanPin && !isManualKanpurLocation(cleanCity, cleanPin)) {
+      setRestrictionError(
+        'Selected PIN code must be a serviceable Kanpur PIN (208xxx) matching your delivery area.'
+      );
+      scrollToTopSmooth();
+      return;
     }
 
     const distKm = coordsPresent ? calculateDistanceKmToStore(latitude, longitude) : null;
@@ -222,6 +255,7 @@ export function LocationPickerModal({
       setRestrictionError(
         `Sorry! Selected location is ${distKm} km from Geeta Nagar store (max ${STORE_COORDS.radiusKm} km). Choose a Kanpur area within 10 km.`
       );
+      scrollToTopSmooth();
       return;
     }
 
@@ -231,7 +265,15 @@ export function LocationPickerModal({
         : `Near ${cleanLandmark}`
       : '';
     const instrText = cleanInstructions ? `(${cleanInstructions})` : '';
-    const combinedAddressLine = [cleanAddr, nearText, instrText]
+    const lowerAddr = cleanAddr.toLowerCase();
+    const extraParts: string[] = [];
+    if (nearText && !lowerAddr.includes(nearText.toLowerCase())) {
+      extraParts.push(nearText);
+    }
+    if (instrText && !lowerAddr.includes(instrText.toLowerCase())) {
+      extraParts.push(instrText);
+    }
+    const combinedAddressLine = [cleanAddr, ...extraParts]
       .filter(Boolean)
       .join(', ');
 
@@ -254,6 +296,7 @@ export function LocationPickerModal({
       longitude: longitude.trim(),
       displaySummary: displaySummary || `${cleanCity}, ${cleanState}`,
     });
+    scrollToTopSmooth();
   }
 
   async function handleConfirmDraft() {
@@ -267,10 +310,19 @@ export function LocationPickerModal({
 
     if (!/^\d{6}$/.test(finalPin)) {
       setRestrictionError('Please enter a valid 6-digit PIN code before saving.');
+      scrollToTopSmooth();
+      return;
+    }
+    if (!isManualKanpurLocation(finalCity, finalPin) && !hasValidCoords(confirmDraft.latitude, confirmDraft.longitude)) {
+      setRestrictionError(
+        'Sorry! TipsyCart currently delivers only in selected areas of Kanpur (PIN starting with 208).'
+      );
+      scrollToTopSmooth();
       return;
     }
     if (!finalAddr) {
       setRestrictionError('Please enter your house/street/area address.');
+      scrollToTopSmooth();
       return;
     }
 
@@ -308,16 +360,37 @@ export function LocationPickerModal({
     onClose();
   }
 
+  const availableSheetMaxHeight = Math.max(
+    280,
+    Math.min(
+      windowHeight * 0.88,
+      windowHeight - keyboardHeight - insets.top - insets.bottom - 16
+    )
+  );
+
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
+      statusBarTranslucent
       onRequestClose={handleDismissModal}
     >
-      <View style={styles.backdrop}>
+      <View
+        style={[
+          styles.backdrop,
+          {
+            paddingTop: Math.max(14, insets.top + 8),
+            paddingBottom:
+              keyboardHeight > 0
+                ? keyboardHeight + 8
+                : Math.max(14, insets.bottom + 8),
+            justifyContent: keyboardHeight > 0 ? 'flex-end' : 'center',
+          },
+        ]}
+      >
         <KeyboardAvoidingView
-          style={styles.sheetWrap}
+          style={[styles.sheetWrap, { maxHeight: availableSheetMaxHeight }]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.sheetCard}>
@@ -329,9 +402,14 @@ export function LocationPickerModal({
             </View>
 
             <ScrollView
-              contentContainerStyle={styles.content}
+              ref={scrollViewRef}
+              contentContainerStyle={[
+                styles.content,
+                { paddingBottom: Math.max(32, keyboardHeight > 0 ? 28 : 38) },
+              ]}
               keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
+              keyboardDismissMode="interactive"
+              showsVerticalScrollIndicator
             >
             <Text style={styles.subtitle}>
               Serving Kanpur, Uttar Pradesh within 10 km of our store. Tap Use
@@ -491,7 +569,11 @@ export function LocationPickerModal({
                         </Text>
                       </View>
                       <Text style={styles.useText}>
-                        {locationSelecting ? '...' : 'Use'}
+                        {activeSavedId === addr.id
+                          ? 'Applying...'
+                          : locationSelecting
+                            ? '...'
+                            : 'Use'}
                       </Text>
                     </Pressable>
                   );
@@ -516,12 +598,16 @@ export function LocationPickerModal({
               disabled={locationSelecting}
             />
 
-            <View style={styles.row}>
+            <View
+              style={styles.row}
+              onLayout={(e) => registerFieldY('cityPin', e.nativeEvent.layout.y)}
+            >
               <View style={styles.halfCol}>
                 <Text style={styles.fieldLabel}>City *</Text>
                 <TextInput
                   style={styles.input}
                   value={city}
+                  onFocus={() => scrollToField(scrollViewRef, 'cityPin', 18)}
                   onChangeText={(v) => {
                     userEditedRef.current.city = true;
                     setCity(v);
@@ -535,6 +621,7 @@ export function LocationPickerModal({
                 <TextInput
                   style={styles.input}
                   value={pincode}
+                  onFocus={() => scrollToField(scrollViewRef, 'cityPin', 18)}
                   onChangeText={(v) => {
                     userEditedRef.current.pincode = true;
                     setPincode(v.replace(/\D/g, '').slice(0, 6));
@@ -547,35 +634,50 @@ export function LocationPickerModal({
               </View>
             </View>
 
-            <Text style={styles.fieldLabel}>House No. / Street / Area</Text>
-            <TextInput
-              style={styles.input}
-              value={addressLine}
-              onChangeText={(v) => {
-                userEditedRef.current.address_line = true;
-                setAddressLine(v);
-              }}
-              placeholder="House no, building, street, locality"
-              editable={!locationSelecting}
-            />
+            <View onLayout={(e) => registerFieldY('addressLine', e.nativeEvent.layout.y)}>
+              <Text style={styles.fieldLabel}>House No. / Street / Area</Text>
+              <TextInput
+                style={styles.input}
+                value={addressLine}
+                onFocus={() => scrollToField(scrollViewRef, 'addressLine', 18)}
+                onChangeText={(v) => {
+                  userEditedRef.current.address_line = true;
+                  setAddressLine(v);
+                }}
+                placeholder="House no, building, street, locality"
+                editable={!locationSelecting}
+              />
+            </View>
 
-            <Text style={styles.fieldLabel}>Nearby Landmark (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={landmark}
-              onChangeText={setLandmark}
-              placeholder="Near temple, park, school, main road"
-              editable={!locationSelecting}
-            />
+            <View onLayout={(e) => registerFieldY('landmark', e.nativeEvent.layout.y)}>
+              <Text style={styles.fieldLabel}>Nearby Landmark (Optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={landmark}
+                onFocus={() => scrollToField(scrollViewRef, 'landmark', 18)}
+                onChangeText={setLandmark}
+                placeholder="Near temple, park, school, main road"
+                editable={!locationSelecting}
+              />
+            </View>
 
-            <Text style={styles.fieldLabel}>Delivery Instructions (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={deliveryInstructions}
-              onChangeText={setDeliveryInstructions}
-              placeholder="e.g. Ring bell, call at gate, leave with guard"
-              editable={!locationSelecting}
-            />
+            <View
+              onLayout={(e) =>
+                registerFieldY('deliveryInstructions', e.nativeEvent.layout.y)
+              }
+            >
+              <Text style={styles.fieldLabel}>Delivery Instructions (Optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={deliveryInstructions}
+                onFocus={() =>
+                  scrollToField(scrollViewRef, 'deliveryInstructions', 18)
+                }
+                onChangeText={setDeliveryInstructions}
+                placeholder="e.g. Ring bell, call at gate, leave with guard"
+                editable={!locationSelecting}
+              />
+            </View>
 
             {!confirmDraft ? (
               <Pressable
