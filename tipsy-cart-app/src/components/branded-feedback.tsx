@@ -35,6 +35,13 @@ export type BrandDialogConfig = {
   buttons?: BrandDialogButton[];
 };
 
+export type OrderSuccessEta =
+  | string
+  | {
+      time?: string | null;
+      sub?: string | null;
+    };
+
 export type OrderSuccessInfo = {
   orderId: string | number;
   amountText: string;
@@ -42,11 +49,46 @@ export type OrderSuccessInfo = {
   itemTotalText?: string;
   tipText?: string;
   addressText?: string;
-  etaText?: string;
+  etaText?: OrderSuccessEta | null;
+  etaSubText?: string;
   stepLabel?: string;
   discountLine?: string;
   noteLine?: string;
 };
+
+function toSafeText(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return fallback;
+}
+
+function resolveOrderSuccessEta(
+  rawEta: OrderSuccessInfo['etaText'],
+  explicitSub?: string
+): { timeText: string; subText: string } {
+  if (typeof rawEta === 'string') {
+    return {
+      timeText: rawEta.trim(),
+      subText: toSafeText(explicitSub),
+    };
+  }
+  if (rawEta && typeof rawEta === 'object') {
+    const timeVal = toSafeText((rawEta as { time?: unknown }).time);
+    const subVal = toSafeText((rawEta as { sub?: unknown }).sub) || toSafeText(explicitSub);
+    return {
+      timeText: timeVal || subVal,
+      subText: timeVal && subVal !== timeVal ? subVal : '',
+    };
+  }
+  return {
+    timeText: '',
+    subText: toSafeText(explicitSub),
+  };
+}
 
 export function BrandedToast({
   toast,
@@ -254,6 +296,20 @@ export function OrderSuccessModal({
     return null;
   }
 
+  const orderIdText = toSafeText(info.orderId);
+  const stepLabelText = toSafeText(info.stepLabel);
+  const { timeText: etaTimeText, subText: etaSubText } = resolveOrderSuccessEta(
+    info.etaText,
+    info.etaSubText
+  );
+  const itemTotalText = toSafeText(info.itemTotalText);
+  const tipText = toSafeText(info.tipText);
+  const amountText = toSafeText(info.amountText);
+  const paymentStatusText = toSafeText(info.paymentStatus);
+  const addressText = toSafeText(info.addressText);
+  const discountLineText = toSafeText(info.discountLine);
+  const noteLineText = toSafeText(info.noteLine);
+
   return (
     <Modal
       visible
@@ -274,48 +330,51 @@ export function OrderSuccessModal({
           <View style={styles.orderMetaBox}>
             <View style={styles.orderMetaRow}>
               <Text style={styles.orderMetaLabel}>Order ID</Text>
-              <Text style={styles.orderMetaValue}>#{info.orderId}</Text>
+              <Text style={styles.orderMetaValue}>#{orderIdText}</Text>
             </View>
-            {info.stepLabel ? (
+            {stepLabelText ? (
               <View style={styles.orderMetaRow}>
                 <Text style={styles.orderMetaLabel}>Current Stage</Text>
-                <Text style={styles.orderMetaStatus}>{info.stepLabel}</Text>
+                <Text style={styles.orderMetaStatus}>{stepLabelText}</Text>
               </View>
             ) : null}
-            {info.etaText ? (
+            {etaTimeText ? (
               <View style={styles.orderMetaRow}>
                 <Text style={styles.orderMetaLabel}>Estimated Delivery</Text>
-                <Text style={styles.orderMetaValue}>{info.etaText}</Text>
+                <Text style={styles.orderMetaValue}>{etaTimeText}</Text>
               </View>
             ) : null}
-            {info.itemTotalText ? (
+            {etaSubText ? (
+              <Text style={styles.orderMetaSubNote}>{etaSubText}</Text>
+            ) : null}
+            {itemTotalText ? (
               <View style={styles.orderMetaRow}>
                 <Text style={styles.orderMetaLabel}>Item Total</Text>
-                <Text style={styles.orderMetaValue}>{info.itemTotalText}</Text>
+                <Text style={styles.orderMetaValue}>{itemTotalText}</Text>
               </View>
             ) : null}
-            {info.tipText ? (
+            {tipText ? (
               <View style={styles.orderMetaRow}>
                 <Text style={styles.orderMetaLabel}>Rider Tip</Text>
-                <Text style={styles.orderMetaValue}>{info.tipText}</Text>
+                <Text style={styles.orderMetaValue}>{tipText}</Text>
               </View>
             ) : null}
             <View style={styles.orderMetaRow}>
               <Text style={styles.orderMetaLabel}>Total Payable</Text>
-              <Text style={styles.orderMetaValue}>{info.amountText}</Text>
+              <Text style={styles.orderMetaValue}>{amountText}</Text>
             </View>
             <View style={styles.orderMetaRow}>
               <Text style={styles.orderMetaLabel}>Payment Mode</Text>
-              <Text style={styles.orderMetaStatus}>{info.paymentStatus}</Text>
+              <Text style={styles.orderMetaStatus}>{paymentStatusText}</Text>
             </View>
-            {info.addressText ? (
-              <Text style={styles.orderMetaExtra}>📍 {info.addressText}</Text>
+            {addressText ? (
+              <Text style={styles.orderMetaExtra}>📍 {addressText}</Text>
             ) : null}
-            {info.discountLine ? (
-              <Text style={styles.orderMetaExtra}>{info.discountLine}</Text>
+            {discountLineText ? (
+              <Text style={styles.orderMetaExtra}>{discountLineText}</Text>
             ) : null}
-            {info.noteLine ? (
-              <Text style={styles.orderMetaExtra}>{info.noteLine}</Text>
+            {noteLineText ? (
+              <Text style={styles.orderMetaExtra}>{noteLineText}</Text>
             ) : null}
           </View>
 
@@ -484,6 +543,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
   },
   orderMetaLabel: {
     fontSize: 12.5,
@@ -494,11 +554,22 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#0F2544',
     fontWeight: '900',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   orderMetaStatus: {
     fontSize: 12.5,
     color: '#EA580C',
     fontWeight: '800',
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  orderMetaSubNote: {
+    fontSize: 11.5,
+    color: '#475569',
+    fontWeight: '600',
+    marginTop: -2,
+    textAlign: 'right',
   },
   orderMetaExtra: {
     fontSize: 11.5,
