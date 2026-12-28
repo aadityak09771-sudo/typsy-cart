@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   BrandedDialogModal,
@@ -23,6 +24,7 @@ import {
   OrderSuccessModal,
 } from '@/components/branded-feedback';
 import { LocationPickerModal } from '@/components/location-picker-modal';
+import { AppScrollViewRef, useKeyboardState } from '@/hooks/use-keyboard-state';
 import { useStore } from '@/context/store-context';
 import { API_BASE_URL } from '@/services/api';
 import { getAuthToken } from '@/services/auth-storage';
@@ -167,8 +169,70 @@ export function GlobalCartOverlay() {
   const [orderSuccessInfo, setOrderSuccessInfo] = useState<OrderSuccessInfo | null>(null);
   const wasCheckoutOpenRef = useRef(false);
   const idempotencyKeyRef = useRef<string>('');
+  const checkoutSummaryCustomizedRef = useRef(false);
+  const checkoutScrollRef = useRef<AppScrollViewRef | null>(null);
+  const insets = useSafeAreaInsets();
+  const { keyboardHeight, registerFieldY, scrollToField } = useKeyboardState(checkoutVisible);
 
   const payableTotalWithTip = Math.max(cartFinalTotal, 0) + riderTip;
+
+  const syncCheckoutFromLocation = (loc: SelectedDeliveryLocation) => {
+    setSelectedAddressId(loc.address_id);
+    if (loc.address_id != null) {
+      const matched = addresses.find((item) => item.id === loc.address_id);
+      if (matched) {
+        const combined = matched.landmark
+          ? `${matched.address_line}, ${matched.landmark}`
+          : matched.address_line;
+        checkoutSummaryCustomizedRef.current = Boolean(combined.trim());
+        setForm({
+          address_label: toCheckoutType(matched.address_type_display || matched.label),
+          full_name: matched.full_name,
+          phone: matched.phone.replace(/\D/g, '').slice(0, 10),
+          house_flat_number: matched.house_flat_number || '',
+          floor_number: matched.floor_number || '',
+          building_street: matched.building_street || '',
+          area_locality: matched.area_locality || '',
+          address: combined.slice(0, 255),
+          city: matched.city,
+          state: matched.state,
+          pincode: matched.pincode,
+          delivery_instructions: matched.delivery_instructions || '',
+        });
+        setCheckoutCoords({
+          latitude: matched.latitude ?? '',
+          longitude: matched.longitude ?? '',
+        });
+        return;
+      }
+    }
+
+    // Switching to a GPS or manual Kanban/Kanpur pin (address_id === null):
+    // clear stale house/floor/street/area fields from any earlier saved address
+    // so the new location and PIN cannot mix with old address fragments.
+    checkoutSummaryCustomizedRef.current = false;
+    setForm((current) => ({
+      ...current,
+      address_label: toCheckoutType(loc.label),
+      full_name: loc.full_name || current.full_name,
+      phone: loc.phone
+        ? loc.phone.replace(/\D/g, '').slice(0, 10)
+        : current.phone,
+      house_flat_number: loc.house_flat_number || '',
+      floor_number: loc.floor_number || '',
+      building_street: loc.building_street || '',
+      area_locality: loc.area_locality || loc.address_line || '',
+      address: loc.address_line || '',
+      city: loc.city || 'Kanpur',
+      state: loc.state || 'Uttar Pradesh',
+      pincode: loc.pincode || '',
+      delivery_instructions: loc.delivery_instructions || current.delivery_instructions,
+    }));
+    setCheckoutCoords({
+      latitude: loc.latitude || '',
+      longitude: loc.longitude || '',
+    });
+  };
 
   useEffect(() => {
     if (!checkoutVisible) {
@@ -182,114 +246,25 @@ export function GlobalCartOverlay() {
 
     const timer = setTimeout(() => {
       if (selectedLocation) {
-        if (selectedLocation.address_id != null) {
-          const matched = addresses.find((item) => item.id === selectedLocation.address_id);
-          if (matched) {
-            setSelectedAddressId(matched.id);
-            const combined = matched.landmark
-              ? `${matched.address_line}, ${matched.landmark}`
-              : matched.address_line;
-            setForm({
-              address_label: toCheckoutType(matched.address_type_display || matched.label),
-              full_name: matched.full_name,
-              phone: matched.phone.replace(/\D/g, '').slice(0, 10),
-              house_flat_number: matched.house_flat_number || '',
-              floor_number: matched.floor_number || '',
-              building_street: matched.building_street || '',
-              area_locality: matched.area_locality || '',
-              address: combined.slice(0, 255),
-              city: matched.city,
-              state: matched.state,
-              pincode: matched.pincode,
-              delivery_instructions: matched.delivery_instructions || '',
-            });
-            setCheckoutCoords({
-              latitude: matched.latitude ?? '',
-              longitude: matched.longitude ?? '',
-            });
-          } else {
-            setSelectedAddressId(selectedLocation.address_id);
-            setForm((current) => ({
-              ...current,
-              address_label: toCheckoutType(selectedLocation.label),
-              full_name: selectedLocation.full_name || current.full_name,
-              phone: selectedLocation.phone
-                ? selectedLocation.phone.replace(/\D/g, '').slice(0, 10)
-                : current.phone,
-              house_flat_number: selectedLocation.house_flat_number || current.house_flat_number,
-              floor_number: selectedLocation.floor_number || current.floor_number,
-              building_street: selectedLocation.building_street || current.building_street,
-              area_locality: selectedLocation.area_locality || current.area_locality,
-              address: selectedLocation.address_line || current.address,
-              city: selectedLocation.city || current.city || 'Kanpur',
-              state: selectedLocation.state || current.state || 'Uttar Pradesh',
-              pincode: selectedLocation.pincode || current.pincode,
-              delivery_instructions: selectedLocation.delivery_instructions || current.delivery_instructions,
-            }));
-            setCheckoutCoords({
-              latitude: selectedLocation.latitude || '',
-              longitude: selectedLocation.longitude || '',
-            });
-          }
-        } else {
-          setSelectedAddressId(null);
-          setForm((current) => ({
-            ...current,
-            address_label: toCheckoutType(selectedLocation.label),
-            full_name: selectedLocation.full_name || current.full_name,
-            phone: selectedLocation.phone
-              ? selectedLocation.phone.replace(/\D/g, '').slice(0, 10)
-              : current.phone,
-            house_flat_number: selectedLocation.house_flat_number || current.house_flat_number,
-            floor_number: selectedLocation.floor_number || current.floor_number,
-            building_street: selectedLocation.building_street || current.building_street,
-            area_locality: selectedLocation.area_locality || current.area_locality,
-            address: selectedLocation.address_line || current.address,
-            city: selectedLocation.city || current.city || 'Kanpur',
-            state: selectedLocation.state || current.state || 'Uttar Pradesh',
-            pincode: selectedLocation.pincode || current.pincode,
-            delivery_instructions: selectedLocation.delivery_instructions || current.delivery_instructions,
-          }));
-          setCheckoutCoords({
-            latitude: selectedLocation.latitude || '',
-            longitude: selectedLocation.longitude || '',
-          });
-        }
+        syncCheckoutFromLocation(selectedLocation);
       } else if (addresses.length > 0) {
         const defaultAddress = addresses.find((item) => item.is_default) ?? addresses[0];
         if (defaultAddress) {
-          setSelectedAddressId(defaultAddress.id);
-          const combined = defaultAddress.landmark
-            ? `${defaultAddress.address_line}, ${defaultAddress.landmark}`
-            : defaultAddress.address_line;
-          setForm({
-            address_label: toCheckoutType(defaultAddress.address_type_display || defaultAddress.label),
-            full_name: defaultAddress.full_name,
-            phone: defaultAddress.phone.replace(/\D/g, '').slice(0, 10),
-            house_flat_number: defaultAddress.house_flat_number || '',
-            floor_number: defaultAddress.floor_number || '',
-            building_street: defaultAddress.building_street || '',
-            area_locality: defaultAddress.area_locality || '',
-            address: combined.slice(0, 255),
-            city: defaultAddress.city,
-            state: defaultAddress.state,
-            pincode: defaultAddress.pincode,
-            delivery_instructions: defaultAddress.delivery_instructions || '',
-          });
-          setCheckoutCoords({
-            latitude: defaultAddress.latitude ?? '',
-            longitude: defaultAddress.longitude ?? '',
-          });
+          applySavedAddress(defaultAddress);
         }
       }
       void refreshAddresses();
     }, 0);
 
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkoutVisible, selectedLocation, addresses, refreshAddresses]);
 
   function updateForm<K extends keyof CheckoutForm>(field: K, value: CheckoutForm[K]) {
     idempotencyKeyRef.current = '';
+    if (field === 'address') {
+      checkoutSummaryCustomizedRef.current = String(value || '').trim().length > 0;
+    }
     setForm((current) => ({ ...current, [field]: value }));
     if (field !== 'delivery_instructions' && field !== 'address_label') {
       setSelectedAddressId(null);
@@ -302,6 +277,7 @@ export function GlobalCartOverlay() {
     const combinedAddress = address.landmark
       ? `${address.address_line}, ${address.landmark}`
       : address.address_line;
+    checkoutSummaryCustomizedRef.current = Boolean(combinedAddress.trim());
 
     setForm({
       address_label: toCheckoutType(address.address_type_display || address.label),
@@ -325,28 +301,7 @@ export function GlobalCartOverlay() {
 
   function applySelectedDeliveryLocation(loc: SelectedDeliveryLocation) {
     idempotencyKeyRef.current = '';
-    setSelectedAddressId(loc.address_id);
-    setForm((current) => ({
-      ...current,
-      address_label: toCheckoutType(loc.label),
-      full_name: loc.full_name || current.full_name,
-      phone: loc.phone
-        ? loc.phone.replace(/\D/g, '').slice(0, 10)
-        : current.phone,
-      house_flat_number: loc.house_flat_number || current.house_flat_number,
-      floor_number: loc.floor_number || current.floor_number,
-      building_street: loc.building_street || current.building_street,
-      area_locality: loc.area_locality || current.area_locality,
-      address: loc.address_line || current.address,
-      city: loc.city || current.city || 'Kanpur',
-      state: loc.state || current.state || 'Uttar Pradesh',
-      pincode: loc.pincode || current.pincode,
-      delivery_instructions: loc.delivery_instructions || current.delivery_instructions,
-    }));
-    setCheckoutCoords({
-      latitude: loc.latitude || '',
-      longitude: loc.longitude || '',
-    });
+    syncCheckoutFromLocation(loc);
   }
 
   function handleProceedToCheckout() {
@@ -390,21 +345,26 @@ export function GlobalCartOverlay() {
 
   function composedCheckoutAddress(): string {
     const manual = form.address.trim();
-    if (manual) return manual.slice(0, 255);
     const floorPart = form.floor_number.trim()
       ? form.floor_number.toLowerCase().includes('floor')
         ? form.floor_number.trim()
         : `Floor ${form.floor_number.trim()}`
       : '';
-    return [
+    const structured = [
       form.house_flat_number.trim(),
       floorPart,
       form.building_street.trim(),
       form.area_locality.trim(),
     ]
       .filter(Boolean)
-      .join(', ')
-      .slice(0, 255);
+      .join(', ');
+    if (checkoutSummaryCustomizedRef.current && manual) {
+      return manual.slice(0, 255);
+    }
+    if (structured) {
+      return structured.slice(0, 255);
+    }
+    return manual.slice(0, 255);
   }
 
   function validateCheckout(): boolean {
@@ -838,10 +798,15 @@ export function GlobalCartOverlay() {
           if (!submitting) closeCheckout();
         }}
       >
-        <SafeAreaView style={styles.modalSafeArea}>
+        <View
+          style={[
+            styles.modalSafeArea,
+            { paddingTop: insets.top, paddingBottom: insets.bottom },
+          ]}
+        >
           <KeyboardAvoidingView
             style={styles.flex}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Delivery Details</Text>
@@ -855,8 +820,19 @@ export function GlobalCartOverlay() {
             </View>
 
             <ScrollView
+              ref={checkoutScrollRef}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.checkoutContent}
+              keyboardDismissMode="interactive"
+              showsVerticalScrollIndicator
+              contentContainerStyle={[
+                styles.checkoutContent,
+                {
+                  paddingBottom: Math.max(
+                    40,
+                    insets.bottom + keyboardHeight + 28
+                  ),
+                },
+              ]}
             >
               <Text style={styles.checkoutIntro}>
                 Enter your details to continue with your order.
@@ -1027,40 +1003,53 @@ export function GlobalCartOverlay() {
                 </View>
               </View>
 
-              <Text style={styles.fieldLabel}>Building / Street (Recommended)</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.building_street}
-                onChangeText={(value) => updateForm('building_street', value)}
-                placeholder="Apartment, street, or landmark"
-                maxLength={180}
-              />
+              <View onLayout={(e) => registerFieldY('building_street', e.nativeEvent.layout.y)}>
+                <Text style={styles.fieldLabel}>Building / Street (Recommended)</Text>
+                <TextInput
+                  style={styles.fieldInput}
+                  value={form.building_street}
+                  onFocus={() => scrollToField(checkoutScrollRef, 'building_street', 18)}
+                  onChangeText={(value) => updateForm('building_street', value)}
+                  placeholder="Apartment, street, or landmark"
+                  maxLength={180}
+                />
+              </View>
 
-              <Text style={styles.fieldLabel}>Area / Locality *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.area_locality}
-                onChangeText={(value) => updateForm('area_locality', value)}
-                placeholder="e.g. Geeta Nagar, Kakadeo"
-                maxLength={180}
-              />
+              <View onLayout={(e) => registerFieldY('area_locality', e.nativeEvent.layout.y)}>
+                <Text style={styles.fieldLabel}>Area / Locality *</Text>
+                <TextInput
+                  style={styles.fieldInput}
+                  value={form.area_locality}
+                  onFocus={() => scrollToField(checkoutScrollRef, 'area_locality', 18)}
+                  onChangeText={(value) => updateForm('area_locality', value)}
+                  placeholder="e.g. Geeta Nagar, Kakadeo"
+                  maxLength={180}
+                />
+              </View>
 
-              <Text style={styles.fieldLabel}>Full Address Summary *</Text>
-              <TextInput
-                style={[styles.fieldInput, styles.addressInput]}
-                value={form.address}
-                onChangeText={(value) => updateForm('address', value)}
-                placeholder="Auto-composed if left blank, or type full address"
-                multiline
-                maxLength={255}
-              />
+              <View onLayout={(e) => registerFieldY('address', e.nativeEvent.layout.y)}>
+                <Text style={styles.fieldLabel}>Full Address Summary *</Text>
+                <TextInput
+                  style={[styles.fieldInput, styles.addressInput]}
+                  value={form.address}
+                  onFocus={() => scrollToField(checkoutScrollRef, 'address', 18)}
+                  onChangeText={(value) => updateForm('address', value)}
+                  placeholder="Auto-composed if left blank, or type custom summary"
+                  multiline
+                  maxLength={255}
+                />
+              </View>
 
-              <View style={styles.rowTwoCol}>
+              <View
+                style={styles.rowTwoCol}
+                onLayout={(e) => registerFieldY('cityPin', e.nativeEvent.layout.y)}
+              >
                 <View style={styles.halfField}>
                   <Text style={styles.fieldLabel}>City *</Text>
                   <TextInput
                     style={styles.fieldInput}
                     value={form.city}
+                    onFocus={() => scrollToField(checkoutScrollRef, 'cityPin', 18)}
                     onChangeText={(value) => updateForm('city', value)}
                     placeholder="City"
                     maxLength={100}
@@ -1071,6 +1060,7 @@ export function GlobalCartOverlay() {
                   <TextInput
                     style={styles.fieldInput}
                     value={form.pincode}
+                    onFocus={() => scrollToField(checkoutScrollRef, 'cityPin', 18)}
                     onChangeText={(value) =>
                       updateForm('pincode', value.replace(/\D/g, '').slice(0, 6))
                     }
@@ -1081,14 +1071,17 @@ export function GlobalCartOverlay() {
                 </View>
               </View>
 
-              <Text style={styles.fieldLabel}>State *</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.state}
-                onChangeText={(value) => updateForm('state', value)}
-                placeholder="State"
-                maxLength={100}
-              />
+              <View onLayout={(e) => registerFieldY('state', e.nativeEvent.layout.y)}>
+                <Text style={styles.fieldLabel}>State *</Text>
+                <TextInput
+                  style={styles.fieldInput}
+                  value={form.state}
+                  onFocus={() => scrollToField(checkoutScrollRef, 'state', 18)}
+                  onChangeText={(value) => updateForm('state', value)}
+                  placeholder="State"
+                  maxLength={100}
+                />
+              </View>
 
               <Text style={styles.fieldLabel}>Delivery Instructions (Optional)</Text>
               <View style={styles.chipRow}>
@@ -1125,13 +1118,22 @@ export function GlobalCartOverlay() {
                   );
                 })}
               </View>
-              <TextInput
-                style={styles.fieldInput}
-                value={form.delivery_instructions}
-                onChangeText={(value) => updateForm('delivery_instructions', value)}
-                placeholder="Any custom instructions for rider..."
-                maxLength={250}
-              />
+              <View
+                onLayout={(e) =>
+                  registerFieldY('delivery_instructions', e.nativeEvent.layout.y)
+                }
+              >
+                <TextInput
+                  style={styles.fieldInput}
+                  value={form.delivery_instructions}
+                  onFocus={() =>
+                    scrollToField(checkoutScrollRef, 'delivery_instructions', 24)
+                  }
+                  onChangeText={(value) => updateForm('delivery_instructions', value)}
+                  placeholder="Any custom instructions for rider..."
+                  maxLength={250}
+                />
+              </View>
 
               {/* Optional Door / Building Photo */}
               <View style={styles.doorPhotoCard}>
@@ -1264,7 +1266,10 @@ export function GlobalCartOverlay() {
                 </View>
               ))}
 
-              <View style={styles.couponBox}>
+              <View
+                style={styles.couponBox}
+                onLayout={(e) => registerFieldY('couponBox', e.nativeEvent.layout.y)}
+              >
                 <Text style={styles.couponTitle}>🎟️ Have a Discount Coupon?</Text>
 
                 {homepage?.first_order_offer?.code &&
@@ -1290,6 +1295,7 @@ export function GlobalCartOverlay() {
                   <TextInput
                     style={[styles.fieldInput, styles.couponInput]}
                     value={appliedCoupon ? appliedCoupon.code : couponInput}
+                    onFocus={() => scrollToField(checkoutScrollRef, 'couponBox', 20)}
                     onChangeText={(value) => {
                       if (!appliedCoupon) {
                         setCouponInput(value.toUpperCase());
@@ -1397,7 +1403,7 @@ export function GlobalCartOverlay() {
               </Text>
             </ScrollView>
           </KeyboardAvoidingView>
-        </SafeAreaView>
+        </View>
       </Modal>
 
       <Modal
