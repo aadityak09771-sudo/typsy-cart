@@ -184,12 +184,50 @@ document.addEventListener("DOMContentLoaded", function () {
       };
     }
 
-    if (fileInput) fileInput.addEventListener("change", renderLivePreview);
+    if (fileInput) {
+      fileInput.addEventListener("change", function () {
+        if (clearCheckbox && fileInput.files && fileInput.files.length > 0) {
+          clearCheckbox.checked = false;
+        }
+        renderLivePreview();
+      });
+    }
     if (urlInput) urlInput.addEventListener("input", renderLivePreview);
-    if (clearCheckbox) clearCheckbox.addEventListener("change", renderLivePreview);
+    if (clearCheckbox) {
+      clearCheckbox.addEventListener("change", function () {
+        if (clearCheckbox.checked && fileInput && fileInput.value) {
+          fileInput.value = "";
+        }
+        renderLivePreview();
+      });
+    }
 
     renderLivePreview();
   }
+
+  // Keep Clear checkboxes and replacement file inputs mutually exclusive across all ClearableFileInputs (including inlines)
+  document.addEventListener("change", function (e) {
+    const target = e.target;
+    if (!target || !target.form) return;
+
+    if (target.matches('input[type="file"]') && target.name && target.files && target.files.length > 0) {
+      const clearName = target.name + "-clear";
+      const clearBox = Array.from(target.form.elements).find(
+        (el) => el && el.type === "checkbox" && el.name === clearName
+      );
+      if (clearBox && clearBox.checked) {
+        clearBox.checked = false;
+      }
+    } else if (target.matches('input[type="checkbox"][name$="-clear"]') && target.checked) {
+      const fileName = target.name.slice(0, -"-clear".length);
+      const fileEl = Array.from(target.form.elements).find(
+        (el) => el && el.type === "file" && el.name === fileName
+      );
+      if (fileEl && fileEl.value) {
+        fileEl.value = "";
+      }
+    }
+  });
 
   // -------------------------------------------------------------
   // 2. DYNAMIC SUBCATEGORY FILTERING (Product Form)

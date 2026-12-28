@@ -35,6 +35,7 @@ import {
   SelectedDeliveryLocation,
 } from '@/services/location';
 import {
+  DoorPhotoSource,
   pickDoorPhoto,
   removeStagedDoorPhoto,
   uploadStagedDoorPhoto,
@@ -423,19 +424,19 @@ export function GlobalCartOverlay() {
     return true;
   }
 
-  async function handlePickDoorPhoto() {
+  async function handlePickDoorPhoto(source: DoorPhotoSource = 'gallery') {
     if (uploadingPhoto || submitting) return;
     try {
-      setUploadingPhoto(true);
-      const picked = await pickDoorPhoto();
+      const picked = await pickDoorPhoto(source);
       if (!picked) return;
+      setUploadingPhoto(true);
       const authToken = await getAuthToken();
       const staged = await uploadStagedDoorPhoto(picked, {
         replaceToken: buildingPhotoToken || undefined,
         authToken: authToken ?? undefined,
       });
       setBuildingPhotoToken(staged.token);
-      setBuildingPhotoPreviewUrl(staged.previewUrl || picked.uri);
+      setBuildingPhotoPreviewUrl(picked.uri || staged.previewUrl);
       showToast('Photo Uploaded', 'Door photo attached for faster delivery.', 'success');
     } catch (err) {
       showDialog({
@@ -620,14 +621,39 @@ export function GlobalCartOverlay() {
           ? `Discount${serverCouponCode ? ` (${serverCouponCode})` : ''}: -${formatPrice(serverDiscount)}`
           : undefined;
 
+      const rawEta = result.eta;
+      const etaTimeText =
+        typeof rawEta === 'string'
+          ? rawEta.trim()
+          : rawEta && typeof rawEta === 'object' && typeof rawEta.time === 'string'
+            ? rawEta.time.trim()
+            : 'Within 30-45 mins';
+      const etaSubText =
+        rawEta && typeof rawEta === 'object' && typeof rawEta.sub === 'string'
+          ? rawEta.sub.trim()
+          : undefined;
+      const rawStep = result.step_info;
+      const stepLabel =
+        typeof rawStep?.stage_title === 'string' && rawStep.stage_title.trim()
+          ? rawStep.stage_title.trim()
+          : rawStep && typeof rawStep.status_label === 'string' && rawStep.status_label.trim()
+            ? typeof rawStep.step_num === 'number'
+              ? `Stage ${rawStep.step_num} of ${rawStep.total_steps || 6} • ${rawStep.status_label.trim()}`
+              : rawStep.status_label.trim()
+            : 'Stage 1 of 6 • Order Received';
+
       setOrderSuccessInfo({
         orderId,
         amountText: formatPrice(Number(serverTotal ?? 0)),
         itemTotalText: serverItemTotal ? formatPrice(Number(serverItemTotal)) : undefined,
         tipText: serverTip > 0 ? formatPrice(serverTip) : undefined,
-        addressText: result.delivery_address || `${payload.address}, ${payload.city} - ${payload.pincode}`,
-        etaText: result.eta || 'Within 30-45 mins',
-        stepLabel: result.step_info?.stage_title || 'Stage 1 of 6 • Order Received',
+        addressText:
+          typeof result.delivery_address === 'string' && result.delivery_address.trim()
+            ? result.delivery_address.trim()
+            : `${payload.address}, ${payload.city} - ${payload.pincode}`,
+        etaText: etaTimeText || 'Within 30-45 mins',
+        etaSubText: etaSubText || undefined,
+        stepLabel,
         paymentStatus: 'Cash on Delivery (Pay on Delivery)',
         discountLine,
         noteLine:
@@ -1144,19 +1170,45 @@ export function GlobalCartOverlay() {
                       Helps your rider find your doorstep faster. Auto-deleted after delivery.
                     </Text>
                   </View>
-                  <Pressable
-                    style={styles.doorPhotoPickBtn}
-                    disabled={uploadingPhoto || submitting}
-                    onPress={() => void handlePickDoorPhoto()}
-                  >
-                    <Text style={styles.doorPhotoPickText}>
-                      {uploadingPhoto
-                        ? 'Uploading...'
-                        : buildingPhotoToken
-                          ? 'Change'
-                          : 'Upload'}
-                    </Text>
-                  </Pressable>
+                </View>
+
+                <View style={styles.doorPhotoActionsRow}>
+                  {Platform.OS !== 'web' ? (
+                    <>
+                      <Pressable
+                        style={[styles.doorPhotoPickBtn, (uploadingPhoto || submitting) && styles.disabledButton]}
+                        disabled={uploadingPhoto || submitting}
+                        onPress={() => void handlePickDoorPhoto('gallery')}
+                      >
+                        <Text style={styles.doorPhotoPickText}>
+                          {uploadingPhoto ? 'Uploading...' : '🖼️ Gallery'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.doorPhotoPickBtn, (uploadingPhoto || submitting) && styles.disabledButton]}
+                        disabled={uploadingPhoto || submitting}
+                        onPress={() => void handlePickDoorPhoto('camera')}
+                      >
+                        <Text style={styles.doorPhotoPickText}>
+                          {uploadingPhoto ? 'Uploading...' : '📷 Camera'}
+                        </Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <Pressable
+                      style={[styles.doorPhotoPickBtn, (uploadingPhoto || submitting) && styles.disabledButton]}
+                      disabled={uploadingPhoto || submitting}
+                      onPress={() => void handlePickDoorPhoto('gallery')}
+                    >
+                      <Text style={styles.doorPhotoPickText}>
+                        {uploadingPhoto
+                          ? 'Uploading...'
+                          : buildingPhotoToken
+                            ? 'Change Photo'
+                            : 'Upload Photo'}
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
 
                 {buildingPhotoPreviewUrl ? (
@@ -2095,6 +2147,12 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#64748B',
     marginTop: 2,
+  },
+  doorPhotoActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
   },
   doorPhotoPickBtn: {
     backgroundColor: '#FFFFFF',

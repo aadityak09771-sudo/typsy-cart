@@ -49,7 +49,7 @@ def get_admin_dashboard_metrics():
     total_sales = sales_qs["total"] or Decimal("0.00")
 
     # Recent Orders
-    recent_orders = all_orders.order_by("-created_at")[:8]
+    recent_orders = all_orders.select_related("user").order_by("-created_at")[:8]
 
     # Low Stock Alert Products
     low_stock_products = Product.objects.filter(stock__lte=10).order_by("stock")[:10]

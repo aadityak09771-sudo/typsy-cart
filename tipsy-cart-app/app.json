@@ -50,6 +50,14 @@
       "expo-web-browser",
       "expo-secure-store",
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow TipsyCart to select a door or building photo from your gallery to help your delivery partner find you faster.",
+          "cameraPermission": "Allow TipsyCart to capture a door or building photo with your camera to help your delivery partner find you faster.",
+          "microphonePermission": false
+        }
+      ],
       "./plugins/withWindowsCmakePathFix",
       "expo-asset"
     ],

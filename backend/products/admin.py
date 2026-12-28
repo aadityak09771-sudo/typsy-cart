@@ -14,7 +14,7 @@ from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import URLValidator
-from django.db import transaction
+from django.db import models as django_db_models, transaction
 from django.db.models import Sum, F, Q, Value, DecimalField
 from django.db.models.functions import Coalesce
 from django.http import JsonResponse, HttpResponse
@@ -171,10 +171,30 @@ class ProductQuickFilter(admin.SimpleListFilter):
 # CATEGORY ADMIN FORM & ADMIN
 # ---------------------------------------------------------------------------
 
+class ReplaceSafeClearableFileInput(forms.ClearableFileInput):
+    """
+    Prevent FILE_INPUT_CONTRADICTION if Clear and a replacement upload are
+    submitted together; prefer the replacement file while preserving explicit
+    Clear when no replacement file is uploaded.
+    """
+
+    def value_from_datadict(self, data, files, name):
+        upload = forms.FileInput.value_from_datadict(self, data, files, name)
+        clear_checked = forms.CheckboxInput().value_from_datadict(
+            data, files, self.clear_checkbox_name(name)
+        )
+        if clear_checked and upload:
+            return upload
+        if not self.is_required and clear_checked:
+            return False
+        return upload
+
+
 class CategoryAdminForm(forms.ModelForm):
     class Meta:
         model = Category
         fields = "__all__"
+        widgets = {"image": ReplaceSafeClearableFileInput()}
 
     def clean_image(self):
         img = self.cleaned_data.get("image")
@@ -436,6 +456,7 @@ class SubcategoryAdminForm(forms.ModelForm):
     class Meta:
         model = Subcategory
         fields = "__all__"
+        widgets = {"image": ReplaceSafeClearableFileInput()}
 
     def clean_image(self):
         img = self.cleaned_data.get("image")
@@ -625,6 +646,7 @@ class ProductAdminForm(forms.ModelForm):
     class Meta:
         model = Product
         fields = "__all__"
+        widgets = {"image": ReplaceSafeClearableFileInput()}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -839,6 +861,9 @@ class ProductSizeAdmin(admin.ModelAdmin):
 class ProductImageInline(admin.TabularInline):
     model = ProductImage
     extra = 1
+    formfield_overrides = {
+        django_db_models.ImageField: {"widget": ReplaceSafeClearableFileInput},
+    }
     fields = ("image_preview", "image", "image_url", "alt_text", "is_primary", "display_order")
     readonly_fields = ("image_preview",)
     show_change_link = True
@@ -1258,6 +1283,7 @@ class ProductVariantInlineForm(forms.ModelForm):
     class Meta:
         model = ProductVariant
         fields = "__all__"
+        widgets = {"image": ReplaceSafeClearableFileInput()}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

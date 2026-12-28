@@ -966,3 +966,268 @@ class AdminPanelProductSearchTests(TestCase):
         vendor_api = api.get("/api/vendor/products/", {"q": "8909998887771"})
         self.assertEqual(vendor_api.status_code, 200)
         self.assertEqual([item["id"] for item in vendor_api.json()["products"]], [self.pending_vendor_item.id])
+
+
+class AdminImageReplaceAndDashboardUserTests(TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+        from django.conf import settings
+        from django.contrib.auth import get_user_model
+        from django.test import override_settings
+
+        self._tmpdir = tempfile.mkdtemp(prefix="tc_admin_img_test_")
+        self._override = override_settings(
+            MEDIA_ROOT=self._tmpdir,
+            STORAGES={
+                "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                "staticfiles": settings.STORAGES["staticfiles"],
+            },
+            CLOUDINARY_STORAGE_ENABLED=False,
+        )
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(lambda: shutil.rmtree(self._tmpdir, ignore_errors=True))
+
+        User = get_user_model()
+        self.admin_user = User.objects.create_superuser(
+            username="admin_img_tester",
+            email="admin-img@tipsycart.in",
+            password="StrongAdminPass!123",
+        )
+        self.customer_user = User.objects.create_user(
+            username="regular_buyer_img",
+            email="buyer-img@tipsycart.in",
+            password="StrongBuyerPass!123",
+        )
+        self.category = Category.objects.create(
+            name="Admin Img Test Cat",
+            slug="admin-img-test-cat",
+            is_active=True,
+            image=self._png_file("cat_initial.png", (200, 40, 40)),
+        )
+        self.product = Product.objects.create(
+            name="Admin Img Test Product",
+            category=self.category.name,
+            category_ref=self.category,
+            price=Decimal("99.00"),
+            original_price=Decimal("120.00"),
+            stock=10,
+            is_active=True,
+            approval_status="approved",
+            image=self._png_file("prod_initial.png", (40, 200, 40)),
+        )
+
+    @staticmethod
+    def _png_file(filename: str, color=(120, 120, 200)):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color).save(buf, format="PNG")
+        return SimpleUploadedFile(filename, buf.getvalue(), content_type="image/png")
+
+    def _login_admin(self, client):
+        client.force_login(self.admin_user)
+        sess = client.session
+        sess["admin_mfa_verified_uid"] = self.admin_user.pk
+        sess.save()
+
+    def _product_post_payload(self, **overrides):
+        data = {
+            "name": self.product.name,
+            "product_number": "",
+            "barcode": "",
+            "brand": "",
+            "description": "",
+            "category_ref": str(self.category.id),
+            "subcategory_ref": "",
+            "product_type": "simple",
+            "variant_display_style": "colour",
+            "unit_type": "none",
+            "unit": "",
+            "unit_value": "",
+            "pack_size": "",
+            "pieces_count": "",
+            "original_price": "120.00",
+            "price": "99.00",
+            "discount_enabled": "on",
+            "discount_type": "percentage",
+            "discount_value": "17.50",
+            "stock": "10",
+            "is_available": "on",
+            "image_url": "",
+            "is_active": "on",
+            "approval_status": "approved",
+            "rejection_reason": "",
+            "dietary_preference": "",
+            "ingredients": "",
+            "allergen_info": "",
+            "storage_instructions": "",
+            "manufacture_date": "",
+            "best_before_info": "",
+            "manufacturer_packer_details": "",
+            "fssai_license_number": "",
+            "gallery_images-TOTAL_FORMS": "0",
+            "gallery_images-INITIAL_FORMS": "0",
+            "gallery_images-MIN_NUM_FORMS": "0",
+            "gallery_images-MAX_NUM_FORMS": "1000",
+            "colours-TOTAL_FORMS": "0",
+            "colours-INITIAL_FORMS": "0",
+            "colours-MIN_NUM_FORMS": "0",
+            "colours-MAX_NUM_FORMS": "1000",
+            "sizes-TOTAL_FORMS": "0",
+            "sizes-INITIAL_FORMS": "0",
+            "sizes-MIN_NUM_FORMS": "0",
+            "sizes-MAX_NUM_FORMS": "1000",
+            "variants-TOTAL_FORMS": "0",
+            "variants-INITIAL_FORMS": "0",
+            "variants-MIN_NUM_FORMS": "0",
+            "variants-MAX_NUM_FORMS": "1000",
+        }
+        data.update(overrides)
+        return data
+
+    def test_product_and_category_clear_and_replace_image_flows(self):
+        import os
+        from django.conf import settings
+
+        client = Client()
+        self._login_admin(client)
+        prod_url = f"/admin/products/product/{self.product.id}/change/"
+
+        # 1. Clear + Replacement upload submitted together -> replaces cleanly without contradiction error
+        resp_both = client.post(
+            prod_url,
+            self._product_post_payload(
+                **{
+                    "image-clear": "on",
+                    "image": self._png_file("prod_replaced_both.png", (10, 10, 220)),
+                }
+            ),
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp_both.status_code, 302)
+        self.product.refresh_from_db()
+        self.assertIn("prod_replaced_both", self.product.image.name)
+
+        # 2. Clear only + Save and continue editing, then upload replacement + Save
+        resp_clear = client.post(
+            prod_url,
+            self._product_post_payload(**{"image-clear": "on", "_continue": "Save and continue editing"}),
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp_clear.status_code, 302)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.image.name, "")
+
+        resp_upload = client.post(
+            prod_url,
+            self._product_post_payload(image=self._png_file("prod_after_clear.png", (220, 220, 10))),
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp_upload.status_code, 302)
+        self.product.refresh_from_db()
+        self.assertIn("prod_after_clear", self.product.image.name)
+
+        # 3. Direct replace without Clear checkbox
+        resp_direct = client.post(
+            prod_url,
+            self._product_post_payload(image=self._png_file("prod_direct_replace.png", (90, 90, 90))),
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(resp_direct.status_code, 302)
+        self.product.refresh_from_db()
+        self.assertIn("prod_direct_replace", self.product.image.name)
+
+        # 4. Category Clear + Replacement upload submitted together -> replaces cleanly
+        cat_url = f"/admin/products/category/{self.category.id}/change/"
+        cat_resp = client.post(
+            cat_url,
+            {
+                "name": self.category.name,
+                "slug": self.category.slug,
+                "description": "",
+                "image-clear": "on",
+                "image": self._png_file("cat_replaced_both.png", (180, 50, 180)),
+                "image_url": "",
+                "show_on_homepage": "on",
+                "homepage_display_order": "0",
+                "homepage_card_size": "medium",
+                "homepage_display_style": "compact",
+                "display_order": "0",
+                "is_active": "on",
+                "approval_status": "approved",
+                "rejection_reason": "",
+            },
+            HTTP_HOST="tipsycart.in",
+        )
+        self.assertEqual(cat_resp.status_code, 302)
+        self.category.refresh_from_db()
+        self.assertIn("cat_replaced_both", self.category.image.name)
+
+        # 5. Verify admin_dynamic.js includes Clear/File mutual-exclusion handlers
+        js_path = os.path.join(settings.BASE_DIR, "products", "static", "products", "admin_dynamic.js")
+        with open(js_path, "r", encoding="utf-8") as fh:
+            js_src = fh.read()
+        self.assertIn("clearCheckbox.checked = false", js_src)
+        self.assertIn('fileInput.value = ""', js_src)
+        self.assertIn('input[type="checkbox"][name$="-clear"]', js_src)
+
+    def test_admin_index_handles_anonymous_and_deleted_user_orders_without_500(self):
+        from orders.models import Order
+
+        Order.objects.create(
+            user=None,
+            full_name="",
+            phone="9876543210",
+            address="Geeta Nagar",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208025",
+            total_amount=Decimal("150.00"),
+            payment_method="COD",
+            status="Pending",
+        )
+        Order.objects.create(
+            user=None,
+            full_name="Deleted Customer",
+            phone="0000000000",
+            address="[Deleted / Anonymized]",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208025",
+            total_amount=Decimal("240.00"),
+            payment_method="COD",
+            status="Delivered",
+        )
+        Order.objects.create(
+            user=self.customer_user,
+            full_name="",
+            phone="9123456789",
+            address="Kakadeo",
+            city="Kanpur",
+            state="Uttar Pradesh",
+            pincode="208025",
+            total_amount=Decimal("85.00"),
+            payment_method="COD",
+            status="Confirmed",
+        )
+
+        # Authenticated admin loads /admin/ cleanly with HTTP 200
+        client = Client()
+        self._login_admin(client)
+        resp = client.get("/admin/", HTTP_HOST="tipsycart.in")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Guest")
+        self.assertContains(resp, "Deleted Customer")
+        self.assertContains(resp, self.customer_user.username)
+
+        # Anonymous & non-staff users are redirected to admin login (permissions preserved)
+        anon = Client()
+        self.assertEqual(anon.get("/admin/", HTTP_HOST="tipsycart.in").status_code, 302)
+
+        non_staff = Client()
+        non_staff.force_login(self.customer_user)
+        self.assertEqual(non_staff.get("/admin/", HTTP_HOST="tipsycart.in").status_code, 302)

@@ -1,5 +1,9 @@
+import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
+
 import { apiClient, API_BASE_URL } from './api';
+
+export type DoorPhotoSource = 'gallery' | 'camera';
 
 export type PickedPhotoAsset = {
   uri: string;
@@ -12,22 +16,51 @@ export type PickedPhotoAsset = {
 export type StagedPhotoResult = {
   token: string;
   previewUrl: string;
+  serverPreviewUrl: string;
   expiresAt: string;
 };
 
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
-const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
 
-function inferFileMeta(uri: string, explicitMime?: string | null, explicitName?: string | null) {
-  const cleanName = explicitName?.trim() || uri.split('/').pop()?.split('?')[0] || `door_photo_${Date.now()}.jpg`;
-  const lower = cleanName.toLowerCase();
+function inferFileMeta(
+  uri: string,
+  explicitMime?: string | null,
+  explicitName?: string | null
+) {
   let mime = explicitMime?.trim().toLowerCase() || '';
+  if (mime === 'image/jpg') {
+    mime = 'image/jpeg';
+  }
+
+  const rawTail =
+    explicitName?.trim() ||
+    uri.split('/').pop()?.split('?')[0] ||
+    `door_photo_${Date.now()}.jpg`;
+  const cleanBase = rawTail.replace(/[^A-Za-z0-9._-]/g, '_') || `door_photo_${Date.now()}`;
+  const lower = cleanBase.toLowerCase();
+
   if (!mime || !ALLOWED_MIME_TYPES.has(mime)) {
     if (lower.endsWith('.png')) mime = 'image/png';
     else if (lower.endsWith('.webp')) mime = 'image/webp';
     else mime = 'image/jpeg';
   }
-  return { name: cleanName, type: mime };
+
+  const hasValidExt =
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.webp');
+  const ext =
+    mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const name = hasValidExt ? cleanBase : `${cleanBase}.${ext}`;
+
+  return { name, type: mime };
 }
 
 function pickPhotoOnWeb(): Promise<PickedPhotoAsset | null> {
@@ -54,10 +87,11 @@ function pickPhotoOnWeb(): Promise<PickedPhotoAsset | null> {
         return;
       }
       const previewUri = URL.createObjectURL(file);
+      const meta = inferFileMeta(file.name, file.type, file.name);
       resolve({
         uri: previewUri,
-        name: file.name || `door_photo_${Date.now()}.jpg`,
-        type: file.type || 'image/jpeg',
+        name: meta.name,
+        type: meta.type,
         size: file.size,
         webFile: file,
       });
@@ -66,52 +100,65 @@ function pickPhotoOnWeb(): Promise<PickedPhotoAsset | null> {
   });
 }
 
-export async function pickDoorPhoto(): Promise<PickedPhotoAsset | null> {
+async function resolveAssetByteSize(asset: ImagePicker.ImagePickerAsset): Promise<number | undefined> {
+  if (typeof asset.fileSize === 'number' && Number.isFinite(asset.fileSize)) {
+    return asset.fileSize;
+  }
+  try {
+    const resp = await fetch(asset.uri);
+    const blob = await resp.blob();
+    return Number.isFinite(blob.size) ? blob.size : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function pickDoorPhoto(
+  source: DoorPhotoSource = 'gallery'
+): Promise<PickedPhotoAsset | null> {
   if (Platform.OS === 'web') {
     return pickPhotoOnWeb();
   }
 
-  let pickerModule: {
-    requestMediaLibraryPermissionsAsync?: () => Promise<{ granted: boolean }>;
-    launchImageLibraryAsync?: (opts: Record<string, unknown>) => Promise<{
-      canceled: boolean;
-      assets?: { uri: string; mimeType?: string; fileName?: string; fileSize?: number }[];
-    }>;
-  } | null = null;
-
-  try {
-    // Dynamically resolved so builds without native module installed still typecheck cleanly.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    pickerModule = require('expo-image-picker');
-  } catch {
-    pickerModule = null;
-  }
-
-  if (!pickerModule?.launchImageLibraryAsync) {
-    throw new Error(
-      'Door photo picker requires an app build with image picker enabled, or upload from tipsycart.in checkout.'
-    );
-  }
-
-  if (pickerModule.requestMediaLibraryPermissionsAsync) {
-    const perm = await pickerModule.requestMediaLibraryPermissionsAsync();
+  if (source === 'camera') {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
-      throw new Error('Gallery permission was denied. You can continue checkout without a photo.');
+      throw new Error(
+        perm.canAskAgain === false
+          ? 'Camera permission is disabled in Android Settings. Enable Camera access or pick a photo from Gallery.'
+          : 'Camera permission was denied. You can choose Gallery or continue checkout without a photo.'
+      );
+    }
+  } else {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      throw new Error(
+        perm.canAskAgain === false
+          ? 'Photos/Media permission is disabled in Android Settings. Enable access or use Camera.'
+          : 'Gallery permission was denied. You can use Camera or continue checkout without a photo.'
+      );
     }
   }
 
-  const result = await pickerModule.launchImageLibraryAsync({
+  const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: ['images'],
     allowsEditing: true,
-    quality: 0.78,
-  });
+    quality: 0.72,
+    exif: false,
+  };
+
+  const result =
+    source === 'camera'
+      ? await ImagePicker.launchCameraAsync(options)
+      : await ImagePicker.launchImageLibraryAsync(options);
 
   if (result.canceled || !result.assets?.[0]) {
     return null;
   }
 
   const asset = result.assets[0];
-  if (asset.fileSize && asset.fileSize > MAX_PHOTO_BYTES) {
+  const byteSize = await resolveAssetByteSize(asset);
+  if (byteSize && byteSize > MAX_PHOTO_BYTES) {
     throw new Error('Door photo must be 3 MB or smaller.');
   }
 
@@ -120,7 +167,7 @@ export async function pickDoorPhoto(): Promise<PickedPhotoAsset | null> {
     uri: asset.uri,
     name: meta.name,
     type: meta.type,
-    size: asset.fileSize,
+    size: byteSize,
   };
 }
 
@@ -142,35 +189,52 @@ export async function uploadStagedDoorPhoto(
     formData.append('replace_token', options.replaceToken);
   }
 
+  // Use fetch WITHOUT manually overriding Content-Type so Android OkHttp / browser
+  // sets the exact `multipart/form-data; boundary=...` header natively.
   const headers: Record<string, string> = {
-    'Content-Type': 'multipart/form-data',
+    Accept: 'application/json',
   };
   if (options.authToken) {
     headers.Authorization = `Token ${options.authToken}`;
   }
 
-  const res = await apiClient.post<{
-    success: boolean;
+  const response = await fetch(`${API_BASE_URL}/orders/api/building-photo/stage/`, {
+    method: 'POST',
+    headers,
+    body: formData,
+  });
+
+  const text = await response.text();
+  let data: {
+    success?: boolean;
     token?: string;
     preview_url?: string;
     preview_path?: string;
     expires_at?: string;
     error?: string;
-  }>('/orders/api/building-photo/stage/', formData, { headers });
-
-  if (!res.data?.success || !res.data.token) {
-    throw new Error(res.data?.error || 'Could not upload door photo.');
+  } | null = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error(`Could not upload door photo (Server ${response.status}).`);
   }
 
-  const rawPreview = res.data.preview_path || res.data.preview_url || '';
-  const previewUrl = rawPreview.startsWith('http')
+  if (!response.ok || !data?.success || !data.token) {
+    throw new Error(data?.error || `Could not upload door photo (Server ${response.status}).`);
+  }
+
+  const rawPreview = data.preview_path || data.preview_url || '';
+  const serverPreviewUrl = rawPreview.startsWith('http')
     ? rawPreview
     : `${API_BASE_URL}${rawPreview}`;
 
+  // On native, prefer the local picked file URI for immediate thumbnail preview
+  // because the private server preview URL requires Token/Session auth headers.
   return {
-    token: res.data.token,
-    previewUrl,
-    expiresAt: res.data.expires_at || '',
+    token: data.token,
+    previewUrl: Platform.OS === 'web' ? serverPreviewUrl : asset.uri,
+    serverPreviewUrl,
+    expiresAt: data.expires_at || '',
   };
 }
 
