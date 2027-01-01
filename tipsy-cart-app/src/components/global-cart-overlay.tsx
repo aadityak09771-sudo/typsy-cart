@@ -6,7 +6,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +24,7 @@ import {
 } from '@/components/branded-feedback';
 import { LocationPickerModal } from '@/components/location-picker-modal';
 import { AppScrollViewRef, useKeyboardState } from '@/hooks/use-keyboard-state';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useStore } from '@/context/store-context';
 import { API_BASE_URL } from '@/services/api';
 import { getAuthToken } from '@/services/auth-storage';
@@ -173,6 +173,7 @@ export function GlobalCartOverlay() {
   const checkoutSummaryCustomizedRef = useRef(false);
   const checkoutScrollRef = useRef<AppScrollViewRef | null>(null);
   const insets = useSafeAreaInsets();
+  const layout = useResponsiveLayout();
   const { keyboardHeight, registerFieldY, scrollToField } = useKeyboardState(checkoutVisible);
 
   const payableTotalWithTip = Math.max(cartFinalTotal, 0) + riderTip;
@@ -682,17 +683,29 @@ export function GlobalCartOverlay() {
         presentationStyle="pageSheet"
         onRequestClose={closeCart}
       >
-        <SafeAreaView style={styles.modalSafeArea}>
+        <View
+          style={[
+            styles.modalSafeArea,
+            {
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+        >
           <View style={styles.modalHeader}>
-            <View style={styles.modalTitleRow}>
-              <Text style={styles.modalTitle}>Your Cart</Text>
-              {cartLoading && cartLoaded ? (
-                <ActivityIndicator size="small" color="#F97316" />
-              ) : null}
+            <View style={[styles.modalHeaderInner, { maxWidth: layout.readingMaxWidth }]}>
+              <View style={styles.modalTitleRow}>
+                <Text style={styles.modalTitle}>Your Cart</Text>
+                {cartLoading && cartLoaded ? (
+                  <ActivityIndicator size="small" color="#F97316" />
+                ) : null}
+              </View>
+              <Pressable onPress={closeCart} hitSlop={8}>
+                <Text style={styles.closeButton}>✕</Text>
+              </Pressable>
             </View>
-            <Pressable onPress={closeCart}>
-              <Text style={styles.closeButton}>✕</Text>
-            </Pressable>
           </View>
 
           {cartError ? (
@@ -731,7 +744,14 @@ export function GlobalCartOverlay() {
               <FlatList
                 data={cart}
                 keyExtractor={(item) => item.key}
-                contentContainerStyle={styles.cartList}
+                contentContainerStyle={[
+                  styles.cartList,
+                  {
+                    maxWidth: layout.readingMaxWidth,
+                    width: '100%',
+                    alignSelf: 'center',
+                  },
+                ]}
                 renderItem={({ item }) => (
                   <View style={styles.cartItem}>
                     <View style={styles.cartItemInfo}>
@@ -771,6 +791,7 @@ export function GlobalCartOverlay() {
               />
 
               <View style={styles.cartSummary}>
+                <View style={[styles.cartSummaryInner, { maxWidth: layout.readingMaxWidth }]}>
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryLabel}>Items</Text>
                   <Text style={styles.summaryValue}>{cartCount}</Text>
@@ -810,10 +831,11 @@ export function GlobalCartOverlay() {
                 <Pressable style={styles.clearButton} onPress={() => clearCart()}>
                   <Text style={styles.clearButtonText}>Clear Cart</Text>
                 </Pressable>
+                </View>
               </View>
             </>
           )}
-        </SafeAreaView>
+        </View>
       </Modal>
 
       <Modal
@@ -827,7 +849,12 @@ export function GlobalCartOverlay() {
         <View
           style={[
             styles.modalSafeArea,
-            { paddingTop: insets.top, paddingBottom: insets.bottom },
+            {
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
           ]}
         >
           <KeyboardAvoidingView
@@ -835,14 +862,17 @@ export function GlobalCartOverlay() {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           >
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Delivery Details</Text>
-              <Pressable
-                onPress={() => {
-                  if (!submitting) closeCheckout();
-                }}
-              >
-                <Text style={styles.closeButton}>✕</Text>
-              </Pressable>
+              <View style={[styles.modalHeaderInner, { maxWidth: layout.readingMaxWidth }]}>
+                <Text style={styles.modalTitle}>Delivery Details</Text>
+                <Pressable
+                  onPress={() => {
+                    if (!submitting) closeCheckout();
+                  }}
+                  hitSlop={8}
+                >
+                  <Text style={styles.closeButton}>✕</Text>
+                </Pressable>
+              </View>
             </View>
 
             <ScrollView
@@ -853,6 +883,9 @@ export function GlobalCartOverlay() {
               contentContainerStyle={[
                 styles.checkoutContent,
                 {
+                  maxWidth: layout.readingMaxWidth,
+                  width: '100%',
+                  alignSelf: 'center',
                   paddingBottom: Math.max(
                     40,
                     insets.bottom + keyboardHeight + 28
@@ -1464,41 +1497,61 @@ export function GlobalCartOverlay() {
         animationType="fade"
         onRequestClose={() => setConfirmModalVisible(false)}
       >
-        <View style={styles.confirmBackdrop}>
-          <View style={styles.confirmCard}>
-            <Text style={styles.confirmBadge}>CONFIRM DELIVERY DETAILS</Text>
-            <Text style={styles.confirmTitle}>
-              Delivering to {form.address_label}
-            </Text>
-            <Text style={styles.confirmAddrText}>
-              {composedCheckoutAddress()}, {form.city.trim()}, {form.state.trim()} - {form.pincode.trim()}
-            </Text>
-            <Text style={styles.confirmMeta}>
-              {form.full_name.trim()} • +91 {form.phone.replace(/\D/g, '')}
-            </Text>
-            {form.delivery_instructions.trim() ? (
-              <Text style={styles.confirmInstr}>
-                Instructions: {form.delivery_instructions.trim()}
+        <View
+          style={[
+            styles.confirmBackdrop,
+            {
+              paddingTop: Math.max(18, insets.top),
+              paddingBottom: Math.max(18, insets.bottom),
+              paddingLeft: Math.max(18, insets.left),
+              paddingRight: Math.max(18, insets.right),
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.confirmCard,
+              {
+                maxWidth: layout.authMaxWidth,
+                maxHeight: Math.round(layout.height * 0.88),
+              },
+            ]}
+          >
+            <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+              <Text style={styles.confirmBadge}>CONFIRM DELIVERY DETAILS</Text>
+              <Text style={styles.confirmTitle}>
+                Delivering to {form.address_label}
               </Text>
-            ) : null}
-            <View style={styles.confirmBillRow}>
-              <Text style={styles.summaryLabel}>To Pay (Cash on Delivery)</Text>
-              <Text style={styles.summaryTotal}>{formatPrice(payableTotalWithTip)}</Text>
-            </View>
-            <View style={styles.confirmActionsRow}>
-              <Pressable
-                style={styles.confirmEditBtn}
-                onPress={() => setConfirmModalVisible(false)}
-              >
-                <Text style={styles.confirmEditBtnText}>Edit Details</Text>
-              </Pressable>
-              <Pressable
-                style={styles.confirmPlaceBtn}
-                onPress={() => void executePlaceCodOrder()}
-              >
-                <Text style={styles.confirmPlaceBtnText}>Confirm &amp; Place</Text>
-              </Pressable>
-            </View>
+              <Text style={styles.confirmAddrText}>
+                {composedCheckoutAddress()}, {form.city.trim()}, {form.state.trim()} - {form.pincode.trim()}
+              </Text>
+              <Text style={styles.confirmMeta}>
+                {form.full_name.trim()} • +91 {form.phone.replace(/\D/g, '')}
+              </Text>
+              {form.delivery_instructions.trim() ? (
+                <Text style={styles.confirmInstr}>
+                  Instructions: {form.delivery_instructions.trim()}
+                </Text>
+              ) : null}
+              <View style={styles.confirmBillRow}>
+                <Text style={styles.summaryLabel}>To Pay (Cash on Delivery)</Text>
+                <Text style={styles.summaryTotal}>{formatPrice(payableTotalWithTip)}</Text>
+              </View>
+              <View style={styles.confirmActionsRow}>
+                <Pressable
+                  style={styles.confirmEditBtn}
+                  onPress={() => setConfirmModalVisible(false)}
+                >
+                  <Text style={styles.confirmEditBtnText}>Edit Details</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.confirmPlaceBtn}
+                  onPress={() => void executePlaceCodOrder()}
+                >
+                  <Text style={styles.confirmPlaceBtnText}>Confirm &amp; Place</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -1557,14 +1610,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingHorizontal: 18,
     paddingVertical: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#F3E5EC',
+    alignItems: 'center',
+  },
+  modalHeaderInner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   modalTitleRow: {
     flexDirection: 'row',
@@ -1716,6 +1773,10 @@ const styles = StyleSheet.create({
     padding: 18,
     borderTopWidth: 1,
     borderTopColor: '#F3E5EC',
+    alignItems: 'center',
+  },
+  cartSummaryInner: {
+    width: '100%',
     gap: 8,
   },
   summaryRow: {
@@ -1923,6 +1984,7 @@ const styles = StyleSheet.create({
     marginBottom: 5,
   },
   fieldInput: {
+    minWidth: 0,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E5E7EB',
@@ -2098,10 +2160,12 @@ const styles = StyleSheet.create({
   },
   rowTwoCol: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   halfField: {
     flex: 1,
+    minWidth: 126,
   },
   instrChip: {
     borderWidth: 1,

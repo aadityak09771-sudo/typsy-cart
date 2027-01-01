@@ -13,12 +13,12 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useStore } from "@/context/store-context";
+import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import { HomepageSections } from "@/components/homepage-sections";
 import { ProductCardGallery } from "@/components/product-card-gallery";
 import { StoreHeader } from "@/components/store-header";
@@ -49,8 +49,11 @@ function formatPrice(price: number) {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
-  const galleryCardWidth = Math.max(120, Math.floor((screenWidth - 28 - 10) / 2 - 20));
+  const layout = useResponsiveLayout();
+  const cols = layout.productCols;
+  const cardWidth = layout.getGridCardWidth(cols);
+  const galleryCardWidth = Math.max(100, cardWidth - 20);
+  const galleryHeight = layout.productGalleryHeight;
   const router = useRouter();
   const params = useLocalSearchParams<{
     categorySlug?: string;
@@ -503,13 +506,13 @@ export default function HomeScreen() {
 
     return (
       <Pressable
-        style={styles.productCard}
+        style={[styles.productCard, { width: cardWidth }]}
         onPress={() => openProductDetail(item)}
       >
-        <View style={styles.productIcon}>
+        <View style={[styles.productIcon, { height: galleryHeight }]}>
           <ProductCardGallery
             images={galleryImages}
-            height={112}
+            height={galleryHeight}
             width={galleryCardWidth}
             fallbackIconSize={30}
             onPress={() => openProductDetail(item)}
@@ -665,7 +668,7 @@ export default function HomeScreen() {
         )}
       </Pressable>
     );
-  }, [addToCart, cartLoaded, changeQuantity, galleryCardWidth, getProductInCartQty, isWishlisted, openProductDetail, toggleWishlist, wishlistTogglingIds]);
+  }, [addToCart, cardWidth, cartLoaded, changeQuantity, galleryCardWidth, galleryHeight, getProductInCartQty, isWishlisted, openProductDetail, toggleWishlist, wishlistTogglingIds]);
 
   const isCatalogFiltered = Boolean(
     trimmedSearch ||
@@ -681,6 +684,8 @@ export default function HomeScreen() {
         styles.safeArea,
         {
           paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         },
       ]}
     >
@@ -719,7 +724,15 @@ export default function HomeScreen() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.categoryRow}
+            style={{
+              maxWidth: layout.catalogMaxWidth,
+              width: "100%",
+              alignSelf: "center",
+            }}
+            contentContainerStyle={[
+              styles.categoryRow,
+              { paddingHorizontal: layout.horizontalPadding },
+            ]}
           >
             <Pressable
               onPress={() => handleSelectCategory("all")}
@@ -778,12 +791,23 @@ export default function HomeScreen() {
       ) : null}
 
       <FlatList
+        key={`home-grid-${cols}`}
         data={isCatalogFiltered ? paginatedProducts : []}
         keyExtractor={keyExtractorProduct}
         renderItem={renderProduct}
-        numColumns={2}
-        columnWrapperStyle={styles.productRow}
-        contentContainerStyle={styles.listContent}
+        numColumns={cols}
+        columnWrapperStyle={
+          cols > 1 ? [styles.productRow, { gap: layout.gridGap }] : undefined
+        }
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            maxWidth: layout.catalogMaxWidth,
+            width: "100%",
+            alignSelf: "center",
+          },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         initialNumToRender={10}
@@ -988,10 +1012,10 @@ export default function HomeScreen() {
             ) : null}
 
             {productsLoading && products.length === 0 && !remoteSearch && (
-              <View style={styles.skeletonGrid}>
+              <View style={[styles.skeletonGrid, { gap: layout.gridGap }]}>
                 {[0, 1, 2, 3].map((idx) => (
-                  <View key={idx} style={styles.skeletonProductCard}>
-                    <View style={styles.skeletonProductImage} />
+                  <View key={idx} style={[styles.skeletonProductCard, { width: cardWidth }]}>
+                    <View style={[styles.skeletonProductImage, { height: galleryHeight }]} />
                     <View style={styles.skeletonLineShort} />
                     <View style={styles.skeletonLineLong} />
                     <View style={styles.skeletonButton} />
@@ -1333,12 +1357,11 @@ const styles = StyleSheet.create({
   },
 
   productRow: {
-    justifyContent: "space-between",
+    justifyContent: "flex-start",
     gap: 10,
   },
 
   productCard: {
-    width: "48.5%",
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
     padding: 10,
@@ -1529,13 +1552,12 @@ const styles = StyleSheet.create({
   skeletonGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
+    justifyContent: "flex-start",
     gap: 10,
     paddingVertical: 8,
   },
 
   skeletonProductCard: {
-    width: "48.5%",
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
     borderWidth: 1,
@@ -1630,13 +1652,14 @@ const styles = StyleSheet.create({
     width: "100%",
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
+    justifyContent: "flex-start",
     gap: 8,
     marginBottom: 14,
   },
 
   footerTrustCard: {
-    width: "48.5%",
+    flexGrow: 1,
+    minWidth: 135,
     flexDirection: "row",
     alignItems: "center",
     gap: 7,

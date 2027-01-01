@@ -4,21 +4,23 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { NotificationRecord } from '@/services/api';
 
 type FilterMode = 'all' | 'unread';
 
 export default function NotificationsScreen() {
   const router = useRouter();
+  const layout = useResponsiveLayout();
   const {
     notifications,
     unreadNotificationCount,
@@ -81,42 +83,51 @@ export default function NotificationsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={8}>
-          <Text style={styles.backText}>‹ Back</Text>
-        </Pressable>
-
-        <View style={styles.headerTitleWrap}>
-          <Text style={styles.title}>Notifications</Text>
-          {unreadNotificationCount > 0 ? (
-            <View style={styles.unreadPill}>
-              <Text style={styles.unreadPillText}>{unreadNotificationCount} unread</Text>
-            </View>
-          ) : null}
-        </View>
-
-        <View style={styles.headerRight}>
-          {unreadNotificationCount > 0 ? (
-            <Pressable
-              onPress={() => void markAllNotificationsAsRead()}
-              hitSlop={8}
-            >
-              <Text style={styles.markAllText}>Read All</Text>
-            </Pressable>
-          ) : null}
-          <Pressable style={styles.cartPillBtn} onPress={openCart} hitSlop={8}>
-            <Text style={styles.cartPillText}>
-              🛒 {cartCount > 0 ? `(${cartCount})` : ''}
-            </Text>
+        <View style={[styles.headerInner, { maxWidth: layout.readingMaxWidth }]}>
+          <Pressable onPress={() => router.back()} hitSlop={8}>
+            <Text style={styles.backText}>‹ Back</Text>
           </Pressable>
+
+          <View style={styles.headerTitleWrap}>
+            <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={1.25}>
+              Notifications
+            </Text>
+            {unreadNotificationCount > 0 ? (
+              <View style={styles.unreadPill}>
+                <Text style={styles.unreadPillText} maxFontSizeMultiplier={1.2}>
+                  {unreadNotificationCount}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.headerRight}>
+            {unreadNotificationCount > 0 ? (
+              <Pressable
+                onPress={() => void markAllNotificationsAsRead()}
+                hitSlop={8}
+              >
+                <Text style={styles.markAllText} maxFontSizeMultiplier={1.2}>
+                  Read All
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable style={styles.cartPillBtn} onPress={openCart} hitSlop={8}>
+              <Text style={styles.cartPillText} maxFontSizeMultiplier={1.2}>
+                🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       </View>
 
       {!notificationsAuthRequired ? (
-        <View style={styles.filterBar}>
+        <View style={styles.filterBarShell}>
+          <View style={[styles.filterBar, { maxWidth: layout.readingMaxWidth }]}>
           <Pressable
             style={[
               styles.filterChip,
@@ -150,6 +161,7 @@ export default function NotificationsScreen() {
               Unread ({unreadNotificationCount})
             </Text>
           </Pressable>
+          </View>
         </View>
       ) : null}
 
@@ -189,7 +201,17 @@ export default function NotificationsScreen() {
           data={visibleItems}
           keyExtractor={(item) => String(item.id)}
           contentContainerStyle={
-            visibleItems.length === 0 ? styles.emptyListContainer : styles.listContent
+            visibleItems.length === 0
+              ? styles.emptyListContainer
+              : [
+                  styles.listContent,
+                  {
+                    paddingHorizontal: layout.horizontalPadding,
+                    maxWidth: layout.readingMaxWidth,
+                    width: '100%',
+                    alignSelf: 'center',
+                  },
+                ]
           }
           refreshControl={
             <RefreshControl
@@ -255,34 +277,42 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 15,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   backText: {
     color: '#F97316',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
   },
   headerTitleWrap: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   title: {
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: '900',
     color: '#29202A',
+    flexShrink: 1,
   },
   unreadPill: {
     backgroundColor: '#FCE0ED',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 999,
   },
   unreadPillText: {
@@ -291,11 +321,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   headerRight: {
-    minWidth: 56,
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 8,
+    gap: 6,
   },
   cartPillBtn: {
     backgroundColor: '#FFF7ED',
@@ -312,10 +342,15 @@ const styles = StyleSheet.create({
   },
   markAllText: {
     color: '#F97316',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
+  filterBarShell: {
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+  },
   filterBar: {
+    width: '100%',
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: 16,

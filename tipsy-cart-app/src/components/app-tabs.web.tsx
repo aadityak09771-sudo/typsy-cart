@@ -50,11 +50,19 @@ export type TabButtonProps = Omit<TabTriggerSlotProps, 'ref'> & {
 
 export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
   return (
-    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
+    <Pressable
+      {...props}
+      style={({ pressed }) => [styles.tabTriggerBtn, pressed && styles.pressed]}
+    >
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>
-        <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
+        <ThemedText
+          type="small"
+          numberOfLines={1}
+          themeColor={isFocused ? 'text' : 'textSecondary'}
+          style={styles.tabBtnText}
+        >
           {children}
         </ThemedText>
       </ThemedView>
@@ -101,10 +109,18 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.7,
   },
+  tabTriggerBtn: {
+    flex: 1,
+    minWidth: 0,
+  },
   tabButtonView: {
     paddingVertical: Spacing.one,
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.two,
     borderRadius: Spacing.three,
+    alignItems: 'center',
+  },
+  tabBtnText: {
+    textAlign: 'center',
   },
   externalPressable: {
     flexDirection: 'row',

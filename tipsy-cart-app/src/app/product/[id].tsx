@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import { Image as ExpoImage } from 'expo-image';
 import {
   ActivityIndicator,
-  Image,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -12,7 +12,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +19,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { SimilarProductsSection } from '@/components/similar-products-section';
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { parseApiError } from '@/services/api';
 import {
   CatalogProduct,
@@ -35,7 +35,8 @@ import {
 
 export default function ProductDetailScreen() {
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
+  const layout = useResponsiveLayout();
+  const screenWidth = layout.width;
   const router = useRouter();
   const params = useLocalSearchParams<{
     id?: string;
@@ -239,7 +240,14 @@ export default function ProductDetailScreen() {
   const galleryScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(
     null
   );
-  const heroHeight = Math.min(340, Math.round(screenWidth * 0.82));
+  const contentContainerMaxWidth = Math.min(screenWidth, layout.catalogMaxWidth);
+  const isSplitDetail = layout.productDetailSplit;
+  const heroStageWidth = isSplitDetail
+    ? Math.floor((contentContainerMaxWidth - 40 - 20) * 0.46)
+    : screenWidth;
+  const heroHeight = isSplitDetail
+    ? Math.min(420, Math.max(280, Math.round(heroStageWidth * 0.92)))
+    : Math.min(340, Math.round(screenWidth * 0.82));
 
   const selectedVariantKey = `${product?.id ?? 0}:${selectedVariant?.id ?? 'none'}`;
   const [imageSelection, setImageSelection] = useState({
@@ -254,20 +262,44 @@ export default function ProductDetailScreen() {
   });
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
+  const prevVariantKeyRef = useRef(selectedVariantKey);
+  const activeImageIndexRef = useRef(activeImageIndex);
+
   useEffect(() => {
-    galleryScrollRef.current?.scrollTo({ x: 0, animated: false });
-  }, [selectedVariantKey]);
+    activeImageIndexRef.current = activeImageIndex;
+  }, [activeImageIndex]);
+
+  useEffect(() => {
+    if (prevVariantKeyRef.current !== selectedVariantKey) {
+      prevVariantKeyRef.current = selectedVariantKey;
+      galleryScrollRef.current?.scrollTo({ x: 0, animated: false });
+      return;
+    }
+    if (heroStageWidth > 0 && galleryImages.length > 1) {
+      const targetIndex = Math.max(
+        0,
+        Math.min(galleryImages.length - 1, activeImageIndexRef.current)
+      );
+      const frame = requestAnimationFrame(() => {
+        galleryScrollRef.current?.scrollTo({
+          x: targetIndex * heroStageWidth,
+          animated: false,
+        });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [selectedVariantKey, heroStageWidth, galleryImages.length]);
 
   const handleGalleryScrollEnd = (
     event: NativeSyntheticEvent<NativeScrollEvent>
   ) => {
-    if (screenWidth <= 0 || galleryImages.length <= 1) {
+    if (heroStageWidth <= 0 || galleryImages.length <= 1) {
       return;
     }
     const offsetX = event.nativeEvent.contentOffset.x;
     const nextIndex = Math.max(
       0,
-      Math.min(galleryImages.length - 1, Math.round(offsetX / screenWidth))
+      Math.min(galleryImages.length - 1, Math.round(offsetX / heroStageWidth))
     );
     setImageSelection({ key: selectedVariantKey, index: nextIndex });
   };
@@ -277,11 +309,13 @@ export default function ProductDetailScreen() {
       <View style={[styles.safeArea, { paddingTop: insets.top }]}>
         <StatusBar barStyle="dark-content" />
         <View style={styles.header}>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => router.back()}>
-            <Text style={styles.iconBtnText}>‹</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Product Details</Text>
-          <View style={styles.headerRightSpacer} />
+          <View style={[styles.headerInner, { maxWidth: layout.catalogMaxWidth }]}>
+            <TouchableOpacity style={styles.iconBtn} onPress={() => router.back()}>
+              <Text style={styles.iconBtnText}>‹</Text>
+            </TouchableOpacity>
+            <Text style={styles.headerTitle} numberOfLines={1}>Product Details</Text>
+            <View style={styles.headerRightSpacer} />
+          </View>
         </View>
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color="#0F2544" />
@@ -296,11 +330,13 @@ export default function ProductDetailScreen() {
       <View style={[styles.safeArea, { paddingTop: insets.top }]}>
         <StatusBar barStyle="dark-content" />
         <View style={styles.header}>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => router.back()}>
-            <Text style={styles.iconBtnText}>‹</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Product Details</Text>
-          <View style={styles.headerRightSpacer} />
+          <View style={[styles.headerInner, { maxWidth: layout.catalogMaxWidth }]}>
+            <TouchableOpacity style={styles.iconBtn} onPress={() => router.back()}>
+              <Text style={styles.iconBtnText}>‹</Text>
+            </TouchableOpacity>
+            <Text style={styles.headerTitle} numberOfLines={1}>Product Details</Text>
+            <View style={styles.headerRightSpacer} />
+          </View>
         </View>
         <View style={styles.centerBox}>
           <Text style={styles.stateEmoji}>📦</Text>
@@ -495,167 +531,196 @@ export default function ProductDetailScreen() {
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.iconBtn}
-          onPress={() => router.back()}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.iconBtnText}>‹</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {product.category || 'Product Details'}
-        </Text>
-        <TouchableOpacity
-          style={styles.cartHeaderBtn}
-          onPress={openCart}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.cartHeaderText}>
-            🛒 Cart{cartCount > 0 ? ` (${cartCount})` : ''}
+        <View style={[styles.headerInner, { maxWidth: layout.catalogMaxWidth }]}>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => router.back()}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.iconBtnText}>‹</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {product.category || 'Product Details'}
           </Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.cartHeaderBtn}
+            onPress={openCart}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.cartHeaderText} maxFontSizeMultiplier={1.25}>
+              🛒 Cart{cartCount > 0 ? ` (${cartCount})` : ''}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView
         ref={mainScrollRef}
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isSplitDetail && {
+            maxWidth: layout.catalogMaxWidth,
+            width: '100%',
+            alignSelf: 'center',
+            paddingHorizontal: 20,
+            paddingTop: 18,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
-        <View
-          style={[
-            styles.galleryCard,
-            { width: screenWidth, height: heroHeight },
-          ]}
-        >
-          {galleryImages.length > 1 ? (
-            <ScrollView
-              ref={galleryScrollRef}
-              horizontal
-              pagingEnabled
-              showsHorizontalScrollIndicator={false}
-              scrollEventThrottle={16}
-              onMomentumScrollEnd={handleGalleryScrollEnd}
-              style={{ width: screenWidth, height: heroHeight }}
+        <View style={isSplitDetail ? styles.splitLayoutRow : undefined}>
+          <View style={isSplitDetail ? { width: heroStageWidth } : undefined}>
+            <View
+              style={[
+                styles.galleryCard,
+                { width: heroStageWidth, height: heroHeight },
+                isSplitDetail && styles.galleryCardSplit,
+              ]}
             >
-              {galleryImages.map((uri, idx) => (
+              {galleryImages.length > 1 ? (
+                <ScrollView
+                  ref={galleryScrollRef}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  scrollEventThrottle={16}
+                  onMomentumScrollEnd={handleGalleryScrollEnd}
+                  style={{ width: heroStageWidth, height: heroHeight }}
+                >
+                  {galleryImages.map((uri, idx) => (
+                    <TouchableOpacity
+                      key={`${uri}-${idx}`}
+                      style={[
+                        styles.heroSlide,
+                        { width: heroStageWidth, height: heroHeight },
+                      ]}
+                      activeOpacity={0.95}
+                      onPress={() => setLightboxOpen(true)}
+                    >
+                      <ExpoImage
+                        source={{ uri }}
+                        style={styles.heroImage}
+                        contentFit="contain"
+                        cachePolicy="memory-disk"
+                        recyclingKey={uri}
+                      />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              ) : galleryImages.length === 1 ? (
                 <TouchableOpacity
-                  key={`${uri}-${idx}`}
-                  style={[
-                    styles.heroSlide,
-                    { width: screenWidth, height: heroHeight },
-                  ]}
+                  style={{ width: '100%', height: '100%' }}
                   activeOpacity={0.95}
                   onPress={() => setLightboxOpen(true)}
                 >
-                  <Image
-                    source={{ uri }}
+                  <ExpoImage
+                    source={{ uri: galleryImages[0] }}
                     style={styles.heroImage}
-                    resizeMode="contain"
+                    contentFit="contain"
+                    cachePolicy="memory-disk"
+                    recyclingKey={galleryImages[0]}
                   />
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
-          ) : galleryImages.length === 1 ? (
-            <TouchableOpacity
-              style={{ width: '100%', height: '100%' }}
-              activeOpacity={0.95}
-              onPress={() => setLightboxOpen(true)}
-            >
-              <Image
-                source={{ uri: galleryImages[0] }}
-                style={styles.heroImage}
-                resizeMode="contain"
-              />
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.heroPlaceholder}>
-              <Ionicons name="bag-handle-outline" size={52} color="#94A3B8" />
-            </View>
-          )}
+              ) : (
+                <View style={styles.heroPlaceholder}>
+                  <Ionicons name="bag-handle-outline" size={52} color="#94A3B8" />
+                </View>
+              )}
 
-          {showDiscount ? (
-            <View style={styles.discountFloatingBadge}>
-              <Text style={styles.discountFloatingText}>
-                {Math.round(activeDiscountPct)}% OFF
-              </Text>
-            </View>
-          ) : null}
+              {showDiscount ? (
+                <View style={styles.discountFloatingBadge}>
+                  <Text style={styles.discountFloatingText} maxFontSizeMultiplier={1.2}>
+                    {Math.round(activeDiscountPct)}% OFF
+                  </Text>
+                </View>
+              ) : null}
 
-          <TouchableOpacity
-            style={[
-              styles.wishlistFloatingBtn,
-              wishlisted && styles.wishlistFloatingBtnActive,
-            ]}
-            onPress={() => void toggleWishlist(product, selectedVariant)}
-            disabled={wishlistToggling}
-            activeOpacity={0.85}
-          >
-            <Text
-              style={[
-                styles.wishlistFloatingIcon,
-                wishlisted && styles.wishlistFloatingIconActive,
-              ]}
-            >
-              {wishlisted ? '♥' : '♡'}
-            </Text>
-          </TouchableOpacity>
-
-          {galleryImages.length > 1 ? (
-            <>
-              <View style={styles.heroDotsRow} pointerEvents="none">
-                {galleryImages.map((_, idx) => (
-                  <View
-                    key={idx}
-                    style={[
-                      styles.heroDot,
-                      idx === activeImageIndex && styles.heroDotActive,
-                    ]}
-                  />
-                ))}
-              </View>
-              <View style={styles.heroCounterPill} pointerEvents="none">
-                <Text style={styles.heroCounterText}>
-                  {activeImageIndex + 1}/{galleryImages.length}
-                </Text>
-              </View>
-            </>
-          ) : null}
-        </View>
-
-        {galleryImages.length > 1 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.thumbRow}
-          >
-            {galleryImages.map((uri, index) => {
-              const selected = index === activeImageIndex;
-              return (
-                <TouchableOpacity
-                  key={`${uri}-${index}`}
-                  style={[styles.thumbItem, selected && styles.thumbItemSelected]}
-                  onPress={() => {
-                    setImageSelection({ key: selectedVariantKey, index });
-                    galleryScrollRef.current?.scrollTo({
-                      x: index * screenWidth,
-                      animated: true,
-                    });
-                  }}
-                  activeOpacity={0.85}
+              <TouchableOpacity
+                style={[
+                  styles.wishlistFloatingBtn,
+                  wishlisted && styles.wishlistFloatingBtnActive,
+                ]}
+                onPress={() => void toggleWishlist(product, selectedVariant)}
+                disabled={wishlistToggling}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.wishlistFloatingIcon,
+                    wishlisted && styles.wishlistFloatingIconActive,
+                  ]}
                 >
-                  <Image
-                    source={{ uri }}
-                    style={styles.thumbImage}
-                    resizeMode="cover"
-                  />
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        ) : null}
+                  {wishlisted ? '♥' : '♡'}
+                </Text>
+              </TouchableOpacity>
 
-        <View style={styles.detailsBody}>
+              {galleryImages.length > 1 ? (
+                <>
+                  <View style={styles.heroDotsRow} pointerEvents="none">
+                    {galleryImages.map((_, idx) => (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.heroDot,
+                          idx === activeImageIndex && styles.heroDotActive,
+                        ]}
+                      />
+                    ))}
+                  </View>
+                  <View style={styles.heroCounterPill} pointerEvents="none">
+                    <Text style={styles.heroCounterText}>
+                      {activeImageIndex + 1}/{galleryImages.length}
+                    </Text>
+                  </View>
+                </>
+              ) : null}
+            </View>
+
+            {galleryImages.length > 1 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={[
+                  styles.thumbRow,
+                  isSplitDetail && styles.thumbRowSplit,
+                ]}
+              >
+                {galleryImages.map((uri, index) => {
+                  const selected = index === activeImageIndex;
+                  return (
+                    <TouchableOpacity
+                      key={`${uri}-${index}`}
+                      style={[styles.thumbItem, selected && styles.thumbItemSelected]}
+                      onPress={() => {
+                        setImageSelection({ key: selectedVariantKey, index });
+                        galleryScrollRef.current?.scrollTo({
+                          x: index * heroStageWidth,
+                          animated: true,
+                        });
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <ExpoImage
+                        source={{ uri }}
+                        style={styles.thumbImage}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        recyclingKey={uri}
+                      />
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+          </View>
+
+          <View
+            style={[
+              styles.detailsBody,
+              isSplitDetail && styles.detailsBodySplit,
+            ]}
+          >
           <View style={styles.metaTopRow}>
             {product.brand ? (
               <View style={styles.brandBadge}>
@@ -998,6 +1063,37 @@ export default function ProductDetailScreen() {
             </View>
           ) : null}
 
+          {!isSplitDetail ? (
+            <SimilarProductsSection
+              currentProduct={product}
+              items={similarLoadedProductId === product.id ? similarItems : []}
+              loading={similarLoading || similarLoadedProductId !== product.id}
+              error={similarLoadedProductId === product.id ? similarError : ''}
+              onRetry={() => void loadSimilarProducts(product.id, true)}
+              onOpenProduct={(item) =>
+                router.push({
+                  pathname: '/product/[id]',
+                  params: { id: String(item.id) },
+                })
+              }
+              onViewAllCategory={
+                product.category
+                  ? () =>
+                      router.push({
+                        pathname: '/(tabs)',
+                        params: {
+                          categorySlug: product.category_slug || '',
+                          categoryName: product.category,
+                        },
+                      })
+                  : undefined
+              }
+            />
+          ) : null}
+          </View>
+        </View>
+
+        {isSplitDetail ? (
           <SimilarProductsSection
             currentProduct={product}
             items={similarLoadedProductId === product.id ? similarItems : []}
@@ -1023,15 +1119,20 @@ export default function ProductDetailScreen() {
                 : undefined
             }
           />
-        </View>
+        ) : null}
       </ScrollView>
 
       <View
         style={[
           styles.bottomBar,
-          { paddingBottom: Math.max(insets.bottom, 12) },
+          {
+            paddingBottom: Math.max(insets.bottom, 12),
+            paddingLeft: Math.max(insets.left, 16),
+            paddingRight: Math.max(insets.right, 16),
+          },
         ]}
       >
+        <View style={[styles.bottomBarInner, { maxWidth: layout.catalogMaxWidth }]}>
         <View style={styles.bottomPriceCol}>
           <Text style={styles.bottomPriceLabel} numberOfLines={1}>
             {selectedVariant?.title ? selectedVariant.title : 'Price'}
@@ -1074,6 +1175,7 @@ export default function ProductDetailScreen() {
             </Text>
           </TouchableOpacity>
         )}
+        </View>
       </View>
 
       <Modal
@@ -1104,12 +1206,13 @@ export default function ProductDetailScreen() {
           </View>
 
           <View style={styles.lightboxStage}>
-            <Image
+            <ExpoImage
               source={{
                 uri: galleryImages[activeImageIndex] || galleryImages[0],
               }}
               style={styles.lightboxImage}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="memory-disk"
             />
           </View>
 
@@ -1129,7 +1232,7 @@ export default function ProductDetailScreen() {
                       : galleryImages.length - 1;
                   setImageSelection({ key: selectedVariantKey, index: prevIdx });
                   galleryScrollRef.current?.scrollTo({
-                    x: prevIdx * screenWidth,
+                    x: prevIdx * heroStageWidth,
                     animated: false,
                   });
                 }}
@@ -1146,7 +1249,7 @@ export default function ProductDetailScreen() {
                       : 0;
                   setImageSelection({ key: selectedVariantKey, index: nextIdx });
                   galleryScrollRef.current?.scrollTo({
-                    x: nextIdx * screenWidth,
+                    x: nextIdx * heroStageWidth,
                     animated: false,
                   });
                 }}
@@ -1168,15 +1271,50 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   header: {
-    height: 58,
+    minHeight: 58,
     paddingHorizontal: 14,
+    paddingVertical: 8,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#F1DDE6',
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  splitLayoutRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 20,
+  },
+  galleryCardSplit: {
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    overflow: 'hidden',
+  },
+  thumbRowSplit: {
+    borderRadius: 12,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  detailsBodySplit: {
+    flex: 1,
+    minWidth: 0,
+    padding: 0,
+  },
+  bottomBarInner: {
+    width: '100%',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
   },
   iconBtn: {
     width: 38,
@@ -1535,12 +1673,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
     borderTopColor: '#E5E7EB',
-    paddingHorizontal: 16,
     paddingVertical: 12,
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 14,
   },
   bottomPriceCol: {
     flex: 1,
@@ -1736,6 +1870,7 @@ const styles = StyleSheet.create({
   },
   quickActionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },

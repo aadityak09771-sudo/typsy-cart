@@ -5,15 +5,16 @@ import {
   Image,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { WishlistItemRecord } from '@/services/api';
 import {
   CatalogProduct,
@@ -84,6 +85,9 @@ function buildFallbackCatalogProduct(
 
 export default function WishlistScreen() {
   const router = useRouter();
+  const layout = useResponsiveLayout();
+  const cols = layout.productCols;
+  const cardWidth = layout.getGridCardWidth(cols);
   const {
     products,
     wishlist,
@@ -174,7 +178,10 @@ export default function WishlistScreen() {
     ].filter(Boolean);
 
     return (
-      <Pressable style={styles.card} onPress={() => openProduct(item)}>
+      <Pressable
+        style={[styles.card, { width: cardWidth }]}
+        onPress={() => openProduct(item)}
+      >
         <View style={styles.imageBox}>
           {imageUri ? (
             <Image
@@ -257,31 +264,34 @@ export default function WishlistScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()}>
-          <Text style={styles.backBtnText}>‹</Text>
-        </Pressable>
+        <View style={[styles.headerInner, { maxWidth: layout.catalogMaxWidth }]}>
+          <Pressable style={styles.backBtn} onPress={() => router.back()}>
+            <Text style={styles.backBtnText}>‹</Text>
+          </Pressable>
 
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>My Saved Wishlist</Text>
-          <Text style={styles.headerSubtitle}>
-            {wishlistAuthRequired
-              ? 'Synced across Tipsy Cart website & app'
-              : `${wishlistCount} ${wishlistCount === 1 ? 'item' : 'items'} saved`}
-          </Text>
+          <View style={styles.headerCenter}>
+            <Text style={styles.headerTitle} numberOfLines={1}>My Saved Wishlist</Text>
+            <Text style={styles.headerSubtitle} numberOfLines={1}>
+              {wishlistAuthRequired
+                ? 'Synced across Tipsy Cart website & app'
+                : `${wishlistCount} ${wishlistCount === 1 ? 'item' : 'items'} saved`}
+            </Text>
+          </View>
+
+          <Pressable
+            style={styles.cartPill}
+            onPress={openCart}
+            hitSlop={8}
+          >
+            <Text style={styles.cartPillText} maxFontSizeMultiplier={1.25}>
+              🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+            </Text>
+          </Pressable>
         </View>
-
-        <Pressable
-          style={styles.cartPill}
-          onPress={openCart}
-        >
-          <Text style={styles.cartPillText}>
-            🛒 {cartCount > 0 ? `(${cartCount})` : ''}
-          </Text>
-        </Pressable>
       </View>
 
       {wishlistLoading && wishlist.length === 0 && !wishlistAuthRequired ? (
@@ -291,7 +301,7 @@ export default function WishlistScreen() {
         </View>
       ) : wishlistAuthRequired ? (
         <View style={styles.centerBox}>
-          <View style={styles.stateCard}>
+          <View style={[styles.stateCard, { maxWidth: layout.authMaxWidth }]}>
             <Text style={styles.emptyHeart}>♡</Text>
             <Text style={styles.stateTitle}>Login to view your Wishlist</Text>
             <Text style={styles.stateBody}>
@@ -313,7 +323,7 @@ export default function WishlistScreen() {
         </View>
       ) : wishlistError && wishlist.length === 0 ? (
         <View style={styles.centerBox}>
-          <View style={styles.stateCard}>
+          <View style={[styles.stateCard, { maxWidth: layout.authMaxWidth }]}>
             <Text style={styles.emptyHeart}>⚠️</Text>
             <Text style={styles.stateTitle}>Could not load wishlist</Text>
             <Text style={styles.stateBody}>{wishlistError}</Text>
@@ -327,7 +337,7 @@ export default function WishlistScreen() {
         </View>
       ) : wishlist.length === 0 ? (
         <View style={styles.centerBox}>
-          <View style={styles.stateCard}>
+          <View style={[styles.stateCard, { maxWidth: layout.authMaxWidth }]}>
             <Text style={styles.emptyHeart}>♡</Text>
             <Text style={styles.stateTitle}>Your wishlist is empty</Text>
             <Text style={styles.stateBody}>
@@ -343,12 +353,23 @@ export default function WishlistScreen() {
         </View>
       ) : (
         <FlatList
+          key={`wishlist-grid-${cols}`}
           data={wishlist}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderItem}
-          numColumns={2}
-          columnWrapperStyle={styles.gridRow}
-          contentContainerStyle={styles.gridContent}
+          numColumns={cols}
+          columnWrapperStyle={
+            cols > 1 ? [styles.gridRow, { gap: layout.gridGap }] : undefined
+          }
+          contentContainerStyle={[
+            styles.gridContent,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              maxWidth: layout.catalogMaxWidth,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -370,14 +391,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 12,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#F1DDE6',
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
   },
   backBtn: {
@@ -428,11 +453,10 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
   gridRow: {
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: 10,
   },
   card: {
-    width: '48.5%',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#F1DDE6',

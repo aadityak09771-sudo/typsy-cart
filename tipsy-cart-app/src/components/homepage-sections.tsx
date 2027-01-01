@@ -12,10 +12,13 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 
+import {
+  computeGridCardWidth,
+  useResponsiveLayout,
+} from '@/hooks/use-responsive-layout';
 import {
   CatalogProduct,
   Category,
@@ -256,14 +259,46 @@ export const HomepageSections = React.memo(function HomepageSections({
   cartLoaded = true,
   userName,
 }: HomepageSectionsProps) {
-  const { width: screenWidth } = useWindowDimensions();
+  const layout = useResponsiveLayout();
+  const [measuredWidth, setMeasuredWidth] = useState(0);
+  const fallbackInnerWidth = Math.max(
+    220,
+    Math.min(layout.width, layout.catalogMaxWidth) - layout.horizontalPadding * 2
+  );
+  const containerWidth = measuredWidth > 0 ? measuredWidth : fallbackInnerWidth;
+  const promoCols = layout.getPromoCols(
+    (homepage?.promo_banner_cards ?? []).length,
+    containerWidth
+  );
+  const promoCardWidth = computeGridCardWidth(
+    containerWidth,
+    promoCols,
+    layout.gridGap
+  );
+  const topCatCols =
+    containerWidth < 270
+      ? 1
+      : layout.topCategoryCols;
+  const topCatCardWidth = computeGridCardWidth(
+    containerWidth,
+    topCatCols,
+    layout.gridGap
+  );
+  const skeletonCatWidth = computeGridCardWidth(
+    containerWidth,
+    topCatCols,
+    layout.gridGap
+  );
+  const shopCatCardWidth = layout.isSmallPhone ? 74 : layout.isTablet ? 98 : 82;
+  const dealCardWidth = layout.carouselCardWidth;
+  const dealCardStep = dealCardWidth + layout.gridGap;
   const [snowAnim] = useState(() => new Animated.Value(0));
   const dealsScrollRef = useRef<FlatList<HomepageDealProduct> | null>(null);
   const dealsOffsetRef = useRef(0);
   const dealsPausedRef = useRef(false);
   const dealsResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dealsContentWidthRef = useRef(0);
-  const dealsViewportWidthRef = useRef(screenWidth);
+  const dealsViewportWidthRef = useRef(containerWidth);
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -297,8 +332,6 @@ export const HomepageSections = React.memo(function HomepageSections({
       ? dealsMeta.items
       : [];
   const dealsList = Array.isArray(dealItems) ? dealItems.slice(0, 10) : [];
-  const dealCardWidth = Math.max(142, Math.min(162, Math.round(screenWidth * 0.4)));
-  const dealCardStep = dealCardWidth + 10;
 
   useEffect(() => {
     if (dealsList.length <= 1) {
@@ -349,11 +382,22 @@ export const HomepageSections = React.memo(function HomepageSections({
 
   if (homepageLoading && !homepage) {
     return (
-      <View style={styles.container}>
+      <View
+        style={styles.container}
+        onLayout={(e) => {
+          const w = Math.floor(e.nativeEvent.layout.width);
+          if (w > 0 && Math.abs(w - measuredWidth) >= 1) {
+            setMeasuredWidth(w);
+          }
+        }}
+      >
         <View style={styles.skeletonWelcome} />
-        <View style={styles.skeletonCatGrid}>
+        <View style={[styles.skeletonCatGrid, { gap: layout.gridGap }]}>
           {[0, 1, 2, 3].map((idx) => (
-            <View key={idx} style={styles.skeletonCatBox} />
+            <View
+              key={idx}
+              style={[styles.skeletonCatBox, { width: skeletonCatWidth }]}
+            />
           ))}
         </View>
       </View>
@@ -505,25 +549,35 @@ export const HomepageSections = React.memo(function HomepageSections({
       if (!welcomeCfg.visible) return null;
       const firstName =
         userName?.trim().split(/\s+/)[0] || 'Shopper';
-      const isCompactScreen = screenWidth < 360;
-      const naturalImageHeight = Math.round(screenWidth * 0.5);
+      const isCompactScreen = layout.isSmallPhone;
+      const naturalImageHeight = layout.welcomeHeightCap;
       const theme = ACTIVE_FESTIVE_THEME;
+      const cardBleedWidth = layout.isTablet
+        ? containerWidth
+        : containerWidth + layout.horizontalPadding * 2;
 
       return (
         <View
           key="welcome"
           style={[
             styles.welcomeCard,
-            { width: screenWidth, minHeight: naturalImageHeight },
+            {
+              width: cardBleedWidth,
+              minHeight: naturalImageHeight,
+              marginHorizontal: layout.isTablet ? 0 : -layout.horizontalPadding,
+              paddingHorizontal: layout.isTablet ? 22 : layout.horizontalPadding,
+              borderRadius: layout.isTablet ? 20 : 0,
+              alignSelf: layout.isTablet ? 'center' : 'stretch',
+            },
           ]}
         >
           <Image
             source={theme.backgroundSource}
             style={[
               styles.welcomeBgImage,
-              { width: screenWidth, height: naturalImageHeight },
+              { width: cardBleedWidth, height: naturalImageHeight },
             ]}
-            resizeMode="contain"
+            resizeMode={layout.isTablet ? 'cover' : 'contain'}
           />
           <View
             style={[styles.welcomeScrim, { backgroundColor: theme.scrimColor }]}
@@ -592,15 +646,17 @@ export const HomepageSections = React.memo(function HomepageSections({
             <View
               style={[
                 styles.welcomeContentArea,
-                { maxWidth: isCompactScreen ? '72%' : '62%' },
+                { maxWidth: layout.isTablet ? '58%' : isCompactScreen ? '72%' : '62%' },
               ]}
             >
               <Text
                 style={[
                   styles.welcomeMainHeading,
                   isCompactScreen && styles.welcomeMainHeadingCompact,
+                  layout.isTablet && { fontSize: 22, lineHeight: 27 },
                 ]}
-                numberOfLines={1}
+                numberOfLines={2}
+                maxFontSizeMultiplier={1.25}
               >
                 Welcome Back, {firstName}!
               </Text>
@@ -611,6 +667,7 @@ export const HomepageSections = React.memo(function HomepageSections({
                   isCompactScreen && styles.welcomeSubHeadingGreenCompact,
                 ]}
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
               >
                 Your Favourite Shopping Destination
               </Text>
@@ -621,6 +678,7 @@ export const HomepageSections = React.memo(function HomepageSections({
                   isCompactScreen && styles.welcomeTaglineCompact,
                 ]}
                 numberOfLines={2}
+                maxFontSizeMultiplier={1.25}
               >
                 Explore groceries, fresh fruits, beauty essentials and amazing deals — all in one place!
               </Text>
@@ -657,9 +715,9 @@ export const HomepageSections = React.memo(function HomepageSections({
     if (key === 'shop_by_category') {
       if (categories.length === 0) {
         return categoriesLoading ? (
-          <View key="shop_by_category" style={styles.skeletonCatGrid}>
+          <View key="shop_by_category" style={[styles.skeletonCatGrid, { gap: layout.gridGap }]}>
             {[0, 1, 2, 3].map((idx) => (
-              <View key={idx} style={styles.skeletonCatBox} />
+              <View key={idx} style={[styles.skeletonCatBox, { width: skeletonCatWidth }]} />
             ))}
           </View>
         ) : null;
@@ -669,14 +727,22 @@ export const HomepageSections = React.memo(function HomepageSections({
           <View style={styles.sectionHeaderRow}>
             <View style={styles.sectionTitleWrap}>
               <Ionicons name="grid" size={15} color="#0F2544" />
-              <Text style={styles.sectionTitle}>Shop by Category</Text>
+              <Text
+                style={styles.sectionTitle}
+                numberOfLines={2}
+                maxFontSizeMultiplier={1.25}
+              >
+                Shop by Category
+              </Text>
             </View>
             <Pressable
               style={styles.viewAllBtn}
               onPress={onViewAllCategories}
               hitSlop={6}
             >
-              <Text style={styles.viewAllText}>View All</Text>
+              <Text style={styles.viewAllText} maxFontSizeMultiplier={1.2}>
+                View All
+              </Text>
               <Ionicons name="chevron-forward" size={14} color="#F97316" />
             </Pressable>
           </View>
@@ -684,7 +750,11 @@ export const HomepageSections = React.memo(function HomepageSections({
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.shopCatScroll}
+            style={{ marginHorizontal: -layout.horizontalPadding }}
+            contentContainerStyle={[
+              styles.shopCatScroll,
+              { paddingHorizontal: layout.horizontalPadding },
+            ]}
           >
             {categories.map((cat) => {
               const isSelected =
@@ -696,6 +766,7 @@ export const HomepageSections = React.memo(function HomepageSections({
                   key={cat.id}
                   style={[
                     styles.shopCatCard,
+                    { width: shopCatCardWidth },
                     isSelected && styles.shopCatCardSelected,
                   ]}
                   onPress={() => onSelectCategory(cat.slug)}
@@ -736,7 +807,11 @@ export const HomepageSections = React.memo(function HomepageSections({
           <View style={styles.sectionHeaderRow}>
             <View style={styles.sectionTitleWrap}>
               <Ionicons name="flash" size={15} color="#F97316" />
-              <Text style={styles.sectionTitle}>
+              <Text
+                style={styles.sectionTitle}
+                numberOfLines={2}
+                maxFontSizeMultiplier={1.25}
+              >
                 {dealsMeta?.title || "Today's Deals"}
               </Text>
             </View>
@@ -753,7 +828,11 @@ export const HomepageSections = React.memo(function HomepageSections({
             keyExtractor={(deal) => String(deal.id)}
             renderItem={({ item: deal }) => renderHorizontalProductCard(deal)}
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.dealsScrollContent}
+            style={{ marginHorizontal: -layout.horizontalPadding }}
+            contentContainerStyle={[
+              styles.dealsScrollContent,
+              { paddingHorizontal: layout.horizontalPadding, gap: layout.gridGap },
+            ]}
             initialNumToRender={4}
             maxToRenderPerBatch={4}
             windowSize={3}
@@ -783,11 +862,17 @@ export const HomepageSections = React.memo(function HomepageSections({
           <View style={styles.sectionHeaderRow}>
             <View style={styles.sectionTitleWrap}>
               <Ionicons name="sparkles" size={15} color="#F97316" />
-              <Text style={styles.sectionTitle}>Featured Highlights</Text>
+              <Text
+                style={styles.sectionTitle}
+                numberOfLines={2}
+                maxFontSizeMultiplier={1.25}
+              >
+                Featured Highlights
+              </Text>
             </View>
           </View>
 
-          <View style={styles.promoGrid}>
+          <View style={[styles.promoGrid, { gap: layout.gridGap }]}>
             {promoBannerCards.map((card) => {
               const cardImg = optimizeThumbnailUrl(card.image_url, 480);
               const isCool = card.theme === 'sky' || card.theme === 'mint';
@@ -796,23 +881,36 @@ export const HomepageSections = React.memo(function HomepageSections({
                   key={card.id}
                   style={[
                     styles.spotlightCard,
+                    { width: promoCardWidth },
                     isCool ? styles.spotlightCool : styles.spotlightWarm,
                   ]}
                   onPress={() => onNavigateTarget(card.target_url)}
                 >
                   {card.badge_text ? (
                     <View style={styles.spotlightBadge}>
-                      <Text style={styles.spotlightBadgeText} numberOfLines={1}>
+                      <Text
+                        style={styles.spotlightBadgeText}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={1.2}
+                      >
                         {card.badge_text}
                       </Text>
                     </View>
                   ) : null}
 
-                  <Text style={styles.spotlightTitle} numberOfLines={2}>
+                  <Text
+                    style={styles.spotlightTitle}
+                    numberOfLines={2}
+                    maxFontSizeMultiplier={1.25}
+                  >
                     {card.title}
                   </Text>
                   {card.subtitle ? (
-                    <Text style={styles.spotlightSubtitle} numberOfLines={3}>
+                    <Text
+                      style={styles.spotlightSubtitle}
+                      numberOfLines={3}
+                      maxFontSizeMultiplier={1.2}
+                    >
                       {card.subtitle}
                     </Text>
                   ) : null}
@@ -833,7 +931,11 @@ export const HomepageSections = React.memo(function HomepageSections({
                   </View>
 
                   <View style={styles.spotlightCtaFull}>
-                    <Text style={styles.spotlightCtaText} numberOfLines={1}>
+                    <Text
+                      style={styles.spotlightCtaText}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.2}
+                    >
                       {card.button_text || 'Explore'}
                     </Text>
                     <Ionicons name="arrow-forward" size={12} color="#FFFFFF" />
@@ -857,26 +959,34 @@ export const HomepageSections = React.memo(function HomepageSections({
           <View style={styles.sectionHeaderRow}>
             <View style={styles.sectionTitleWrap}>
               <Ionicons name="compass-outline" size={16} color="#0F2544" />
-              <Text style={styles.sectionTitle}>Explore Our Top Categories</Text>
+              <Text
+                style={styles.sectionTitle}
+                numberOfLines={2}
+                maxFontSizeMultiplier={1.25}
+              >
+                Explore Our Top Categories
+              </Text>
             </View>
             <Pressable
               style={styles.viewAllBtn}
               onPress={onViewAllCategories}
               hitSlop={6}
             >
-              <Text style={styles.viewAllText}>See All</Text>
+              <Text style={styles.viewAllText} maxFontSizeMultiplier={1.2}>
+                See All
+              </Text>
               <Ionicons name="chevron-forward" size={14} color="#F97316" />
             </Pressable>
           </View>
 
-          <View style={styles.categoryGrid}>
+          <View style={[styles.categoryGrid, { gap: layout.gridGap }]}>
             {exploreTopCategories.map((cat) => {
               const iconName = getCategoryVectorIcon(cat.slug || cat.name);
               const catImg = optimizeThumbnailUrl(cat.image_url, 240);
               return (
                 <Pressable
                   key={`top-${cat.id}`}
-                  style={styles.catCard}
+                  style={[styles.catCard, { width: topCatCardWidth }]}
                   onPress={() => onSelectCategory(cat.slug)}
                 >
                   <View style={styles.catImageBox}>
@@ -898,11 +1008,19 @@ export const HomepageSections = React.memo(function HomepageSections({
                     )}
                   </View>
                   <View style={styles.catTextCol}>
-                    <Text style={styles.catCardTitle} numberOfLines={2}>
+                    <Text
+                      style={styles.catCardTitle}
+                      numberOfLines={2}
+                      maxFontSizeMultiplier={1.2}
+                    >
                       {cat.name}
                     </Text>
                     {cat.subcategories.length > 0 ? (
-                      <Text style={styles.catSubCount}>
+                      <Text
+                        style={styles.catSubCount}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={1.2}
+                      >
                         {cat.subcategories.length} types
                       </Text>
                     ) : null}
@@ -931,14 +1049,22 @@ export const HomepageSections = React.memo(function HomepageSections({
                     size={16}
                     color="#F97316"
                   />
-                  <Text style={styles.sectionTitle}>{tab.name}</Text>
+                  <Text
+                    style={styles.sectionTitle}
+                    numberOfLines={2}
+                    maxFontSizeMultiplier={1.25}
+                  >
+                    {tab.name}
+                  </Text>
                 </View>
                 <Pressable
                   style={styles.viewAllBtn}
                   onPress={() => onSelectCategory(tab.slug)}
                   hitSlop={6}
                 >
-                  <Text style={styles.viewAllText}>See All</Text>
+                  <Text style={styles.viewAllText} maxFontSizeMultiplier={1.2}>
+                    See All
+                  </Text>
                   <Ionicons name="chevron-forward" size={14} color="#F97316" />
                 </Pressable>
               </View>
@@ -949,7 +1075,11 @@ export const HomepageSections = React.memo(function HomepageSections({
                 keyExtractor={(deal) => String(deal.id)}
                 renderItem={({ item: deal }) => renderHorizontalProductCard(deal)}
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.dealsScrollContent}
+                style={{ marginHorizontal: -layout.horizontalPadding }}
+                contentContainerStyle={[
+                  styles.dealsScrollContent,
+                  { paddingHorizontal: layout.horizontalPadding, gap: layout.gridGap },
+                ]}
                 initialNumToRender={4}
                 maxToRenderPerBatch={4}
                 windowSize={3}
@@ -965,7 +1095,15 @@ export const HomepageSections = React.memo(function HomepageSections({
   };
 
   return (
-    <View style={styles.container}>
+    <View
+      style={styles.container}
+      onLayout={(e) => {
+        const w = Math.floor(e.nativeEvent.layout.width);
+        if (w > 0 && Math.abs(w - measuredWidth) >= 1) {
+          setMeasuredWidth(w);
+        }
+      }}
+    >
       {homepageError && !homepage ? (
         <View style={styles.errorCard}>
           <Text style={styles.errorText}>{homepageError}</Text>
@@ -990,20 +1128,17 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   skeletonWelcome: {
-    marginHorizontal: 14,
     height: 104,
     borderRadius: 16,
     backgroundColor: '#E2E8F0',
   },
   skeletonCatGrid: {
-    paddingHorizontal: 14,
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: 10,
   },
   skeletonCatBox: {
-    width: '48.5%',
     height: 68,
     borderRadius: 14,
     backgroundColor: '#E2E8F0',
@@ -1141,7 +1276,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   errorCard: {
-    marginHorizontal: 14,
     backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECACA',
@@ -1173,18 +1307,20 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   sectionHeaderRow: {
-    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   sectionTitleWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flex: 1,
+    minWidth: 0,
   },
   sectionTitle: {
+    flexShrink: 1,
     fontSize: 15.5,
     fontWeight: '900',
     color: '#0F2544',
@@ -1194,6 +1330,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
+    flexShrink: 0,
   },
   viewAllText: {
     fontSize: 12.5,
@@ -1235,14 +1372,13 @@ const styles = StyleSheet.create({
     lineHeight: 13,
   },
   promoGrid: {
-    paddingHorizontal: 14,
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+    alignItems: 'stretch',
     gap: 10,
   },
   spotlightCard: {
-    width: '48.5%',
     minHeight: 205,
     borderRadius: 16,
     padding: 12,
@@ -1298,11 +1434,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     width: '100%',
+    minHeight: 34,
   },
   spotlightCtaText: {
     fontSize: 11,
     fontWeight: '800',
     color: '#FFFFFF',
+    flexShrink: 1,
   },
   spotlightImage: {
     width: 68,
@@ -1310,14 +1448,13 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   categoryGrid: {
-    paddingHorizontal: 14,
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+    alignItems: 'stretch',
     gap: 10,
   },
   catCard: {
-    width: '48.5%',
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     borderWidth: 1,

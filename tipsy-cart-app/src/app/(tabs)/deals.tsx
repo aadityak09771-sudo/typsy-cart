@@ -13,7 +13,6 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +21,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { ProductCardGallery } from '@/components/product-card-gallery';
 import { StoreHeader } from '@/components/store-header';
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import {
   CatalogProduct,
   fetchSearchSuggestions,
@@ -108,8 +108,11 @@ const DealsFlashCountdownPill = React.memo(function DealsFlashCountdownPill({
 
 export default function DealsScreen() {
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
-  const galleryCardWidth = Math.max(120, Math.floor((screenWidth - 28 - 10) / 2 - 20));
+  const layout = useResponsiveLayout();
+  const cols = layout.productCols;
+  const cardWidth = layout.getGridCardWidth(cols);
+  const galleryCardWidth = Math.max(100, cardWidth - 22);
+  const galleryHeight = layout.productGalleryHeight;
   const router = useRouter();
   const {
     homepage,
@@ -258,13 +261,13 @@ export default function DealsScreen() {
 
     return (
       <Pressable
-        style={styles.productCard}
+        style={[styles.productCard, { width: cardWidth }]}
         onPress={openDetail}
       >
-        <View style={styles.productImgWrap}>
+        <View style={[styles.productImgWrap, { height: galleryHeight }]}>
           <ProductCardGallery
             images={galleryImages}
-            height={108}
+            height={galleryHeight}
             width={galleryCardWidth}
             fallbackIconSize={28}
             onPress={openDetail}
@@ -402,12 +405,23 @@ export default function DealsScreen() {
       />
 
       <FlatList
+        key={`deals-grid-${cols}`}
         data={discountedProducts}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderDealGridProduct}
-        numColumns={2}
-        columnWrapperStyle={styles.gridRow}
-        contentContainerStyle={styles.listContent}
+        numColumns={cols}
+        columnWrapperStyle={
+          cols > 1 ? [styles.gridRow, { gap: layout.gridGap }] : undefined
+        }
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            maxWidth: layout.catalogMaxWidth,
+            width: '100%',
+            alignSelf: 'center',
+          },
+        ]}
         showsVerticalScrollIndicator={false}
         initialNumToRender={8}
         maxToRenderPerBatch={8}
@@ -489,6 +503,7 @@ export default function DealsScreen() {
                         key={offer.id}
                         style={[
                           styles.dayCard,
+                          { width: layout.dayCardWidth },
                           offer.is_today && styles.dayCardToday,
                         ]}
                         onPress={() => handleNavigateTarget(offer.target_url)}
@@ -541,7 +556,7 @@ export default function DealsScreen() {
                     return (
                       <Pressable
                         key={deal.id}
-                        style={styles.flashCard}
+                        style={[styles.flashCard, { width: layout.carouselCardWidth }]}
                         onPress={() =>
                           router.push({
                             pathname: '/product/[id]',
@@ -769,6 +784,7 @@ const styles = StyleSheet.create({
   },
   dealsRowHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
@@ -863,11 +879,10 @@ const styles = StyleSheet.create({
     color: '#0F2544',
   },
   gridRow: {
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: 10,
   },
   productCard: {
-    width: '48.5%',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     padding: 11,

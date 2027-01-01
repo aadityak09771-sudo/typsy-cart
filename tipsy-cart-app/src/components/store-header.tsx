@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import {
   formatINR,
   optimizeThumbnailUrl,
@@ -106,12 +107,25 @@ export const StoreHeader = React.memo(function StoreHeader({
   onPressLogo,
 }: StoreHeaderProps) {
   const router = useRouter();
+  const layout = useResponsiveLayout();
+  const [measuredHeaderWidth, setMeasuredHeaderWidth] = useState(0);
   const {
     unreadNotificationCount,
     wishlistCount,
     selectedLocation,
     openLocationPicker,
   } = useStore();
+
+  const effectiveHeaderWidth =
+    measuredHeaderWidth > 0
+      ? measuredHeaderWidth
+      : Math.max(
+          220,
+          Math.min(layout.width, layout.catalogMaxWidth) -
+            layout.horizontalPadding * 2
+        );
+  const isStackedTopBar = effectiveHeaderWidth < 290;
+  const isCompactHeader = effectiveHeaderWidth < 360;
 
   const trimmedQuery = searchValue.trim();
   const didYouMean =
@@ -127,237 +141,338 @@ export const StoreHeader = React.memo(function StoreHeader({
       Boolean(suggestions?.helpful_suggestions?.length));
 
   return (
-    <View style={styles.headerShell}>
-      <View style={styles.topRow}>
-        <Pressable
-          style={styles.logoWrap}
-          onPress={onPressLogo ?? (() => router.push('/(tabs)'))}
-          hitSlop={6}
-          accessibilityLabel="Tipsy Cart Home"
+    <View
+      style={[
+        styles.headerShell,
+        {
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.isSmallPhone ? 6 : 8,
+          paddingBottom: layout.isSmallPhone ? 8 : 10,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.headerInner,
+          layout.catalogMaxWidth < layout.width && {
+            maxWidth: layout.catalogMaxWidth,
+            alignSelf: 'center',
+          },
+        ]}
+        onLayout={(e) => {
+          const w = Math.floor(e.nativeEvent.layout.width);
+          if (w > 0 && Math.abs(w - measuredHeaderWidth) >= 1) {
+            setMeasuredHeaderWidth(w);
+          }
+        }}
+      >
+        <View
+          style={[
+            styles.topRow,
+            isCompactHeader && { gap: 6 },
+            isStackedTopBar && styles.topRowStacked,
+          ]}
         >
-          <Image
-            source={require('@/assets/images/tipsycart-logo.png')}
-            style={styles.logoImg}
-            resizeMode="contain"
-          />
-          <Text style={styles.brandText}>
-            <Text style={styles.brandNavy}>Tipsy </Text>
-            <Text style={styles.brandOrange}>Cart</Text>
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.locationPill}
-          onPress={() => openLocationPicker({ returnToCheckout: false })}
-          accessibilityLabel="Select delivery location"
-        >
-          <Ionicons name="location-sharp" size={14} color="#F97316" />
-          <View style={styles.locTextWrap}>
-            <Text style={styles.locSmall}>Deliver to</Text>
-            <Text style={styles.locValue} numberOfLines={1}>
-              {selectedLocation?.display || 'Kanpur, UP'}
-              {typeof selectedLocation?.distance_km === 'number'
-                ? ` • ${selectedLocation.distance_km} km`
-                : ''}
-            </Text>
-          </View>
-          <Ionicons name="chevron-down" size={13} color="#0F2544" />
-        </Pressable>
-
-        <View style={styles.actionsWrap}>
           <Pressable
-            style={[
-              styles.notifBtn,
-              unreadNotificationCount > 0 && styles.notifBtnUnread,
-            ]}
-            onPress={() => router.push('/notifications')}
+            style={styles.logoWrap}
+            onPress={onPressLogo ?? (() => router.push('/(tabs)'))}
             hitSlop={6}
-            accessibilityLabel="Notifications"
+            accessibilityLabel="Tipsy Cart Home"
           >
-            <Ionicons
-              name={
-                unreadNotificationCount > 0
-                  ? 'notifications'
-                  : 'notifications-outline'
-              }
-              size={18}
-              color="#0F2544"
+            <Image
+              source={require('@/assets/images/tipsycart-logo.png')}
+              style={[
+                styles.logoImg,
+                isCompactHeader && { width: 26, height: 26 },
+              ]}
+              resizeMode="contain"
             />
-            {unreadNotificationCount > 0 ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>
-                  {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-
-          <Pressable
-            style={styles.notifBtn}
-            onPress={() => router.push('/wishlist')}
-            hitSlop={6}
-            accessibilityLabel="Wishlist"
-          >
-            <Ionicons
-              name={wishlistCount > 0 ? 'heart' : 'heart-outline'}
-              size={18}
-              color={wishlistCount > 0 ? '#EF4444' : '#0F2544'}
-            />
-            {wishlistCount > 0 ? (
-              <View style={[styles.badge, styles.wishlistBadge]}>
-                <Text style={styles.badgeText}>
-                  {wishlistCount > 99 ? '99+' : wishlistCount}
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.searchBarRow}>
-        <Ionicons name="search" size={17} color="#0F2544" style={styles.searchIcon} />
-        <RotatingSearchInput
-          searchValue={searchValue}
-          searchPlaceholder={searchPlaceholder}
-          onChangeSearch={onChangeSearch}
-          onSubmitSearch={onSubmitSearch}
-        />
-        {searchValue.length > 0 ? (
-          <Pressable
-            style={styles.clearBtn}
-            onPress={() => onChangeSearch('')}
-            hitSlop={8}
-            accessibilityLabel="Clear search"
-          >
-            <Ionicons name="close-circle" size={18} color="#94A3B8" />
-          </Pressable>
-        ) : null}
-      </View>
-
-      {hasSuggestions ? (
-        <View style={styles.dropdownBox}>
-          {suggestionsLoading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator size="small" color="#F97316" />
-              <Text style={styles.metaText}>Searching products...</Text>
-            </View>
-          ) : null}
-
-          {suggestionsError ? (
-            <Text style={styles.errorText}>{suggestionsError}</Text>
-          ) : null}
-
-          {didYouMean ? (
-            <Pressable
-              style={styles.didYouMeanPill}
-              onPress={() => onChangeSearch(didYouMean)}
+            <Text
+              style={[
+                styles.brandText,
+                isCompactHeader && { fontSize: 14 },
+              ]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.2}
             >
-              <Ionicons name="sparkles-outline" size={14} color="#C2410C" />
-              <Text style={styles.didYouMeanText}>
-                Did you mean: <Text style={styles.bold}>{didYouMean}</Text>?
-              </Text>
+              <Text style={styles.brandNavy}>Tipsy </Text>
+              <Text style={styles.brandOrange}>Cart</Text>
+            </Text>
+          </Pressable>
+
+          {!isStackedTopBar ? (
+            <Pressable
+              style={[
+                styles.locationPill,
+                isCompactHeader && { paddingHorizontal: 8, paddingVertical: 4 },
+                layout.isTablet && { maxWidth: 440 },
+              ]}
+              onPress={() => openLocationPicker({ returnToCheckout: false })}
+              accessibilityLabel="Select delivery location"
+            >
+              <Ionicons name="location-sharp" size={14} color="#F97316" />
+              <View style={styles.locTextWrap}>
+                <Text style={styles.locSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+                  Deliver to
+                </Text>
+                <Text
+                  style={[
+                    styles.locValue,
+                    isCompactHeader && { fontSize: 11 },
+                  ]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.2}
+                >
+                  {selectedLocation?.display || 'Kanpur, UP'}
+                  {typeof selectedLocation?.distance_km === 'number'
+                    ? ` • ${selectedLocation.distance_km} km`
+                    : ''}
+                </Text>
+              </View>
+              <Ionicons name="chevron-down" size={13} color="#0F2544" />
             </Pressable>
           ) : null}
 
-          {suggestions?.categories?.length ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipScroll}
+          <View style={[styles.actionsWrap, isCompactHeader && { gap: 6 }]}>
+            <Pressable
+              style={[
+                styles.notifBtn,
+                isCompactHeader && styles.notifBtnCompact,
+                unreadNotificationCount > 0 && styles.notifBtnUnread,
+              ]}
+              onPress={() => router.push('/notifications')}
+              hitSlop={6}
+              accessibilityLabel="Notifications"
             >
-              {suggestions.categories.map((cat, idx) => (
-                <Pressable
-                  key={`${cat.name}-${idx}`}
-                  style={styles.catChip}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    if (onSelectCategory) {
-                      onSelectCategory(cat.name);
-                    } else {
-                      router.push({
-                        pathname: '/(tabs)',
-                        params: { categoryName: cat.name },
-                      });
-                    }
-                  }}
-                >
-                  <Ionicons name="folder-outline" size={13} color="#0F2544" />
-                  <Text style={styles.catChipText}>{cat.name}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          ) : null}
-
-          {suggestions?.products?.length ? (
-            <View style={styles.productsList}>
-              {suggestions.products.slice(0, 5).map((item) => (
-                <Pressable
-                  key={item.id}
-                  style={styles.productRow}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    if (onSelectProduct) {
-                      onSelectProduct(item.id);
-                    } else {
-                      router.push({
-                        pathname: '/product/[id]',
-                        params: { id: String(item.id), q: trimmedQuery },
-                      });
-                    }
-                  }}
-                >
-                  {item.image_url ? (
-                    <Image
-                      source={{ uri: optimizeThumbnailUrl(item.image_url, 120) }}
-                      style={styles.thumbImg}
-                      resizeMode="contain"
-                    />
-                  ) : (
-                    <View style={styles.thumbFallback}>
-                      <Ionicons
-                        name="bag-handle-outline"
-                        size={16}
-                        color="#64748B"
-                      />
-                    </View>
-                  )}
-                  <View style={styles.productInfo}>
-                    <Text style={styles.productName} numberOfLines={1}>
-                      {item.name}
-                    </Text>
-                    <Text style={styles.productMeta} numberOfLines={1}>
-                      {[item.category, item.pack_size || item.brand]
-                        .filter(Boolean)
-                        .join(' • ')}
-                    </Text>
-                  </View>
-                  <Text style={styles.productPrice}>
-                    {formatINR(Number(item.price || 0))}
+              <Ionicons
+                name={
+                  unreadNotificationCount > 0
+                    ? 'notifications'
+                    : 'notifications-outline'
+                }
+                size={isCompactHeader ? 17 : 18}
+                color="#0F2544"
+              />
+              {unreadNotificationCount > 0 ? (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText} maxFontSizeMultiplier={1.15}>
+                    {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
                   </Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
+                </View>
+              ) : null}
+            </Pressable>
 
-          {suggestions?.helpful_suggestions?.length ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipScroll}
+            <Pressable
+              style={[styles.notifBtn, isCompactHeader && styles.notifBtnCompact]}
+              onPress={() => router.push('/wishlist')}
+              hitSlop={6}
+              accessibilityLabel="Wishlist"
             >
-              {suggestions.helpful_suggestions.slice(0, 4).map((term) => (
-                <Pressable
-                  key={term}
-                  style={styles.helperChip}
-                  onPress={() => onChangeSearch(term)}
-                >
-                  <Text style={styles.helperChipText}>{term}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
+              <Ionicons
+                name={wishlistCount > 0 ? 'heart' : 'heart-outline'}
+                size={isCompactHeader ? 17 : 18}
+                color={wishlistCount > 0 ? '#EF4444' : '#0F2544'}
+              />
+              {wishlistCount > 0 ? (
+                <View style={[styles.badge, styles.wishlistBadge]}>
+                  <Text style={styles.badgeText} maxFontSizeMultiplier={1.15}>
+                    {wishlistCount > 99 ? '99+' : wishlistCount}
+                  </Text>
+                </View>
+              ) : null}
+            </Pressable>
+          </View>
+        </View>
+
+        {isStackedTopBar ? (
+          <Pressable
+            style={[styles.locationPill, styles.locationPillStacked]}
+            onPress={() => openLocationPicker({ returnToCheckout: false })}
+            accessibilityLabel="Select delivery location"
+          >
+            <Ionicons name="location-sharp" size={14} color="#F97316" />
+            <View style={styles.locTextWrap}>
+              <Text style={styles.locSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>
+                Deliver to
+              </Text>
+              <Text
+                style={[styles.locValue, { fontSize: 11 }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+              >
+                {selectedLocation?.display || 'Kanpur, UP'}
+                {typeof selectedLocation?.distance_km === 'number'
+                  ? ` • ${selectedLocation.distance_km} km`
+                  : ''}
+              </Text>
+            </View>
+            <Ionicons name="chevron-down" size={13} color="#0F2544" />
+          </Pressable>
+        ) : null}
+
+        <View
+          style={[
+            styles.searchBarRow,
+            isCompactHeader && { height: 39, marginTop: 7 },
+          ]}
+        >
+          <Ionicons name="search" size={17} color="#0F2544" style={styles.searchIcon} />
+          <RotatingSearchInput
+            searchValue={searchValue}
+            searchPlaceholder={searchPlaceholder}
+            onChangeSearch={onChangeSearch}
+            onSubmitSearch={onSubmitSearch}
+          />
+          {searchValue.length > 0 ? (
+            <Pressable
+              style={styles.clearBtn}
+              onPress={() => onChangeSearch('')}
+              hitSlop={8}
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color="#94A3B8" />
+            </Pressable>
           ) : null}
         </View>
-      ) : null}
+
+        {hasSuggestions ? (
+          <View
+            style={[
+              styles.dropdownBox,
+              { maxHeight: Math.max(200, Math.round(layout.height * 0.45)) },
+            ]}
+          >
+            <ScrollView
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {suggestionsLoading ? (
+                <View style={styles.loadingRow}>
+                  <ActivityIndicator size="small" color="#F97316" />
+                  <Text style={styles.metaText}>Searching products...</Text>
+                </View>
+              ) : null}
+
+              {suggestionsError ? (
+                <Text style={styles.errorText}>{suggestionsError}</Text>
+              ) : null}
+
+              {didYouMean ? (
+                <Pressable
+                  style={styles.didYouMeanPill}
+                  onPress={() => onChangeSearch(didYouMean)}
+                >
+                  <Ionicons name="sparkles-outline" size={14} color="#C2410C" />
+                  <Text style={styles.didYouMeanText}>
+                    Did you mean: <Text style={styles.bold}>{didYouMean}</Text>?
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {suggestions?.categories?.length ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipScroll}
+                  style={{ marginTop: didYouMean ? 8 : 0 }}
+                >
+                  {suggestions.categories.map((cat, idx) => (
+                    <Pressable
+                      key={`${cat.name}-${idx}`}
+                      style={styles.catChip}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        if (onSelectCategory) {
+                          onSelectCategory(cat.name);
+                        } else {
+                          router.push({
+                            pathname: '/(tabs)',
+                            params: { categoryName: cat.name },
+                          });
+                        }
+                      }}
+                    >
+                      <Ionicons name="folder-outline" size={13} color="#0F2544" />
+                      <Text style={styles.catChipText}>{cat.name}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
+
+              {suggestions?.products?.length ? (
+                <View style={[styles.productsList, { marginTop: 6 }]}>
+                  {suggestions.products.slice(0, 5).map((item) => (
+                    <Pressable
+                      key={item.id}
+                      style={styles.productRow}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        if (onSelectProduct) {
+                          onSelectProduct(item.id);
+                        } else {
+                          router.push({
+                            pathname: '/product/[id]',
+                            params: { id: String(item.id), q: trimmedQuery },
+                          });
+                        }
+                      }}
+                    >
+                      {item.image_url ? (
+                        <Image
+                          source={{ uri: optimizeThumbnailUrl(item.image_url, 120) }}
+                          style={styles.thumbImg}
+                          resizeMode="contain"
+                        />
+                      ) : (
+                        <View style={styles.thumbFallback}>
+                          <Ionicons
+                            name="bag-handle-outline"
+                            size={16}
+                            color="#64748B"
+                          />
+                        </View>
+                      )}
+                      <View style={styles.productInfo}>
+                        <Text style={styles.productName} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={styles.productMeta} numberOfLines={1}>
+                          {[item.category, item.pack_size || item.brand]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </Text>
+                      </View>
+                      <Text style={styles.productPrice}>
+                        {formatINR(Number(item.price || 0))}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+
+              {suggestions?.helpful_suggestions?.length ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipScroll}
+                  style={{ marginTop: 6 }}
+                >
+                  {suggestions.helpful_suggestions.slice(0, 4).map((term) => (
+                    <Pressable
+                      key={term}
+                      style={styles.helperChip}
+                      onPress={() => onChangeSearch(term)}
+                    >
+                      <Text style={styles.helperChipText}>{term}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
+            </ScrollView>
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 });
@@ -372,11 +487,17 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E2E8F0',
     zIndex: 20,
   },
+  headerInner: {
+    width: '100%',
+  },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  topRowStacked: {
+    gap: 6,
   },
   logoWrap: {
     flexDirection: 'row',
@@ -402,6 +523,7 @@ const styles = StyleSheet.create({
   },
   locationPill: {
     flex: 1,
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -410,8 +532,15 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
     minWidth: 0,
+  },
+  locationPillStacked: {
+    flex: 0,
+    width: '100%',
+    marginTop: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   locTextWrap: {
     flex: 1,
@@ -434,7 +563,9 @@ const styles = StyleSheet.create({
   actionsWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
+    paddingTop: 2,
+    paddingRight: 3,
     flexShrink: 0,
   },
   notifBtn: {
@@ -447,6 +578,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  notifBtnCompact: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
   },
   notifBtnUnread: {
     backgroundColor: '#FFF7ED',

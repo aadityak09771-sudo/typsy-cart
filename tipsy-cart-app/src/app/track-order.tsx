@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Linking,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -11,10 +10,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { RiderTrackingMap } from '@/components/rider-tracking-map';
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import {
   fetchOrderLiveTracking,
   OrderTrackingPayload,
@@ -26,6 +27,7 @@ import { getAuthToken } from '@/services/auth-storage';
 
 export default function TrackOrderScreen() {
   const router = useRouter();
+  const layout = useResponsiveLayout();
   const params = useLocalSearchParams<{ orderId?: string }>();
   const { cartCount, openCart } = useStore();
 
@@ -160,23 +162,35 @@ export default function TrackOrderScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={8}>
-          <Text style={styles.backText}>‹ Back</Text>
-        </Pressable>
-        <Text style={styles.headerTitle}>Track Order</Text>
-        <Pressable style={styles.cartPill} onPress={openCart} hitSlop={8}>
-          <Text style={styles.cartPillText}>
-            🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+        <View style={[styles.headerInner, { maxWidth: layout.readingMaxWidth }]}>
+          <Pressable onPress={() => router.back()} hitSlop={8}>
+            <Text style={styles.backText}>‹ Back</Text>
+          </Pressable>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Track Order
           </Text>
-        </Pressable>
+          <Pressable style={styles.cartPill} onPress={openCart} hitSlop={8}>
+            <Text style={styles.cartPillText} maxFontSizeMultiplier={1.25}>
+              🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            maxWidth: layout.readingMaxWidth,
+            width: '100%',
+            alignSelf: 'center',
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -437,17 +451,28 @@ export default function TrackOrderScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
   backText: { color: '#F97316', fontSize: 16, fontWeight: '800' },
-  headerTitle: { fontSize: 18, fontWeight: '900', color: '#2B1F30' },
+  headerTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#2B1F30',
+  },
   cartPill: {
     backgroundColor: '#FFF7ED',
     borderWidth: 1,
@@ -500,11 +525,12 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
     borderColor: '#F97316',
     borderRadius: 999,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 15,
     fontWeight: '700',

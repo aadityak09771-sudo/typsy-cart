@@ -5,16 +5,17 @@ import {
   Modal,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { RiderTrackingMap } from '@/components/rider-tracking-map';
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import {
   apiClient,
   cancelCustomerOrder,
@@ -78,6 +79,8 @@ const CANCELLED_STATUSES = ['Cancelled', 'Delivery Failed', 'Rejected'];
 type OrderFilterTab = 'active' | 'completed' | 'cancelled';
 
 export default function OrdersScreen() {
+  const insets = useSafeAreaInsets();
+  const layout = useResponsiveLayout();
   const router = useRouter();
   const params = useLocalSearchParams<{ orderId?: string }>();
   const {
@@ -494,25 +497,30 @@ export default function OrdersScreen() {
         : activeOrders;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()}>
-          <Text style={styles.back}>‹ Back</Text>
-        </Pressable>
+        <View style={[styles.headerInner, { maxWidth: layout.readingMaxWidth }]}>
+          <Pressable onPress={() => router.back()} hitSlop={8}>
+            <Text style={styles.back}>‹ Back</Text>
+          </Pressable>
 
-        <Text style={styles.title}>My Orders</Text>
-
-        <Pressable style={styles.cartHeaderPill} onPress={openCart} hitSlop={8}>
-          <Text style={styles.cartHeaderPillText}>
-            🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+          <Text style={styles.title} numberOfLines={1}>
+            My Orders
           </Text>
-        </Pressable>
+
+          <Pressable style={styles.cartHeaderPill} onPress={openCart} hitSlop={8}>
+            <Text style={styles.cartHeaderPillText} maxFontSizeMultiplier={1.25}>
+              🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       {!loading && !error && orders.length > 0 ? (
-        <View style={styles.filterBar}>
+        <View style={styles.filterBarShell}>
+          <View style={[styles.filterBar, { maxWidth: layout.readingMaxWidth }]}>
           {(
             [
               { key: 'active', label: `Active (${activeOrders.length})` },
@@ -538,6 +546,7 @@ export default function OrdersScreen() {
               </Pressable>
             );
           })}
+          </View>
         </View>
       ) : null}
 
@@ -617,7 +626,15 @@ export default function OrdersScreen() {
         </ScrollView>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[
+            styles.list,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              maxWidth: layout.readingMaxWidth,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }
@@ -834,28 +851,49 @@ export default function OrdersScreen() {
         presentationStyle="pageSheet"
         onRequestClose={() => setTrackingOrderId(null)}
       >
-        <SafeAreaView style={styles.modalContainer}>
+        <View
+          style={[
+            styles.modalContainer,
+            {
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+        >
           <View style={styles.header}>
-            <Pressable
-              onPress={() => {
-                if (trackingOrderId != null) {
-                  void loadLiveTracking(trackingOrderId, false);
-                }
-              }}
-            >
-              <Text style={styles.back}>↻ Refresh</Text>
-            </Pressable>
+            <View style={[styles.headerInner, { maxWidth: layout.readingMaxWidth }]}>
+              <Pressable
+                onPress={() => {
+                  if (trackingOrderId != null) {
+                    void loadLiveTracking(trackingOrderId, false);
+                  }
+                }}
+              >
+                <Text style={styles.back}>↻ Refresh</Text>
+              </Pressable>
 
-            <Text style={styles.title}>
-              Live Track #{trackingOrderId ?? ''}
-            </Text>
+              <Text style={styles.title} numberOfLines={1}>
+                Live Track #{trackingOrderId ?? ''}
+              </Text>
 
-            <Pressable onPress={() => setTrackingOrderId(null)}>
-              <Text style={styles.closeBtn}>✕</Text>
-            </Pressable>
+              <Pressable onPress={() => setTrackingOrderId(null)} hitSlop={8}>
+                <Text style={styles.closeBtn}>✕</Text>
+              </Pressable>
+            </View>
           </View>
 
-          <ScrollView contentContainerStyle={styles.trackingModalBody}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.trackingModalBody,
+              {
+                maxWidth: layout.readingMaxWidth,
+                width: '100%',
+                alignSelf: 'center',
+              },
+            ]}
+          >
             {trackingLoading && !trackingData ? (
               <View style={styles.center}>
                 <ActivityIndicator size="large" color="#F97316" />
@@ -1005,7 +1043,7 @@ export default function OrdersScreen() {
               </>
             ) : null}
           </ScrollView>
-        </SafeAreaView>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -1021,13 +1059,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
   },
   back: {
     color: '#F97316',
@@ -1041,7 +1085,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   title: {
-    fontSize: 20,
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 19,
     fontWeight: '900',
     color: '#29202A',
   },
@@ -1058,14 +1104,19 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
   },
+  filterBarShell: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    alignItems: 'center',
+  },
   filterBar: {
+    width: '100%',
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
     backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
   },
   filterTab: {
     flex: 1,

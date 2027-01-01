@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppScrollViewRef, useKeyboardState } from '@/hooks/use-keyboard-state';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useStore } from '@/context/store-context';
 import {
   calculateDistanceKmToStore,
@@ -78,6 +79,7 @@ export function LocationPickerModal({
   const [activeSavedId, setActiveSavedId] = useState<number | null>(null);
   const scrollViewRef = useRef<AppScrollViewRef | null>(null);
   const insets = useSafeAreaInsets();
+  const layout = useResponsiveLayout();
   const { height: windowHeight } = useWindowDimensions();
   const { keyboardHeight, registerFieldY, scrollToField } = useKeyboardState(visible);
   const userEditedRef = useRef({
@@ -390,7 +392,13 @@ export function LocationPickerModal({
         ]}
       >
         <KeyboardAvoidingView
-          style={[styles.sheetWrap, { maxHeight: availableSheetMaxHeight }]}
+          style={[
+            styles.sheetWrap,
+            {
+              maxWidth: layout.modalSheetMaxWidth,
+              maxHeight: availableSheetMaxHeight,
+            },
+          ]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.sheetCard}>
@@ -784,6 +792,7 @@ const styles = StyleSheet.create({
   },
   confirmDraftActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
     marginTop: 8,
   },

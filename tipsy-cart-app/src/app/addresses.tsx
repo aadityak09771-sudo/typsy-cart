@@ -21,6 +21,7 @@ import {
   ResolvedLocationFields,
 } from '@/components/location-pin-controls';
 import { AppScrollViewRef, useKeyboardState } from '@/hooks/use-keyboard-state';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useStore } from '@/context/store-context';
 import { parseApiError } from '@/services/api';
 import {
@@ -100,6 +101,7 @@ export default function AddressesScreen() {
   const [formError, setFormError] = useState('');
   const [form, setForm] = useState<AddressFormState>(EMPTY_FORM);
   const insets = useSafeAreaInsets();
+  const layout = useResponsiveLayout();
   const formScrollRef = useRef<AppScrollViewRef | null>(null);
   const { keyboardHeight, registerFieldY, scrollToField } = useKeyboardState(formVisible);
   const addressSummaryCustomizedRef = useRef(false);
@@ -514,27 +516,30 @@ export default function AddressesScreen() {
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
-        <Pressable
-          onPress={() => {
-            if (formVisible && !saving) {
-              setFormVisible(false);
-              return;
-            }
-            router.back();
-          }}
-        >
-          <Text style={styles.back}>‹</Text>
-        </Pressable>
-        <Text style={styles.title}>Saved Addresses</Text>
-        <Pressable style={styles.cartPillBtn} onPress={openCart} hitSlop={8}>
-          <Text style={styles.cartPillText}>
-            🛒 {cartCount > 0 ? `(${cartCount})` : ''}
-          </Text>
-        </Pressable>
+        <View style={[styles.headerInner, { maxWidth: layout.readingMaxWidth }]}>
+          <Pressable
+            onPress={() => {
+              if (formVisible && !saving) {
+                setFormVisible(false);
+                return;
+              }
+              router.back();
+            }}
+            hitSlop={8}
+          >
+            <Text style={styles.back}>‹</Text>
+          </Pressable>
+          <Text style={styles.title} numberOfLines={1}>Saved Addresses</Text>
+          <Pressable style={styles.cartPillBtn} onPress={openCart} hitSlop={8}>
+            <Text style={styles.cartPillText} maxFontSizeMultiplier={1.25}>
+              🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       {addressesAuthRequired ? (
-        <View style={styles.authPromptCard}>
+        <View style={[styles.authPromptCard, { maxWidth: layout.authMaxWidth, width: '100%', alignSelf: 'center' }]}>
           <Text style={styles.emptyEmoji}>📍</Text>
           <Text style={styles.emptyTitle}>Login to Sync Saved Addresses</Text>
           <Text style={styles.emptyText}>
@@ -549,7 +554,7 @@ export default function AddressesScreen() {
           </Pressable>
         </View>
       ) : !formVisible ? (
-        <>
+        <View style={[styles.listShell, { maxWidth: layout.readingMaxWidth }]}>
           <View style={styles.intro}>
             <Text style={styles.introTitle}>Your delivery locations</Text>
             <Text style={styles.introText}>
@@ -601,7 +606,7 @@ export default function AddressesScreen() {
               }
             />
           )}
-        </>
+        </View>
       ) : (
         <KeyboardAvoidingView
           style={{ flex: 1 }}
@@ -611,7 +616,13 @@ export default function AddressesScreen() {
             ref={formScrollRef}
             contentContainerStyle={[
               styles.formContent,
-              { paddingBottom: Math.max(48, insets.bottom + keyboardHeight + 28) },
+              {
+                paddingHorizontal: layout.horizontalPadding,
+                maxWidth: layout.readingMaxWidth,
+                width: '100%',
+                alignSelf: 'center',
+                paddingBottom: Math.max(48, insets.bottom + keyboardHeight + 28),
+              },
             ]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
@@ -875,17 +886,29 @@ export default function AddressesScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
+  listShell: { flex: 1, width: '100%', alignSelf: 'center' },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     padding: 18,
     borderBottomWidth: 1,
     borderBottomColor: '#F1DFE8',
     backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
   back: { fontSize: 32, color: '#0F2544', lineHeight: 34 },
-  title: { fontSize: 20, fontWeight: '900', color: '#0F2544' },
+  title: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#0F2544',
+  },
   cartPillBtn: {
     backgroundColor: '#FFF7ED',
     borderWidth: 1,
@@ -1091,6 +1114,7 @@ const styles = StyleSheet.create({
   },
   labelRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   labelChip: {
@@ -1115,12 +1139,15 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   halfCol: {
     flex: 1,
+    minWidth: 126,
   },
   input: {
+    minWidth: 0,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',

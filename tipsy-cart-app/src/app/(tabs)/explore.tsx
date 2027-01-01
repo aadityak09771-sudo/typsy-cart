@@ -15,7 +15,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProductCardGallery } from '@/components/product-card-gallery';
 import { StoreHeader } from '@/components/store-header';
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import {
   CatalogProduct,
   Category,
@@ -40,8 +40,14 @@ const EXPLORE_PAGE_SIZE = 20;
 
 export default function ExploreScreen() {
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
-  const galleryCardWidth = Math.max(120, Math.floor((screenWidth - 28 - 10) / 2 - 20));
+  const layout = useResponsiveLayout();
+  const cols = layout.productCols;
+  const cardWidth = layout.getGridCardWidth(cols);
+  const galleryCardWidth = Math.max(100, cardWidth - 20);
+  const galleryHeight = layout.productGalleryHeight;
+  const catGridCols = layout.categoryCols;
+  const catGridCardWidth = layout.getGridCardWidth(catGridCols);
+  const subCardWidth = layout.isTablet ? 108 : 92;
   const router = useRouter();
   const {
     categories,
@@ -334,14 +340,14 @@ export default function ExploreScreen() {
 
     return (
       <TouchableOpacity
-        style={styles.productCard}
+        style={[styles.productCard, { width: cardWidth }]}
         activeOpacity={0.9}
         onPress={openDetail}
       >
-        <View style={styles.productImageBox}>
+        <View style={[styles.productImageBox, { height: galleryHeight }]}>
           <ProductCardGallery
             images={galleryImages}
-            height={110}
+            height={galleryHeight}
             width={galleryCardWidth}
             fallbackIconSize={28}
             onPress={openDetail}
@@ -446,7 +452,7 @@ export default function ExploreScreen() {
         )}
       </TouchableOpacity>
     );
-  }, [addToCart, cartLoaded, changeQuantity, galleryCardWidth, getProductInCartQty, isWishlisted, router, toggleWishlist, wishlistTogglingIds]);
+  }, [addToCart, cardWidth, cartLoaded, changeQuantity, galleryCardWidth, galleryHeight, getProductInCartQty, isWishlisted, router, toggleWishlist, wishlistTogglingIds]);
 
   const categoryHeaderNode = selectedCategory ? (
     <View style={styles.drilldownWrap}>
@@ -517,7 +523,11 @@ export default function ExploreScreen() {
               return (
                 <TouchableOpacity
                   key={sub.id}
-                  style={[styles.subCard, isActive && styles.subCardActive]}
+                  style={[
+                    styles.subCard,
+                    { width: subCardWidth },
+                    isActive && styles.subCardActive,
+                  ]}
                   onPress={() => handleSelectSubcategory(sub)}
                   activeOpacity={0.85}
                 >
@@ -643,13 +653,24 @@ export default function ExploreScreen() {
 
       {selectedCategory ? (
         <FlatList
+          key={`explore-grid-${cols}`}
           style={styles.container}
           data={showCategoryProductsGrid ? paginatedCategoryProducts : []}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderProductCard}
-          numColumns={2}
-          columnWrapperStyle={styles.productsGrid}
-          contentContainerStyle={[styles.contentContainer, { paddingHorizontal: 14 }]}
+          numColumns={cols}
+          columnWrapperStyle={
+            cols > 1 ? [styles.productsGrid, { gap: layout.gridGap }] : undefined
+          }
+          contentContainerStyle={[
+            styles.contentContainer,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              maxWidth: layout.catalogMaxWidth,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           initialNumToRender={8}
@@ -717,7 +738,14 @@ export default function ExploreScreen() {
       ) : (
         <ScrollView
           style={styles.container}
-          contentContainerStyle={styles.contentContainer}
+          contentContainerStyle={[
+            styles.contentContainer,
+            {
+              maxWidth: layout.catalogMaxWidth,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           refreshControl={
@@ -798,7 +826,12 @@ export default function ExploreScreen() {
                 ) : null}
               </View>
             ) : (
-              <View style={styles.catGrid3Col}>
+              <View
+                style={[
+                  styles.catGrid3Col,
+                  { paddingHorizontal: layout.horizontalPadding, gap: layout.gridGap },
+                ]}
+              >
                 {filteredCategories.map((cat) => {
                   const imageUri = optimizeThumbnailUrl(cat.image_url, 240);
                   const iconName = getCategoryVectorIcon(cat.slug || cat.name);
@@ -815,7 +848,7 @@ export default function ExploreScreen() {
                   return (
                     <TouchableOpacity
                       key={cat.id}
-                      style={styles.catGridCard}
+                      style={[styles.catGridCard, { width: catGridCardWidth }]}
                       onPress={() => handleSelectParentCategory(cat)}
                       activeOpacity={0.85}
                     >
@@ -958,7 +991,6 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   catGridCard: {
-    width: '31.3%',
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     borderWidth: 1,
@@ -1088,7 +1120,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   drilldownWrap: {
-    padding: 14,
+    paddingVertical: 14,
     gap: 14,
   },
   drilldownHeaderBar: {
@@ -1222,7 +1254,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   productsGrid: {
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: 10,
     marginBottom: 10,
   },
@@ -1242,7 +1274,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   productCard: {
-    width: '48.5%',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,

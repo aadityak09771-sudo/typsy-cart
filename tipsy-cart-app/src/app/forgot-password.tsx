@@ -5,7 +5,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -13,7 +12,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 
 import {
   parseApiError,
@@ -26,6 +27,7 @@ type ResetStep = 'email' | 'otp' | 'password';
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
+  const layout = useResponsiveLayout();
 
   const [step, setStep] = useState<ResetStep>('email');
   const [email, setEmail] = useState('');
@@ -152,30 +154,35 @@ export default function ForgotPasswordScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            layout.isSmallPhone && { padding: 14 },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <Pressable
-            style={styles.backBtn}
-            onPress={() => router.back()}
-            hitSlop={8}
-          >
-            <Text style={styles.backText}>‹ Back</Text>
-          </Pressable>
+          <View style={[styles.formOuter, { maxWidth: layout.authMaxWidth }]}>
+            <Pressable
+              style={styles.backBtn}
+              onPress={() => router.back()}
+              hitSlop={8}
+            >
+              <Text style={styles.backText}>‹ Back</Text>
+            </Pressable>
 
-          <View style={styles.brandBlock}>
-            <Text style={styles.brand}>Tipsy Cart</Text>
-            <Text style={styles.tagline}>ACCOUNT SECURITY</Text>
-          </View>
+            <View style={styles.brandBlock}>
+              <Text style={styles.brand}>Tipsy Cart</Text>
+              <Text style={styles.tagline}>ACCOUNT SECURITY</Text>
+            </View>
 
-          <View style={styles.card}>
+            <View style={styles.card}>
             <Text style={styles.title}>Reset Password</Text>
             <Text style={styles.subtitle}>
               {step === 'email'
@@ -315,6 +322,7 @@ export default function ForgotPasswordScreen() {
                 </Pressable>
               </>
             ) : null}
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -330,7 +338,11 @@ const styles = StyleSheet.create({
     padding: 20,
     justifyContent: 'center',
   },
-  backBtn: { position: 'absolute', top: 14, left: 16, zIndex: 5 },
+  formOuter: {
+    width: '100%',
+    alignSelf: 'center',
+  },
+  backBtn: { alignSelf: 'flex-start', marginBottom: 10 },
   backText: { color: '#F97316', fontSize: 16, fontWeight: '800' },
   brandBlock: { alignItems: 'center', marginBottom: 22 },
   brand: { fontSize: 30, fontWeight: '900', color: '#F97316' },

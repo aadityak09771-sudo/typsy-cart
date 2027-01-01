@@ -8,11 +8,11 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
 
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import {
   CatalogProduct,
   formatINR,
@@ -189,8 +189,8 @@ export function SimilarProductsSection({
   onOpenProduct,
   onViewAllCategory,
 }: SimilarProductsSectionProps) {
-  const { width: screenWidth } = useWindowDimensions();
-  const cardWidth = Math.max(150, Math.min(182, Math.round(screenWidth * 0.43)));
+  const layout = useResponsiveLayout();
+  const cardWidth = layout.similarCardWidth;
   const listRef = useRef<FlatList<CatalogProduct> | null>(null);
 
   const {
@@ -263,8 +263,11 @@ export function SimilarProductsSection({
           data={filteredItems}
           keyExtractor={(item) => String(item.id)}
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.listContent}
-          snapToInterval={cardWidth + 10}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingHorizontal: layout.horizontalPadding, gap: layout.gridGap },
+          ]}
+          snapToInterval={cardWidth + layout.gridGap}
           decelerationRate="fast"
           snapToAlignment="start"
           initialNumToRender={4}
@@ -302,6 +305,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     marginBottom: 12,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
