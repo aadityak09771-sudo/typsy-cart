@@ -2,16 +2,17 @@ import React from 'react';
 import {
   Linking,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 
 type InfoPageLayoutProps = {
   headerTitle: string;
@@ -34,30 +35,41 @@ export function InfoPageLayout({
   children,
 }: InfoPageLayoutProps) {
   const router = useRouter();
+  const layout = useResponsiveLayout();
   const { cartCount, openCart } = useStore();
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={8}>
-          <Text style={styles.backText}>‹ Back</Text>
-        </Pressable>
+        <View style={[styles.headerInner, { maxWidth: layout.readingMaxWidth }]}>
+          <Pressable onPress={() => router.back()} hitSlop={8}>
+            <Text style={styles.backText}>‹ Back</Text>
+          </Pressable>
 
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {headerTitle}
-        </Text>
-
-        <Pressable style={styles.cartPill} onPress={openCart} hitSlop={8}>
-          <Text style={styles.cartPillText}>
-            🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {headerTitle}
           </Text>
-        </Pressable>
+
+          <Pressable style={styles.cartPill} onPress={openCart} hitSlop={8}>
+            <Text style={styles.cartPillText} maxFontSizeMultiplier={1.25}>
+              🛒 {cartCount > 0 ? `(${cartCount})` : ''}
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            padding: layout.horizontalPadding,
+            maxWidth: layout.readingMaxWidth,
+            width: '100%',
+            alignSelf: 'center',
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.heroCard}>
@@ -123,14 +135,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
   },
   backText: {

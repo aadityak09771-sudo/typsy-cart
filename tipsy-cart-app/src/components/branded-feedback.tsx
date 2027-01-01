@@ -5,11 +5,14 @@ import {
   Easing,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 
 export type BrandToastTone = 'success' | 'info' | 'error';
 
@@ -292,6 +295,7 @@ export function OrderSuccessModal({
   onViewOrder: () => void;
   onContinueShopping: () => void;
 }) {
+  const layout = useResponsiveLayout();
   if (!info) {
     return null;
   }
@@ -318,77 +322,89 @@ export function OrderSuccessModal({
       onRequestClose={onContinueShopping}
     >
       <View style={styles.backdrop}>
-        <View style={styles.dialogCard}>
-          <View style={[styles.dialogIconCircle, { backgroundColor: '#DCFCE7' }]}>
-            <Ionicons name="checkmark-circle" size={32} color="#16A34A" />
-          </View>
-          <Text style={styles.dialogTitle}>Order Confirmed!</Text>
-          <Text style={styles.dialogMessage}>
-            Thank you for shopping with TipsyCart. Your order has been placed successfully.
-          </Text>
+        <View
+          style={[
+            styles.dialogCard,
+            { maxHeight: Math.round(layout.height * 0.88) },
+          ]}
+        >
+          <ScrollView
+            style={styles.orderScroll}
+            contentContainerStyle={styles.orderScrollContent}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+          >
+            <View style={[styles.dialogIconCircle, { backgroundColor: '#DCFCE7' }]}>
+              <Ionicons name="checkmark-circle" size={32} color="#16A34A" />
+            </View>
+            <Text style={styles.dialogTitle}>Order Confirmed!</Text>
+            <Text style={styles.dialogMessage}>
+              Thank you for shopping with TipsyCart. Your order has been placed successfully.
+            </Text>
 
-          <View style={styles.orderMetaBox}>
-            <View style={styles.orderMetaRow}>
-              <Text style={styles.orderMetaLabel}>Order ID</Text>
-              <Text style={styles.orderMetaValue}>#{orderIdText}</Text>
+            <View style={styles.orderMetaBox}>
+              <View style={styles.orderMetaRow}>
+                <Text style={styles.orderMetaLabel}>Order ID</Text>
+                <Text style={styles.orderMetaValue}>#{orderIdText}</Text>
+              </View>
+              {stepLabelText ? (
+                <View style={styles.orderMetaRow}>
+                  <Text style={styles.orderMetaLabel}>Current Stage</Text>
+                  <Text style={styles.orderMetaStatus}>{stepLabelText}</Text>
+                </View>
+              ) : null}
+              {etaTimeText ? (
+                <View style={styles.orderMetaRow}>
+                  <Text style={styles.orderMetaLabel}>Estimated Delivery</Text>
+                  <Text style={styles.orderMetaValue}>{etaTimeText}</Text>
+                </View>
+              ) : null}
+              {etaSubText ? (
+                <Text style={styles.orderMetaSubNote}>{etaSubText}</Text>
+              ) : null}
+              {itemTotalText ? (
+                <View style={styles.orderMetaRow}>
+                  <Text style={styles.orderMetaLabel}>Item Total</Text>
+                  <Text style={styles.orderMetaValue}>{itemTotalText}</Text>
+                </View>
+              ) : null}
+              {tipText ? (
+                <View style={styles.orderMetaRow}>
+                  <Text style={styles.orderMetaLabel}>Rider Tip</Text>
+                  <Text style={styles.orderMetaValue}>{tipText}</Text>
+                </View>
+              ) : null}
+              <View style={styles.orderMetaRow}>
+                <Text style={styles.orderMetaLabel}>Total Payable</Text>
+                <Text style={styles.orderMetaValue}>{amountText}</Text>
+              </View>
+              <View style={styles.orderMetaRow}>
+                <Text style={styles.orderMetaLabel}>Payment Mode</Text>
+                <Text style={styles.orderMetaStatus}>{paymentStatusText}</Text>
+              </View>
+              {addressText ? (
+                <Text style={styles.orderMetaExtra}>📍 {addressText}</Text>
+              ) : null}
+              {discountLineText ? (
+                <Text style={styles.orderMetaExtra}>{discountLineText}</Text>
+              ) : null}
+              {noteLineText ? (
+                <Text style={styles.orderMetaExtra}>{noteLineText}</Text>
+              ) : null}
             </View>
-            {stepLabelText ? (
-              <View style={styles.orderMetaRow}>
-                <Text style={styles.orderMetaLabel}>Current Stage</Text>
-                <Text style={styles.orderMetaStatus}>{stepLabelText}</Text>
-              </View>
-            ) : null}
-            {etaTimeText ? (
-              <View style={styles.orderMetaRow}>
-                <Text style={styles.orderMetaLabel}>Estimated Delivery</Text>
-                <Text style={styles.orderMetaValue}>{etaTimeText}</Text>
-              </View>
-            ) : null}
-            {etaSubText ? (
-              <Text style={styles.orderMetaSubNote}>{etaSubText}</Text>
-            ) : null}
-            {itemTotalText ? (
-              <View style={styles.orderMetaRow}>
-                <Text style={styles.orderMetaLabel}>Item Total</Text>
-                <Text style={styles.orderMetaValue}>{itemTotalText}</Text>
-              </View>
-            ) : null}
-            {tipText ? (
-              <View style={styles.orderMetaRow}>
-                <Text style={styles.orderMetaLabel}>Rider Tip</Text>
-                <Text style={styles.orderMetaValue}>{tipText}</Text>
-              </View>
-            ) : null}
-            <View style={styles.orderMetaRow}>
-              <Text style={styles.orderMetaLabel}>Total Payable</Text>
-              <Text style={styles.orderMetaValue}>{amountText}</Text>
-            </View>
-            <View style={styles.orderMetaRow}>
-              <Text style={styles.orderMetaLabel}>Payment Mode</Text>
-              <Text style={styles.orderMetaStatus}>{paymentStatusText}</Text>
-            </View>
-            {addressText ? (
-              <Text style={styles.orderMetaExtra}>📍 {addressText}</Text>
-            ) : null}
-            {discountLineText ? (
-              <Text style={styles.orderMetaExtra}>{discountLineText}</Text>
-            ) : null}
-            {noteLineText ? (
-              <Text style={styles.orderMetaExtra}>{noteLineText}</Text>
-            ) : null}
-          </View>
 
-          <View style={styles.dialogBtnCol}>
-            <Pressable style={styles.orderPrimaryBtn} onPress={onViewOrder}>
-              <Text style={styles.dialogBtnText}>View Order</Text>
-            </Pressable>
-            <Pressable
-              style={styles.orderSecondaryBtn}
-              onPress={onContinueShopping}
-            >
-              <Text style={styles.orderSecondaryBtnText}>Continue Shopping</Text>
-            </Pressable>
-          </View>
+            <View style={styles.dialogBtnCol}>
+              <Pressable style={styles.orderPrimaryBtn} onPress={onViewOrder}>
+                <Text style={styles.dialogBtnText}>View Order</Text>
+              </Pressable>
+              <Pressable
+                style={styles.orderSecondaryBtn}
+                onPress={onContinueShopping}
+              >
+                <Text style={styles.orderSecondaryBtnText}>Continue Shopping</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -600,5 +616,11 @@ const styles = StyleSheet.create({
     color: '#EA580C',
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  orderScroll: {
+    width: '100%',
+  },
+  orderScrollContent: {
+    alignItems: 'center',
   },
 });

@@ -4,18 +4,21 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useEmailOtpAuth } from '@/hooks/use-email-otp-auth';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 
 export default function RegisterScreen() {
   const router = useRouter();
+  const layout = useResponsiveLayout();
   const {
     step,
     email,
@@ -36,16 +39,21 @@ export default function RegisterScreen() {
   } = useEmailOtpAuth({ requireUsername: true });
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
+      <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         style={styles.keyboard}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          contentContainerStyle={[
+            styles.scroll,
+            layout.isSmallPhone && { padding: 14 },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <View style={styles.card}>
+          <View style={[styles.card, { maxWidth: layout.authMaxWidth }]}>
             <Text style={styles.brand}>Tipsy Cart</Text>
             <Text style={styles.tagline}>Care • Comfort • Confidence</Text>
 
@@ -207,6 +215,8 @@ const styles = StyleSheet.create({
     padding: 22,
   },
   card: {
+    width: '100%',
+    alignSelf: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 22,
     padding: 24,

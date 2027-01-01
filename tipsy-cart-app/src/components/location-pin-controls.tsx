@@ -646,11 +646,13 @@ const styles = StyleSheet.create({
   },
   coordRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
     marginTop: 8,
   },
   coordCol: {
     flex: 1,
+    minWidth: 115,
   },
   coordLabel: {
     fontSize: 11,
@@ -670,6 +672,7 @@ const styles = StyleSheet.create({
   },
   lookupRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,

@@ -3,6 +3,8 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -14,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { StoreHeader } from '@/components/store-header';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useStore } from '@/context/store-context';
 import {
   fetchCustomerProfile,
@@ -59,6 +62,7 @@ const MenuItem = ({
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
+  const layout = useResponsiveLayout();
   const router = useRouter();
   const {
     wishlistCount,
@@ -302,11 +306,23 @@ export default function ProfileScreen() {
           }
         }}
       />
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
+        <ScrollView
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              maxWidth: layout.readingMaxWidth,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
         <View style={styles.profileCard}>
           <View style={styles.profileCardHead}>
             <Text style={styles.heading}>My Profile</Text>
@@ -598,6 +614,7 @@ export default function ProfileScreen() {
         </Text>
         <Text style={styles.version}>TipsyCart • Version 1.0.0</Text>
       </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
@@ -662,10 +679,12 @@ const styles = StyleSheet.create({
   },
   editRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   editCol: {
     flex: 1,
+    minWidth: 120,
   },
   editLabel: {
     fontSize: 11,

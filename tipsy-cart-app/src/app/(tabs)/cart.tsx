@@ -4,6 +4,8 @@ import {
   BackHandler,
   FlatList,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -16,6 +18,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import { StoreHeader } from '@/components/store-header';
 import { useStore } from '@/context/store-context';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { resolveMediaUrl } from '@/services/catalog';
 
 function formatPrice(value: number) {
@@ -24,6 +27,7 @@ function formatPrice(value: number) {
 
 export default function CartTabScreen() {
   const insets = useSafeAreaInsets();
+  const layout = useResponsiveLayout();
   const router = useRouter();
   const {
     homepage,
@@ -98,20 +102,39 @@ export default function CartTabScreen() {
         onPressLogo={() => router.push('/(tabs)')}
       />
 
-      <View style={styles.titleBar}>
-        <View style={styles.titleLeft}>
-          <Text style={styles.titleText}>🛒 My Cart ({cartCount})</Text>
-          {cartLoading ? <ActivityIndicator size="small" color="#0F2544" /> : null}
+      <View style={styles.titleBarShell}>
+        <View
+          style={[
+            styles.titleBar,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              maxWidth: layout.readingMaxWidth,
+            },
+          ]}
+        >
+          <View style={styles.titleLeft}>
+            <Text style={styles.titleText}>🛒 My Cart ({cartCount})</Text>
+            {cartLoading ? <ActivityIndicator size="small" color="#0F2544" /> : null}
+          </View>
+          {cart.length > 0 ? (
+            <Pressable onPress={() => clearCart()} hitSlop={8}>
+              <Text style={styles.clearLink}>Clear All</Text>
+            </Pressable>
+          ) : null}
         </View>
-        {cart.length > 0 ? (
-          <Pressable onPress={() => clearCart()}>
-            <Text style={styles.clearLink}>Clear All</Text>
-          </Pressable>
-        ) : null}
       </View>
 
       {cartError ? (
-        <View style={styles.errorBanner}>
+        <View
+          style={[
+            styles.errorBanner,
+            {
+              maxWidth: layout.readingMaxWidth,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
+        >
           <Text style={styles.errorText}>{cartError}</Text>
           <Pressable onPress={() => void refreshCart()} disabled={cartLoading}>
             <Text style={styles.retryLink}>{cartLoading ? 'Syncing...' : 'Retry'}</Text>
@@ -141,10 +164,23 @@ export default function CartTabScreen() {
           </Pressable>
         </View>
       ) : (
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
         <FlatList
           data={cart}
           keyExtractor={(item) => item.key}
-          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.listContent,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              maxWidth: layout.readingMaxWidth,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => {
             const imgUri = resolveMediaUrl(item.image_url);
@@ -308,6 +344,7 @@ export default function CartTabScreen() {
             </View>
           }
         />
+        </KeyboardAvoidingView>
       )}
     </View>
   );
@@ -318,14 +355,19 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8FAFC',
   },
+  titleBarShell: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+  },
   titleBar: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
     backgroundColor: '#F8FAFC',
   },
   titleLeft: {
@@ -532,12 +574,14 @@ const styles = StyleSheet.create({
   },
   couponInput: {
     flex: 1,
-    height: 42,
+    minWidth: 0,
+    minHeight: 42,
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     borderRadius: 11,
     paddingHorizontal: 12,
+    paddingVertical: 8,
     fontSize: 13,
     fontWeight: '700',
     color: '#0F172A',

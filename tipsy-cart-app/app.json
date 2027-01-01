@@ -3,7 +3,7 @@
     "name": "TipsyCart",
     "slug": "tipsy-cart-app",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/tipsycart-logo.png",
     "scheme": "tipsycartapp",
     "userInterfaceStyle": "automatic",
