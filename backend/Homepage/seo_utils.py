@@ -217,6 +217,8 @@ def build_global_schema(base_url):
     except (TypeError, ValueError):
         radius_meters = "10000"
 
+    logo_url = f"{base_url}/static/home/images/tipsycart-logo.png"
+
     return {
         "@context": "https://schema.org",
         "@graph": [
@@ -225,8 +227,17 @@ def build_global_schema(base_url):
                 "@id": f"{base_url}/#organization",
                 "name": BRAND_NAME,
                 "url": f"{base_url}/",
-                "logo": f"{base_url}/static/home/images/tipsycart-logo.png",
-                "image": f"{base_url}/static/home/images/tipsycart-logo.png",
+                "logo": {
+                    "@type": "ImageObject",
+                    "@id": f"{base_url}/#logo",
+                    "inLanguage": "en-IN",
+                    "url": logo_url,
+                    "contentUrl": logo_url,
+                    "width": 512,
+                    "height": 512,
+                    "caption": BRAND_NAME,
+                },
+                "image": logo_url,
                 "email": SUPPORT_EMAIL,
                 "description": BRAND_OVERVIEW_TEXT,
                 "address": {
@@ -290,6 +301,8 @@ def build_global_schema(base_url):
                 "@id": f"{base_url}/#website",
                 "url": f"{base_url}/",
                 "name": BRAND_NAME,
+                "alternateName": ["Tipsy Cart", "tipsycart.in"],
+                "inLanguage": "en-IN",
                 "publisher": {"@id": f"{base_url}/#organization"},
                 "potentialAction": {
                     "@type": "SearchAction",
