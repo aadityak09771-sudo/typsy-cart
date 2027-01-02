@@ -1503,12 +1503,7 @@ def contact(request):
                 "name": f"Contact {BRAND_NAME} | Customer Support in {PRIMARY_CITY}",
                 "url": f"{base_url}/contact/",
                 "description": f"Contact {BRAND_NAME} customer support in {PRIMARY_CITY}, {PRIMARY_STATE} via email at {support_email}.",
-                "mainEntity": {
-                    "@type": "Organization",
-                    "@id": f"{base_url}/#organization",
-                    "name": BRAND_NAME,
-                    "email": support_email,
-                },
+                "mainEntity": {"@id": f"{base_url}/#organization"},
             },
         ],
     }
@@ -2130,7 +2125,7 @@ def favicon_ico(request):
         with Image.open(logo_path) as img:
             rgba = img.convert("RGBA")
             buf = io.BytesIO()
-            rgba.save(buf, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+            rgba.save(buf, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (96, 96)])
             resp = HttpResponse(buf.getvalue(), content_type="image/x-icon")
     except Exception:
         with open(logo_path, "rb") as fh:
@@ -2143,7 +2138,8 @@ def favicon_ico(request):
 def site_webmanifest(request):
     """Serve Web App Manifest with official TipsyCart icons and brand colors."""
     base_url = get_canonical_base_url()
-    icon_src = f"{base_url}/static/home/images/tipsycart-logo.png"
+    icon_192 = f"{base_url}/static/home/images/favicon-192x192.png"
+    icon_512 = f"{base_url}/static/home/images/tipsycart-logo.png"
     manifest = {
         "name": BRAND_NAME,
         "short_name": BRAND_NAME,
@@ -2153,8 +2149,8 @@ def site_webmanifest(request):
         "background_color": "#ffffff",
         "theme_color": "#0f2544",
         "icons": [
-            {"src": icon_src, "sizes": "192x192", "type": "image/png", "purpose": "any"},
-            {"src": icon_src, "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+            {"src": icon_192, "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": icon_512, "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
         ],
     }
     resp = HttpResponse(json.dumps(manifest), content_type="application/manifest+json; charset=utf-8")

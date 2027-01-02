@@ -11,6 +11,7 @@
 {% block og_description %}{{ seo_description }}{% endblock %}
 {% block og_type %}product{% endblock %}
 {% block og_image %}{% if product.get_image_url|slice:':4' == 'http' %}{{ product.get_image_url }}{% else %}{{ canonical_base_url }}{{ product.get_image_url }}{% endif %}{% endblock %}
+{% block og_image_meta %}{% endblock %}
 {% block og_image_alt %}{{ product.name }} on TipsyCart{% endblock %}
 {% block twitter_url %}{{ canonical_base_url }}/product/{{ product.id }}/{% endblock %}
 {% block twitter_title %}{{ seo_title }}{% endblock %}

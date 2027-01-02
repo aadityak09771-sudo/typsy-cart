@@ -3212,18 +3212,44 @@ class Phase11QuantitySyncBrandingAndSharingTests(TestCase):
         self.assertEqual(var_stock_api.json()["variants"][0]["stock"], 4)
 
     def test_google_branding_favicon_manifest_robots_and_whatsapp_share(self):
+        import io as _io
+        from django.conf import settings as _settings
+        from PIL import Image as _Image
+
         # Favicon & manifest routes
         fav_resp = self.client.get("/favicon.ico", HTTP_HOST="tipsycart.in")
         self.assertEqual(fav_resp.status_code, 200)
         self.assertIn(fav_resp["Content-Type"], ("image/x-icon", "image/png"))
+        with _Image.open(_io.BytesIO(fav_resp.content)) as fav_img:
+            self.assertEqual(fav_img.width, fav_img.height)
+            ico_sizes = fav_img.info.get("sizes") or set()
+            self.assertIn((48, 48), ico_sizes)
+            self.assertIn((96, 96), ico_sizes)
+
+        # Derived static square PNG icon files match exact declared sizes
+        expected_pngs = {
+            "favicon-48x48.png": (48, 48),
+            "favicon-96x96.png": (96, 96),
+            "favicon-192x192.png": (192, 192),
+            "apple-touch-icon.png": (180, 180),
+            "tipsycart-logo.png": (512, 512),
+        }
+        for fname, dims in expected_pngs.items():
+            fpath = _settings.BASE_DIR / "Homepage" / "static" / "home" / "images" / fname
+            self.assertTrue(fpath.exists(), f"Missing branding icon asset: {fname}")
+            with _Image.open(fpath) as icon_img:
+                self.assertEqual(icon_img.size, dims)
+                self.assertEqual(icon_img.width, icon_img.height)
 
         manifest_resp = self.client.get("/site.webmanifest", HTTP_HOST="tipsycart.in")
         self.assertEqual(manifest_resp.status_code, 200)
         self.assertIn("application/manifest+json", manifest_resp["Content-Type"])
         manifest_data = json.loads(manifest_resp.content.decode("utf-8"))
         self.assertEqual(manifest_data["name"], "TipsyCart")
+        self.assertEqual(manifest_data["short_name"], "TipsyCart")
         self.assertEqual(manifest_data["theme_color"], "#0f2544")
-        self.assertTrue(manifest_data["icons"][0]["src"].startswith("https://tipsycart.in/static/"))
+        self.assertEqual(manifest_data["icons"][0]["src"], "https://tipsycart.in/static/home/images/favicon-192x192.png")
+        self.assertEqual(manifest_data["icons"][1]["src"], "https://tipsycart.in/static/home/images/tipsycart-logo.png")
 
         # Robots permits crawling branding assets
         robots_body = self.client.get("/robots.txt", HTTP_HOST="tipsycart.in").content.decode("utf-8")
@@ -3233,20 +3259,49 @@ class Phase11QuantitySyncBrandingAndSharingTests(TestCase):
 
         # Homepage metadata, branding links, schema logo, and share button
         home_html = self.client.get("/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        self.assertIn('rel="icon" href="/favicon.ico" sizes="any"', home_html)
         self.assertIn('rel="shortcut icon" href="/favicon.ico"', home_html)
-        self.assertIn('rel="apple-touch-icon"', home_html)
+        self.assertIn('sizes="48x48" href="/static/home/images/favicon-48x48.png"', home_html)
+        self.assertIn('sizes="96x96" href="/static/home/images/favicon-96x96.png"', home_html)
+        self.assertIn('sizes="192x192" href="/static/home/images/favicon-192x192.png"', home_html)
+        self.assertIn('sizes="512x512" href="/static/home/images/tipsycart-logo.png"', home_html)
+        self.assertIn('rel="apple-touch-icon" sizes="180x180" href="/static/home/images/apple-touch-icon.png"', home_html)
         self.assertIn('rel="manifest" href="/site.webmanifest"', home_html)
+        self.assertIn('property="og:site_name" content="TipsyCart"', home_html)
         self.assertIn('property="og:image" content="https://tipsycart.in/static/home/images/tipsycart-logo.png"', home_html)
+        self.assertIn('property="og:image:width" content="512"', home_html)
+        self.assertIn('property="og:image:height" content="512"', home_html)
         self.assertIn('name="twitter:image" content="https://tipsycart.in/static/home/images/tipsycart-logo.png"', home_html)
         self.assertIn('"image": "https://tipsycart.in/static/home/images/tipsycart-logo.png"', home_html)
         self.assertIn('id="tc-footer-share-btn"', home_html)
         self.assertIn('data-tc-share-btn', home_html)
 
-        # Product detail page has product-specific OG/Twitter tags & Share button
+        # Validate JSON-LD Organization.logo & WebSite schema + zero duplicate #organization on contact/about
+        ld_matches = re.findall(r'<script\s+type="application/ld\+json">\s*(.*?)\s*</script>', home_html, re.S | re.I)
+        blocks = [json.loads(raw) for raw in ld_matches]
+        graph_nodes = [n for b in blocks for n in (b.get("@graph") or [b]) if isinstance(n, dict)]
+        org_nodes = [n for n in graph_nodes if n.get("@id") == "https://tipsycart.in/#organization"]
+        site_nodes = [n for n in graph_nodes if n.get("@type") == "WebSite"]
+        self.assertEqual(len(org_nodes), 1)
+        self.assertEqual(len(site_nodes), 1)
+        self.assertEqual(org_nodes[0]["name"], "TipsyCart")
+        self.assertEqual(org_nodes[0]["logo"]["@type"], "ImageObject")
+        self.assertEqual(org_nodes[0]["logo"]["url"], "https://tipsycart.in/static/home/images/tipsycart-logo.png")
+        self.assertEqual(org_nodes[0]["logo"]["width"], 512)
+        self.assertEqual(org_nodes[0]["logo"]["height"], 512)
+        self.assertEqual(site_nodes[0]["name"], "TipsyCart")
+
+        contact_html = self.client.get("/contact/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
+        c_blocks = [json.loads(raw) for raw in re.findall(r'<script\s+type="application/ld\+json">\s*(.*?)\s*</script>', contact_html, re.S | re.I)]
+        c_org_defs = [n for b in c_blocks for n in (b.get("@graph") or [b]) if isinstance(n, dict) and n.get("@id") == "https://tipsycart.in/#organization"]
+        self.assertEqual(len(c_org_defs), 1)
+
+        # Product detail page has product-specific OG/Twitter tags & Share button (no 512x512 store logo dims leaked)
         det_html = self.client.get(f"/product/{self.simple_prod.id}/", HTTP_HOST="tipsycart.in").content.decode("utf-8")
         self.assertIn('id="tc-product-share-btn"', det_html)
         self.assertIn(f'data-share-url="https://tipsycart.in/product/{self.simple_prod.id}/"', det_html)
         self.assertIn('property="og:type" content="product"', det_html)
+        self.assertNotIn('property="og:image:width" content="512"', det_html)
         self.assertIn('name="twitter:url"', det_html)
 
 
